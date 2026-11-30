@@ -109,7 +109,8 @@ class JarvisViewModel(
     private val pdfManager: JarvisPdfManager = JarvisPdfManager(appContext),
     private val webAgent: JarvisWebAgent = JarvisWebAgent(),
     private val credentialVault: JarvisCredentialVault = JarvisCredentialVault(appContext),
-    private val diagnosticsEngine: JarvisDiagnostics = JarvisDiagnostics(appContext, JarvisPermissionManager(appContext), speechManager)
+    private val diagnosticsEngine: JarvisDiagnostics = JarvisDiagnostics(appContext, JarvisPermissionManager(appContext), speechManager),
+    private val isFirebaseOfflineMode: Boolean = false
 ) : ViewModel() {
 
     val profileState: StateFlow<UiState<UserProfileMemory?>> =
@@ -310,6 +311,10 @@ class JarvisViewModel(
 
         // Ensure no legacy persistent floating bubble exists on launch (ephemeral Siri Wake HUD only)
         runCatching { appContext.stopService(Intent(appContext, JarvisFloatingService::class.java)) }
+
+        if (isFirebaseOfflineMode) {
+            _pimmmmBanner.value = "Offline Fallback Mode Active — Firebase cloud unavailable; local AI, voice, system controls & notes are ready."
+        }
 
         // Defer background wake service start briefly so Activity window reaches RESUMED state on Android 11
         viewModelScope.launch {

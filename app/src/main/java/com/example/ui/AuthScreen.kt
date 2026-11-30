@@ -46,6 +46,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,7 +92,8 @@ import com.example.ui.theme.TextSecondary
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
     lastCrashReport: String? = null,
-    onDismissCrashReport: () -> Unit = {}
+    onDismissCrashReport: () -> Unit = {},
+    onContinueOffline: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -362,6 +364,23 @@ fun AuthScreen(
                                 maxLines = 1
                             )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = onContinueOffline,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("continue_offline_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            text = "Continue in Offline Mode",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = StarkGold,
+                            maxLines = 1
+                        )
                     }
                 }
             }

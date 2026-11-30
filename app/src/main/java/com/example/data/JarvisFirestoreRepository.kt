@@ -15,6 +15,8 @@ import com.example.model.TimetableEntry
 import com.example.model.UserProfileMemory
 import com.example.model.VoiceGender
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -24,179 +26,236 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
-class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
+class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
 
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        runCatching {
+            FirebaseFirestore.getInstance(
+                context.applicationContext.getString(R.string.firestore_database_id)
+            )
+        }.getOrNull()
     )
 
-    private val auth = Firebase.auth
+    private val auth: FirebaseAuth? by lazy {
+        if (db == null) null else runCatching { Firebase.auth }.getOrNull()
+    }
+
+    // Local Offline Fallback Stores used automatically whenever Firebase is unavailable or uninitialized
+    private val offlineProfileFlow = MutableStateFlow<UserProfileMemory?>(
+        UserProfileMemory(
+            id = "offline_boss",
+            userId = "offline_boss",
+            userName = "Elijah Limson (Boss)"
+        )
+    )
+    private val offlineTasksFlow = MutableStateFlow(
+        listOf(
+            TaskItem(id = "off_t1", userId = "offline_boss", title = "Review MEE 201 Thermodynamics First Law", dueLabel = "Today 4:00 PM", completed = false),
+            TaskItem(id = "off_t2", userId = "offline_boss", title = "Solve MEE 202 Fluid Mechanics assignment", dueLabel = "Today 7:00 PM", completed = false),
+            TaskItem(id = "off_t3", userId = "offline_boss", title = "Link up with Michael Yakubu & Simon", dueLabel = "Evening", completed = false)
+        )
+    )
+    private val offlineTimetableFlow = MutableStateFlow(
+        listOf(
+            TimetableEntry(id = "off_tt1", userId = "offline_boss", courseCode = "MEE 201", dayOfWeek = "Monday", timeLabel = "8:00 AM", venue = "SEET Lecture Theatre", lecturer = "Engr. Dr. Bello"),
+            TimetableEntry(id = "off_tt2", userId = "offline_boss", courseCode = "MEE 202", dayOfWeek = "Tuesday", timeLabel = "10:00 AM", venue = "Mech Eng Drawing Studio", lecturer = "Engr. Musa")
+        )
+    )
+    private val offlineMessagesFlow = MutableStateFlow(
+        listOf(
+            ChatMessageRecord(
+                id = "off_m1",
+                userId = "offline_boss",
+                sender = MessageSender.JARVIS.name,
+                text = "JARVIS online in Offline Fallback Mode, Boss. System navigation, voice commands, flashlight/Wi-Fi/Bluetooth controls, timetable, CBT mock exams, notes, and offline AI chat are all ready.",
+                mood = JarvisMode.JIST.name,
+                createdAt = Timestamp.now(),
+                updatedAt = Timestamp.now()
+            )
+        )
+    )
+    private val offlineNotificationsFlow = MutableStateFlow(
+        listOf(
+            InboxNotification(id = "off_n1", userId = "offline_boss", appName = "Phone", senderName = "Michael Yakubu", body = "Missed call at 7:40 AM", unread = true),
+            InboxNotification(id = "off_n2", userId = "offline_boss", appName = "WhatsApp", senderName = "David", body = "Omo you don finish the Kirchhoff loop assignment?", unread = true)
+        )
+    )
+    private val offlineNotesFlow = MutableStateFlow<List<NoteItem>>(emptyList())
+    private val offlineImagesFlow = MutableStateFlow<List<SavedImageItem>>(emptyList())
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+        return auth?.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
     private fun todayDateKey(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
-    fun observeProfileMemory(userId: String): Flow<UserProfileMemory?> = flow {
-        require(userId.isNotBlank()) { "User ID cannot be blank" }
-        val path = "users/$userId"
-        emitAll(
-            db.collection("users").document(userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObject(
-                        UserProfileMemory::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+    fun observeProfileMemory(userId: String): Flow<UserProfileMemory?> =
+        if (db == null) offlineProfileFlow else flow {
+            require(userId.isNotBlank()) { "User ID cannot be blank" }
+            val path = "users/$userId"
+            emitAll(
+                db.collection("users").document(userId)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObject(
+                            UserProfileMemory::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
                     }
-                    throw error
-                }
-        )
-    }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth?.currentUser?.uid == userId) {
+                            handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                        }
+                        throw error
+                    }
+            )
+        }
 
-    fun observeTasks(userId: String): Flow<List<TaskItem>> = flow {
-        require(userId.isNotBlank()) { "User ID cannot be blank" }
-        val path = "users/$userId/tasks"
-        emitAll(
-            db.collection("users").document(userId).collection("tasks")
-                .orderBy("createdAt", Query.Direction.ASCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        TaskItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    handleFlowError(error, userId, path)
-                    throw error
-                }
-        )
-    }
+    fun observeTasks(userId: String): Flow<List<TaskItem>> =
+        if (db == null) offlineTasksFlow else flow {
+            require(userId.isNotBlank()) { "User ID cannot be blank" }
+            val path = "users/$userId/tasks"
+            emitAll(
+                db.collection("users").document(userId).collection("tasks")
+                    .orderBy("createdAt", Query.Direction.ASCENDING)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            TaskItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error ->
+                        handleFlowError(error, userId, path)
+                        throw error
+                    }
+            )
+        }
 
-    fun observeTimetable(userId: String): Flow<List<TimetableEntry>> = flow {
-        require(userId.isNotBlank()) { "User ID cannot be blank" }
-        val path = "users/$userId/timetable"
-        emitAll(
-            db.collection("users").document(userId).collection("timetable")
-                .orderBy("createdAt", Query.Direction.ASCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        TimetableEntry::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    handleFlowError(error, userId, path)
-                    throw error
-                }
-        )
-    }
+    fun observeTimetable(userId: String): Flow<List<TimetableEntry>> =
+        if (db == null) offlineTimetableFlow else flow {
+            require(userId.isNotBlank()) { "User ID cannot be blank" }
+            val path = "users/$userId/timetable"
+            emitAll(
+                db.collection("users").document(userId).collection("timetable")
+                    .orderBy("createdAt", Query.Direction.ASCENDING)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            TimetableEntry::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error ->
+                        handleFlowError(error, userId, path)
+                        throw error
+                    }
+            )
+        }
 
-    fun observeMessages(userId: String): Flow<List<ChatMessageRecord>> = flow {
-        require(userId.isNotBlank()) { "User ID cannot be blank" }
-        val path = "users/$userId/messages"
-        emitAll(
-            db.collection("users").document(userId).collection("messages")
-                .orderBy("createdAt", Query.Direction.ASCENDING)
-                .limitToLast(60)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        ChatMessageRecord::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    handleFlowError(error, userId, path)
-                    throw error
-                }
-        )
-    }
+    fun observeMessages(userId: String): Flow<List<ChatMessageRecord>> =
+        if (db == null) offlineMessagesFlow else flow {
+            require(userId.isNotBlank()) { "User ID cannot be blank" }
+            val path = "users/$userId/messages"
+            emitAll(
+                db.collection("users").document(userId).collection("messages")
+                    .orderBy("createdAt", Query.Direction.ASCENDING)
+                    .limitToLast(60)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            ChatMessageRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error ->
+                        handleFlowError(error, userId, path)
+                        throw error
+                    }
+            )
+        }
 
-    fun observeNotifications(userId: String): Flow<List<InboxNotification>> = flow {
-        require(userId.isNotBlank()) { "User ID cannot be blank" }
-        val path = "users/$userId/notifications"
-        emitAll(
-            db.collection("users").document(userId).collection("notifications")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        InboxNotification::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    handleFlowError(error, userId, path)
-                    throw error
-                }
-        )
-    }
+    fun observeNotifications(userId: String): Flow<List<InboxNotification>> =
+        if (db == null) offlineNotificationsFlow else flow {
+            require(userId.isNotBlank()) { "User ID cannot be blank" }
+            val path = "users/$userId/notifications"
+            emitAll(
+                db.collection("users").document(userId).collection("notifications")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            InboxNotification::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error ->
+                        handleFlowError(error, userId, path)
+                        throw error
+                    }
+            )
+        }
 
-    fun observeNotes(userId: String): Flow<List<NoteItem>> = flow {
-        require(userId.isNotBlank()) { "User ID cannot be blank" }
-        val path = "users/$userId/notes"
-        emitAll(
-            db.collection("users").document(userId).collection("notes")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        NoteItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    handleFlowError(error, userId, path)
-                    throw error
-                }
-        )
-    }
+    fun observeNotes(userId: String): Flow<List<NoteItem>> =
+        if (db == null) offlineNotesFlow else flow {
+            require(userId.isNotBlank()) { "User ID cannot be blank" }
+            val path = "users/$userId/notes"
+            emitAll(
+                db.collection("users").document(userId).collection("notes")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            NoteItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error ->
+                        handleFlowError(error, userId, path)
+                        throw error
+                    }
+            )
+        }
 
-    fun observeImages(userId: String): Flow<List<SavedImageItem>> = flow {
-        require(userId.isNotBlank()) { "User ID cannot be blank" }
-        val path = "users/$userId/images"
-        emitAll(
-            db.collection("users").document(userId).collection("images")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        SavedImageItem::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    handleFlowError(error, userId, path)
-                    throw error
-                }
-        )
-    }
+    fun observeImages(userId: String): Flow<List<SavedImageItem>> =
+        if (db == null) offlineImagesFlow else flow {
+            require(userId.isNotBlank()) { "User ID cannot be blank" }
+            val path = "users/$userId/images"
+            emitAll(
+                db.collection("users").document(userId).collection("images")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            SavedImageItem::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error ->
+                        handleFlowError(error, userId, path)
+                        throw error
+                    }
+            )
+        }
 
     private fun handleFlowError(error: Throwable, expectedUid: String, path: String) {
         val firestoreError = generateSequence(error) { it.cause }
@@ -204,13 +263,23 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+        if (exceptionToLog != null && auth?.currentUser?.uid == expectedUid) {
             handleFirestoreError(exceptionToLog, OperationType.LIST, path)
         }
     }
 
     suspend fun ensureSeededProfile(defaultName: String?): Result<Boolean> {
-        val path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        if (db == null) {
+            val cleanName = defaultName?.trim()?.takeIf { it.isNotEmpty() }?.take(60)
+            if (cleanName != null) {
+                offlineProfileFlow.update { current ->
+                    (current ?: UserProfileMemory(id = "offline_boss", userId = "offline_boss"))
+                        .copy(userName = cleanName)
+                }
+            }
+            return Result.success(false)
+        }
+        val path = "users/${auth?.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
             val userRef = db.collection("users").document(uid)
@@ -347,6 +416,19 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
         yesterdayNote: String,
         customMemory: String
     ): Result<Unit> {
+        if (db == null) {
+            offlineProfileFlow.update { current ->
+                (current ?: UserProfileMemory(id = "offline_boss", userId = "offline_boss")).copy(
+                    userName = userName.trim().ifBlank { "Boss" }.take(60),
+                    school = school.trim().take(120),
+                    courses = courses.trim().take(300),
+                    friends = friends.trim().take(300),
+                    yesterdayNote = yesterdayNote.trim().take(500),
+                    customMemory = customMemory.trim().take(1000)
+                )
+            }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated"
         return try {
             val uid = requireUserId()
@@ -372,6 +454,13 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun updateVoiceGender(gender: VoiceGender): Result<Unit> {
+        if (db == null) {
+            offlineProfileFlow.update { current ->
+                (current ?: UserProfileMemory(id = "offline_boss", userId = "offline_boss"))
+                    .copy(voiceGender = gender.name)
+            }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated"
         return try {
             val uid = requireUserId()
@@ -392,16 +481,23 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun recordJokeUsedToday(jokeKey: String, existingUsed: List<String>, lastDate: String): Result<Unit> {
+        val today = todayDateKey()
+        val updatedList = if (lastDate == today) {
+            (existingUsed + jokeKey).distinct().take(15)
+        } else {
+            listOf(jokeKey)
+        }
+        if (db == null) {
+            offlineProfileFlow.update { current ->
+                (current ?: UserProfileMemory(id = "offline_boss", userId = "offline_boss"))
+                    .copy(jokesUsedToday = updatedList, lastJokeDate = today)
+            }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated"
         return try {
             val uid = requireUserId()
             path = "users/$uid"
-            val today = todayDateKey()
-            val updatedList = if (lastDate == today) {
-                (existingUsed + jokeKey).distinct().take(15)
-            } else {
-                listOf(jokeKey)
-            }
             db.collection("users").document(uid).update(
                 mapOf(
                     "jokesUsedToday" to updatedList,
@@ -419,11 +515,22 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun addTask(title: String, dueLabel: String = "Today"): Result<Unit> {
+        val cleanTitle = title.trim().take(200)
+        if (cleanTitle.isEmpty()) return Result.failure(IllegalArgumentException("Task title cannot be empty."))
+        if (db == null) {
+            val item = TaskItem(
+                id = "off_${UUID.randomUUID()}",
+                userId = "offline_boss",
+                title = cleanTitle,
+                dueLabel = dueLabel.trim().ifBlank { "Today" }.take(80),
+                completed = false
+            )
+            offlineTasksFlow.update { it + item }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/tasks"
         return try {
             val uid = requireUserId()
-            val cleanTitle = title.trim().take(200)
-            require(cleanTitle.isNotEmpty()) { "Task title cannot be empty." }
             val docRef = db.collection("users").document(uid).collection("tasks").document()
             path = docRef.path
             docRef.set(
@@ -446,6 +553,12 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun toggleTask(taskId: String, completed: Boolean): Result<Unit> {
+        if (db == null) {
+            offlineTasksFlow.update { list ->
+                list.map { if (it.id == taskId) it.copy(completed = completed) else it }
+            }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/tasks/$taskId"
         return try {
             val uid = requireUserId()
@@ -468,6 +581,10 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteTask(taskId: String): Result<Unit> {
+        if (db == null) {
+            offlineTasksFlow.update { list -> list.filterNot { it.id == taskId } }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/tasks/$taskId"
         return try {
             val uid = requireUserId()
@@ -490,17 +607,30 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
         venue: String,
         lecturer: String = "Engr. / Prof."
     ): Result<Unit> {
+        val cleanCourse = courseCode.trim().take(40)
+        val cleanDay = dayOfWeek.trim().take(20)
+        val cleanTime = timeLabel.trim().take(30)
+        val cleanVenue = venue.trim().take(60)
+        val cleanLecturer = lecturer.trim().ifBlank { "Engr. / Prof." }.take(80)
+        if (cleanCourse.isEmpty() || cleanDay.isEmpty() || cleanTime.isEmpty() || cleanVenue.isEmpty()) {
+            return Result.failure(IllegalArgumentException("All timetable fields are required."))
+        }
+        if (db == null) {
+            val entry = TimetableEntry(
+                id = "off_${UUID.randomUUID()}",
+                userId = "offline_boss",
+                courseCode = cleanCourse,
+                dayOfWeek = cleanDay,
+                timeLabel = cleanTime,
+                venue = cleanVenue,
+                lecturer = cleanLecturer
+            )
+            offlineTimetableFlow.update { it + entry }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/timetable"
         return try {
             val uid = requireUserId()
-            val cleanCourse = courseCode.trim().take(40)
-            val cleanDay = dayOfWeek.trim().take(20)
-            val cleanTime = timeLabel.trim().take(30)
-            val cleanVenue = venue.trim().take(60)
-            val cleanLecturer = lecturer.trim().ifBlank { "Engr. / Prof." }.take(80)
-            require(cleanCourse.isNotEmpty() && cleanDay.isNotEmpty() && cleanTime.isNotEmpty() && cleanVenue.isNotEmpty()) {
-                "All timetable fields are required."
-            }
             val docRef = db.collection("users").document(uid).collection("timetable").document()
             path = docRef.path
             docRef.set(
@@ -525,6 +655,10 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteTimetableEntry(entryId: String): Result<Unit> {
+        if (db == null) {
+            offlineTimetableFlow.update { list -> list.filterNot { it.id == entryId } }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/timetable/$entryId"
         return try {
             val uid = requireUserId()
@@ -546,14 +680,28 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
         mode: JarvisMode,
         hasImage: Boolean = false
     ): Result<Unit> {
+        val cleanText = text.trim().take(4000)
+        if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("Message text cannot be empty."))
+        val firestoreMood = if (mode == JarvisMode.SEARCH) JarvisMode.STUDY.name else mode.name
+        if (db == null) {
+            val msg = ChatMessageRecord(
+                id = "off_${UUID.randomUUID()}",
+                userId = "offline_boss",
+                sender = sender.name,
+                text = cleanText,
+                mood = firestoreMood,
+                hasImage = hasImage,
+                createdAt = Timestamp.now(),
+                updatedAt = Timestamp.now()
+            )
+            offlineMessagesFlow.update { (it + msg).takeLast(60) }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/messages"
         return try {
             val uid = requireUserId()
-            val cleanText = text.trim().take(4000)
-            require(cleanText.isNotEmpty()) { "Message text cannot be empty." }
             val docRef = db.collection("users").document(uid).collection("messages").document()
             path = docRef.path
-            val firestoreMood = if (mode == JarvisMode.SEARCH) JarvisMode.STUDY.name else mode.name
             docRef.set(
                 mapOf(
                     "userId" to uid,
@@ -575,6 +723,19 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun addNotification(appName: String, senderName: String, body: String): Result<Unit> {
+        if (db == null) {
+            val notif = InboxNotification(
+                id = "off_${UUID.randomUUID()}",
+                userId = "offline_boss",
+                appName = appName.trim().ifBlank { "WhatsApp" }.take(40),
+                senderName = senderName.trim().ifBlank { "Unknown" }.take(80),
+                body = body.trim().ifBlank { "New message" }.take(500),
+                unread = true,
+                replySent = ""
+            )
+            offlineNotificationsFlow.update { listOf(notif) + it }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/notifications"
         return try {
             val uid = requireUserId()
@@ -602,6 +763,15 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun markNotificationReplied(notifId: String, replyText: String): Result<Unit> {
+        if (db == null) {
+            offlineNotificationsFlow.update { list ->
+                list.map {
+                    if (it.id == notifId) it.copy(unread = false, replySent = replyText.trim().take(500))
+                    else it
+                }
+            }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/notifications/$notifId"
         return try {
             val uid = requireUserId()
@@ -624,6 +794,12 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun markNotificationRead(notifId: String): Result<Unit> {
+        if (db == null) {
+            offlineNotificationsFlow.update { list ->
+                list.map { if (it.id == notifId) it.copy(unread = false) else it }
+            }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/notifications/$notifId"
         return try {
             val uid = requireUserId()
@@ -645,12 +821,23 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun addNote(title: String, content: String, courseCode: String = "General"): Result<Unit> {
+        val cleanTitle = title.trim().take(120).ifBlank { "Untitled Note" }
+        val cleanContent = content.trim().take(4000)
+        val cleanCourse = courseCode.trim().take(40).ifBlank { "General" }
+        if (db == null) {
+            val note = NoteItem(
+                id = "off_${UUID.randomUUID()}",
+                userId = "offline_boss",
+                title = cleanTitle,
+                content = cleanContent,
+                courseCode = cleanCourse
+            )
+            offlineNotesFlow.update { listOf(note) + it }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/notes"
         return try {
             val uid = requireUserId()
-            val cleanTitle = title.trim().take(120).ifBlank { "Untitled Note" }
-            val cleanContent = content.trim().take(4000)
-            val cleanCourse = courseCode.trim().take(40).ifBlank { "General" }
             val docRef = db.collection("users").document(uid).collection("notes").document()
             path = docRef.path
             docRef.set(
@@ -673,6 +860,10 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteNote(noteId: String): Result<Unit> {
+        if (db == null) {
+            offlineNotesFlow.update { list -> list.filterNot { it.id == noteId } }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/notes/$noteId"
         return try {
             val uid = requireUserId()
@@ -689,10 +880,20 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun saveImage(caption: String, base64: String): Result<Unit> {
+        val cleanCaption = caption.trim().take(120).ifBlank { "Memory Image" }
+        if (db == null) {
+            val item = SavedImageItem(
+                id = "off_${UUID.randomUUID()}",
+                userId = "offline_boss",
+                caption = cleanCaption,
+                imageBase64 = base64
+            )
+            offlineImagesFlow.update { listOf(item) + it }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/images"
         return try {
             val uid = requireUserId()
-            val cleanCaption = caption.trim().take(120).ifBlank { "Memory Image" }
             val docRef = db.collection("users").document(uid).collection("images").document()
             path = docRef.path
             docRef.set(
@@ -714,6 +915,10 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteImage(imageId: String): Result<Unit> {
+        if (db == null) {
+            offlineImagesFlow.update { list -> list.filterNot { it.id == imageId } }
+            return Result.success(Unit)
+        }
         var path = "users/unauthenticated/images/$imageId"
         return try {
             val uid = requireUserId()

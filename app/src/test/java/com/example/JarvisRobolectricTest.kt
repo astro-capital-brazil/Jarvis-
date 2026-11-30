@@ -7,17 +7,22 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.JarvisFirestoreRepository
 import com.example.data.JarvisVaultRepository
 import com.example.hardware.JarvisDiagnostics
 import com.example.hardware.JarvisPermissionManager
 import com.example.hardware.JarvisSpeechManager
 import com.example.model.DeviceControlsState
+import com.example.model.JarvisMode
+import com.example.model.MessageSender
 import com.example.model.SupabaseConfig
 import com.example.model.SystemConsciousnessState
 import com.example.model.TimetableEntry
 import com.example.ui.ControlCenterScreen
 import com.example.ui.ControlsPane
 import com.example.ui.theme.JarvisTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -158,5 +163,21 @@ class JarvisRobolectricTest {
         composeRule.onNodeWithTag("cc_nav_home_btn").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("cc_nav_recents_btn").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Floating JARVIS Bubble").assertDoesNotExist()
+    }
+
+    @Test
+    fun `offline repository fallback supports messages tasks notes and timetable without firebase`() = runTest {
+        val repo = JarvisFirestoreRepository(db = null)
+        assertTrue(repo.ensureSeededProfile("Boss Offline").isSuccess)
+        assertEquals("Boss Offline", repo.observeProfileMemory("offline_boss").first()?.userName)
+
+        assertTrue(repo.addTask("Test Offline Valve Task", "5:00 PM").isSuccess)
+        assertTrue(repo.observeTasks("offline_boss").first().any { it.title == "Test Offline Valve Task" })
+
+        assertTrue(repo.addMessage(MessageSender.USER, "Waxup offline Jarvis", JarvisMode.JIST).isSuccess)
+        assertTrue(repo.observeMessages("offline_boss").first().any { it.text == "Waxup offline Jarvis" })
+
+        assertTrue(repo.addNote("Thermo Law", "First Law dQ = dU + dW", "MEE 201").isSuccess)
+        assertTrue(repo.observeNotes("offline_boss").first().any { it.title == "Thermo Law" })
     }
 }

@@ -14,16 +14,44 @@ class JarvisApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         installCrashRecorder(this)
-        runCatching {
-            if (FirebaseApp.getApps(this).isEmpty()) {
-                FirebaseApp.initializeApp(this)
-            }
-        }.onFailure { err ->
-            Log.e(TAG, "FirebaseApp.initializeApp failed safely on startup", err)
-        }
+        tryEnsureFirebase(this)
     }
 
     companion object {
+        @Volatile
+        var isFirebaseInitialized: Boolean = false
+            private set
+
+        @Volatile
+        var firebaseInitError: String? = null
+            private set
+
+        fun tryEnsureFirebase(context: Context): Boolean {
+            return try {
+                val appContext = context.applicationContext ?: context
+                val existing = FirebaseApp.getApps(appContext)
+                val app = if (existing.isEmpty()) {
+                    FirebaseApp.initializeApp(appContext)
+                } else {
+                    existing.firstOrNull()
+                }
+                val ready = app != null && FirebaseApp.getApps(appContext).isNotEmpty()
+                isFirebaseInitialized = ready
+                if (!ready) {
+                    firebaseInitError = "Default FirebaseApp is not initialized (missing google-services config on device)."
+                    Log.w(TAG, firebaseInitError!!)
+                } else {
+                    firebaseInitError = null
+                }
+                ready
+            } catch (t: Throwable) {
+                isFirebaseInitialized = false
+                firebaseInitError = t.localizedMessage ?: t.javaClass.simpleName
+                Log.e(TAG, "FirebaseApp.initializeApp(this) failed safely; offline fallback ready", t)
+                false
+            }
+        }
+
         fun consumeLastCrashReport(context: Context): String? {
             return runCatching {
                 val prefs = context.applicationContext.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
