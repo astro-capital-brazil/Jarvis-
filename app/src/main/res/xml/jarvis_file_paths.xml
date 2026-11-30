@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="jarvis_pdfs" path="jarvis_pdfs/" />
+    <files-path name="jarvis_creations" path="jarvis_creations/" />
+    <cache-path name="jarvis_cache" path="/" />
+</paths>

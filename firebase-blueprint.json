@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "UserProfileMemory": {
+      "title": "UserProfileMemory",
+      "description": "Personal memory profile for Jarvis including user name, school, courses, friends, yesterday context, voice preference, and daily joke tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "userName": { "type": "string", "description": "User's preferred name." },
+        "school": { "type": "string", "description": "User's university or school." },
+        "courses": { "type": "string", "description": "Comma-separated enrolled courses." },
+        "friends": { "type": "string", "description": "Comma-separated close friends names." },
+        "yesterdayNote": { "type": "string", "description": "Summary of what the user talked about yesterday." },
+        "customMemory": { "type": "string", "description": "Additional persistent facts Jarvis remembers." },
+        "voiceGender": { "type": "string", "enum": ["MALE", "FEMALE"], "description": "Active Jarvis TTS voice profile." },
+        "jokesUsedToday": { "type": "array", "description": "Bounded list of joke keys already told today." },
+        "lastJokeDate": { "type": "string", "description": "ISO local date (YYYY-MM-DD) for daily joke reset." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "userName", "school", "courses", "friends", "yesterdayNote", "customMemory", "voiceGender", "jokesUsedToday", "lastJokeDate", "createdAt", "updatedAt"]
+    },
+    "TaskItem": {
+      "title": "TaskItem",
+      "description": "User task or reminder tracked by Jarvis.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "title": { "type": "string", "description": "Task or reminder text." },
+        "dueLabel": { "type": "string", "description": "Human-readable time/due label." },
+        "completed": { "type": "boolean", "description": "Whether the task is completed." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "dueLabel", "completed", "createdAt", "updatedAt"]
+    },
+    "TimetableEntry": {
+      "title": "TimetableEntry",
+      "description": "Class timetable slot for Morning Briefing and class reminders.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "courseCode": { "type": "string", "description": "Course code such as PHY 202." },
+        "dayOfWeek": { "type": "string", "description": "Day of week such as Monday." },
+        "timeLabel": { "type": "string", "description": "Class start time such as 10:00 AM." },
+        "venue": { "type": "string", "description": "Lecture hall or venue such as LT 4." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "courseCode", "dayOfWeek", "timeLabel", "venue", "createdAt", "updatedAt"]
+    },
+    "ChatMessageRecord": {
+      "title": "ChatMessageRecord",
+      "description": "Persistent conversation history entry between the user and Jarvis.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "sender": { "type": "string", "enum": ["USER", "JARVIS"], "description": "Message author." },
+        "text": { "type": "string", "description": "Message content." },
+        "mood": { "type": "string", "enum": ["JIST", "STUDY", "TASK", "BRIEFING", "VISION"], "description": "Jarvis personality mode." },
+        "hasImage": { "type": "boolean", "description": "Whether an image was attached in this turn." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "sender", "text", "mood", "hasImage", "createdAt", "updatedAt"]
+    },
+    "InboxNotification": {
+      "title": "InboxNotification",
+      "description": "Simulated WhatsApp and phone notification inbox entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "appName": { "type": "string", "description": "Origin app name such as WhatsApp or Phone." },
+        "senderName": { "type": "string", "description": "Sender name such as Michael Yakubu." },
+        "body": { "type": "string", "description": "Notification message body." },
+        "unread": { "type": "boolean", "description": "Whether notification is unread." },
+        "replySent": { "type": "string", "description": "Reply text sent via Jarvis." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "appName", "senderName", "body", "unread", "replySent", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileMemory" },
+      "description": "User memory profile and Jarvis preferences."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskItem" },
+      "description": "User tasks and reminders."
+    },
+    "/users/{userId}/timetable/{entryId}": {
+      "schema": { "$ref": "#/entities/TimetableEntry" },
+      "description": "User class timetable entries."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageRecord" },
+      "description": "Persistent conversation history with Jarvis."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/InboxNotification" },
+      "description": "Simulated notification and WhatsApp inbox."
+    }
+  }
+}

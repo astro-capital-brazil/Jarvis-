@@ -1,0 +1,414 @@
+package com.example.model
+
+import android.graphics.Bitmap
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class JarvisMode(val label: String) {
+    NORMAL("Normal Mode"),
+    JIST("Cruise Mode"),
+    STUDY("Teacher Mode"),
+    ROAST("Roast Mode"),
+    HYPE("Hype Mode"),
+    EXAM("Exam Mode"),
+    TASK("Task Mode"),
+    BRIEFING("Morning Briefing"),
+    NIGHT_REVIEW("Night Review"),
+    VISION("Vision Scan"),
+    SEARCH("Live Search");
+
+    companion object {
+        fun fromRaw(raw: String?): JarvisMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NORMAL
+    }
+}
+
+enum class MessageSender {
+    USER,
+    JARVIS;
+
+    companion object {
+        fun fromRaw(raw: String?): MessageSender =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: JARVIS
+    }
+}
+
+enum class VoiceGender(val displayLabel: String) {
+    MALE("Male • Deep Calm"),
+    FEMALE("Female • Clear");
+
+    companion object {
+        fun fromRaw(raw: String?): VoiceGender =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MALE
+    }
+}
+
+enum class VoiceSpeed(val rate: Float, val label: String) {
+    SLOW(0.78f, "Slow"),
+    NORMAL(1.0f, "Normal"),
+    FAST(1.26f, "Fast");
+
+    companion object {
+        fun fromRaw(raw: String?): VoiceSpeed =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NORMAL
+    }
+}
+
+enum class VoiceStyle(val label: String) {
+    PIDGIN("English (UK/US) + Light Ghee"),
+    ENGLISH("Clean English");
+
+    companion object {
+        fun fromRaw(raw: String?): VoiceStyle =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PIDGIN
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfileMemory(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "Elijah Limson (Boss)",
+    val school: String = "Modibbo Adama University (MAU), Yola",
+    val courses: String = "MEE 201, MEE 202, MEE 203, MTH 201, GST 201",
+    val friends: String = "Michael Yakubu, David, Simon, Joseph",
+    val yesterdayNote: String = "Studied Mechanical Engineering 200L (Thermodynamics & Fluid Mechanics) for MAU Yola.",
+    val customMemory: String = "Lives in Gombe. Mechanical Engineering 200 Level student at MAU, Yola. Loves Nigerian Pidgin + sharp English vibes.",
+    val voiceGender: String = VoiceGender.MALE.name,
+    val jokesUsedToday: List<String> = emptyList(),
+    val lastJokeDate: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TaskItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val dueLabel: String = "Today",
+    val completed: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TimetableEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val courseCode: String = "",
+    val dayOfWeek: String = "",
+    val timeLabel: String = "",
+    val venue: String = "",
+    val lecturer: String = "Engr. / Prof.",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class NoteItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val content: String = "",
+    val courseCode: String = "MEE 201",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SavedImageItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val caption: String = "",
+    val imageBase64: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class PdfVaultItem(
+    val id: String,
+    val title: String,
+    val subject: String = "Mechanical Eng",
+    val filePath: String = "",
+    val summaryText: String = "",
+    val extractedContent: String = "",
+    val pageCount: Int = 1,
+    val progressPercent: Int = 0,
+    val reminderTimeMillis: Long? = null,
+    val reminderLabel: String? = null,
+    val reminderFired: Boolean = false,
+    val isHandwrittenNote: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+data class TimelineEntry(
+    val id: String,
+    val topic: String,
+    val category: String,
+    val summary: String,
+    val struggleNote: String = "",
+    val passedNote: String = "",
+    val dateLabel: String,
+    val timeLabel: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class FavouriteMediaItem(
+    val id: String,
+    val title: String,
+    val artist: String = "Unknown Artist",
+    val sourceApp: String = "Music Player",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+data class ExpenseItem(
+    val id: String,
+    val title: String,
+    val amount: Double,
+    val category: String = "Food",
+    val dateLabel: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class CreationItem(
+    val id: String,
+    val title: String,
+    val type: String = "Slide / PDF",
+    val contentOrPath: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+data class CallButlerLog(
+    val id: String,
+    val callerName: String,
+    val callCount: Int,
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val actionTaken: String = "Auto-rejected during class"
+)
+
+data class JarvisSettingsState(
+    val morningGreetingEnabled: Boolean = true,
+    val greetingStartHour: Int = 6,
+    val greetingStartMinute: Int = 0,
+    val voiceSpeed: VoiceSpeed = VoiceSpeed.NORMAL,
+    val voiceStyle: VoiceStyle = VoiceStyle.PIDGIN,
+    val handsFreeModeEnabled: Boolean = false,
+    val lastMorningGreetingDate: String = "",
+    val alwaysListeningEnabled: Boolean = false,
+    val siriWakeOverlayEnabled: Boolean = true,
+    val callButlerEnabled: Boolean = true,
+    val autopilotClassSilentEnabled: Boolean = true,
+    val autopilotEnabled: Boolean = true,
+    val autoOffIdleDataEnabled: Boolean = true,
+    val autoOffUnusedRadiosEnabled: Boolean = true,
+    val offlineModeForced: Boolean = false,
+    val voiceLockPassphrase: String = "",
+    val monthlyBudgetNaira: Double = 45000.0
+)
+
+data class SystemConsciousnessState(
+    val isOnline: Boolean = true,
+    val offlineModeForced: Boolean = false,
+    val isScreenInteractive: Boolean = true,
+    val isDeviceLocked: Boolean = false,
+    val idleSeconds: Long = 0L,
+    val lastDataRateKbPerSec: Double = 0.0,
+    val activeForegroundApp: String = "JARVIS",
+    val mobileDataOn: Boolean = true,
+    val wifiOn: Boolean = true,
+    val bluetoothOn: Boolean = false,
+    val bluetoothInUse: Boolean = false,
+    val flashlightOn: Boolean = false,
+    val autopilotActive: Boolean = true,
+    val tempDataManagedByJarvis: Boolean = false,
+    val lastAutopilotAction: String = "System consciousness armed"
+)
+
+data class ExamResultItem(
+    val id: String,
+    val courseCode: String,
+    val topic: String,
+    val score: Int,
+    val totalQuestions: Int,
+    val percent: Int,
+    val isExamMode: Boolean,
+    val dateLabel: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class HealthSleepLog(
+    val id: String,
+    val sleepStartLabel: String,
+    val wakeLabel: String,
+    val durationHours: Double,
+    val wellnessNote: String = "Rested",
+    val dateLabel: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class EmergencyProfile(
+    val bloodGroup: String = "O+",
+    val genotype: String = "AA",
+    val emergencyContacts: String = "Mummy, Ghee (Michael Yakubu)",
+    val emergencyPhone: String = "",
+    val medicalNotes: String = "No known drug allergies"
+)
+
+data class ScamAlertItem(
+    val id: String,
+    val sourceApp: String,
+    val sender: String,
+    val snippet: String,
+    val reason: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class PortalCredential(
+    val id: String,
+    val label: String,
+    val url: String,
+    val username: String,
+    val password: String
+)
+
+data class DiagnosticCheckItem(
+    val name: String,
+    val category: String,
+    val passed: Boolean,
+    val detail: String,
+    val actionHint: String = ""
+)
+
+data class DiagnosticReport(
+    val generatedAtLabel: String,
+    val checks: List<DiagnosticCheckItem>
+) {
+    val passedCount: Int get() = checks.count { it.passed }
+    val totalCount: Int get() = checks.size
+}
+
+data class WebSearchResult(
+    val title: String,
+    val url: String,
+    val snippet: String
+)
+
+data class QuizQuestion(
+    val id: String = "",
+    val question: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String,
+    val courseCode: String = "MEE 201"
+)
+
+data class QuizState(
+    val courseCode: String = "MEE 201",
+    val topic: String = "Thermodynamics & Cycles",
+    val questions: List<QuizQuestion> = emptyList(),
+    val questionCountTarget: Int = 10,
+    val selectedAnswers: Map<Int, Int> = emptyMap(),
+    val isSubmitted: Boolean = false,
+    val score: Int = 0,
+    val isExamMode: Boolean = false,
+    val timeRemainingSeconds: Int = 300,
+    val isTimerActive: Boolean = false,
+    val studyPlanText: String = ""
+)
+
+data class SupabaseConfig(
+    val url: String = "",
+    val anonKey: String = "",
+    val isConnected: Boolean = false,
+    val isSyncing: Boolean = false,
+    val lastSyncMessage: String? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessageRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val sender: String = MessageSender.JARVIS.name,
+    val text: String = "",
+    val mood: String = JarvisMode.JIST.name,
+    val hasImage: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class InboxNotification(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val appName: String = "WhatsApp",
+    val senderName: String = "",
+    val body: String = "",
+    val unread: Boolean = true,
+    val replySent: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class BluetoothDeviceInfo(
+    val name: String,
+    val type: String,
+    val signalStrength: String
+)
+
+data class DeviceControlsState(
+    val brightness: Float = 0.85f,
+    val mediaVolumePercent: Int = 70,
+    val ringVolumePercent: Int = 70,
+    val alarmVolumePercent: Int = 80,
+    val flashlightOn: Boolean = false,
+    val wifiOn: Boolean = true,
+    val mobileDataOn: Boolean = true,
+    val hotspotOn: Boolean = false,
+    val airplaneModeOn: Boolean = false,
+    val dataSaverOn: Boolean = false,
+    val eyeProtectionOn: Boolean = false,
+    val darkModeOn: Boolean = true,
+    val autoRotateOn: Boolean = true,
+    val autoBrightnessOn: Boolean = false,
+    val ringerMode: String = "Normal",
+    val doNotDisturbOn: Boolean = false,
+    val bluetoothOn: Boolean = false,
+    val bluetoothScanning: Boolean = false,
+    val discoveredDevices: List<BluetoothDeviceInfo> = emptyList(),
+    val connectedDevice: String? = null,
+    val locationOn: Boolean = true,
+    val nfcOn: Boolean = false,
+    val batterySaverOn: Boolean = false,
+    val batteryPercent: Int = 100,
+    val ringerLabel: String = "Normal",
+    val activeActionBanner: String? = null
+)
+
+data class DraftReplyState(
+    val notificationId: String,
+    val senderName: String,
+    val draftText: String
+)
+
+data class PendingImageAttachment(
+    val bitmap: Bitmap,
+    val label: String,
+    val isHandwrittenNote: Boolean = false
+)
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}

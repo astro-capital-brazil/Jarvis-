@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="default_web_client_id">197050621612-muje44ejf1s4svevndqp51gsffdge9m4.apps.googleusercontent.com</string>
+    <string name="jarvis_accessibility_desc">Lets JARVIS read active screen content on demand, click buttons inside apps for deep automation, and lock screen on voice command.</string>
+</resources>

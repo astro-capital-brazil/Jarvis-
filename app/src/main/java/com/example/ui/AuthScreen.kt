@@ -1,0 +1,266 @@
+package com.example.ui
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import com.example.R
+import com.example.firebase.attemptAutoSignIn
+import com.example.firebase.onGoogleSignInClicked
+import com.example.ui.theme.ArcCyan
+import com.example.ui.theme.HudSurface
+import com.example.ui.theme.HudSurfaceBorder
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.StarkGold
+import com.example.ui.theme.TextSecondary
+
+@Composable
+fun AuthScreen(onAuthSuccess: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var isLoading by remember { mutableStateOf(false) }
+    var isCheckingAuto by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        attemptAutoSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                isCheckingAuto = false
+                onAuthSuccess()
+            },
+            onUnauthenticated = {
+                isCheckingAuto = false
+            },
+            scope = scope
+        )
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "auth_reactor")
+    val rotation by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(12000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "rotation"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBlack)
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.img_hud_banner),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(0.32f)
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            ObsidianBlack.copy(alpha = 0.7f),
+                            ObsidianBlack.copy(alpha = 0.92f)
+                        )
+                    )
+                )
+                .statusBarsPadding()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = HudSurface.copy(alpha = 0.94f)),
+                border = BorderStroke(1.dp, HudSurfaceBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.size(124.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(120.dp)
+                                .graphicsLayer { rotationZ = rotation }
+                                .border(
+                                    width = 2.dp,
+                                    brush = Brush.sweepGradient(
+                                        listOf(ArcCyan, Color.Transparent, StarkGold, Color.Transparent, ArcCyan)
+                                    ),
+                                    shape = CircleShape
+                                )
+                        )
+                        Image(
+                            painter = painterResource(id = R.drawable.img_jarvis_core),
+                            contentDescription = "Jarvis Core Emblem",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(96.dp)
+                                .clip(CircleShape)
+                                .border(1.5.dp, ArcCyan.copy(alpha = 0.7f), CircleShape)
+                        )
+                    }
+
+                    Text(
+                        text = "J.A.R.V.I.S.",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = ArcCyan
+                    )
+
+                    Text(
+                        text = "PERSONAL AI COMMAND CENTER",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = StarkGold,
+                        textAlign = TextAlign.Center
+                    )
+
+    val rememberedEmail = remember(context) { com.example.firebase.getRememberedGoogleEmail(context) }
+
+                    Text(
+                        text = if (isCheckingAuto && !rememberedEmail.isNullOrBlank()) {
+                            "Restoring your JARVIS session for $rememberedEmail..."
+                        } else if (!rememberedEmail.isNullOrBlank()) {
+                            "Welcome back ($rememberedEmail). Tap below once to reconnect your Google session after app update."
+                        } else {
+                            "Sign in with Google to sync your memory, timetable, tasks, and engineering study sessions securely to your private cloud."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (errorMessage != null) {
+                        Text(
+                            text = errorMessage ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Button(
+                        onClick = {
+                            errorMessage = null
+                            isLoading = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = { isLoading = false }
+                            )
+                        },
+                        enabled = !isLoading && !isCheckingAuto,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("google_sign_in_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ArcCyan,
+                            contentColor = ObsidianBlack
+                        )
+                    ) {
+                        if (isLoading || isCheckingAuto) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = ObsidianBlack,
+                                strokeWidth = 2.5.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 8.dp)
+                            )
+                            Text(
+                                text = if (!rememberedEmail.isNullOrBlank()) "Continue with Google" else "Sign in with Google",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
