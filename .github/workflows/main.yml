@@ -10,10 +10,9 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
       - name: Build with Gradle
-        uses: gradle/gradle-build-action@v3
-        with:
-          arguments: assembleDebug
-          gradle-version: '8.11'
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: Jarvis-APK
