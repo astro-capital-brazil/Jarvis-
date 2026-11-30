@@ -13,25 +13,40 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -54,28 +70,45 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.firebase.attemptAutoSignIn
+import com.example.firebase.getRememberedGoogleEmail
 import com.example.firebase.onGoogleSignInClicked
+import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.ArcCyan
+import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.HudSurface
 import com.example.ui.theme.HudSurfaceBorder
+import com.example.ui.theme.HudSurfaceElevated
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StarkGold
 import com.example.ui.theme.TextSecondary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AuthScreen(onAuthSuccess: () -> Unit) {
+fun AuthScreen(
+    onAuthSuccess: () -> Unit,
+    lastCrashReport: String? = null,
+    onDismissCrashReport: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     var isLoading by remember { mutableStateOf(false) }
-    var isCheckingAuto by remember { mutableStateOf(true) }
+    var isCheckingAuto by remember { mutableStateOf(credentialManager != null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(credentialManager) {
+        if (credentialManager == null) {
+            isCheckingAuto = false
+            errorMessage = "Google Credential Manager is unavailable on this device. Update Google Play Services to sign in."
+            return@LaunchedEffect
+        }
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -112,7 +145,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(0.32f)
+                .alpha(0.30f)
         )
 
         Box(
@@ -121,13 +154,16 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            ObsidianBlack.copy(alpha = 0.7f),
-                            ObsidianBlack.copy(alpha = 0.92f)
+                            ObsidianBlack.copy(alpha = 0.72f),
+                            ObsidianBlack.copy(alpha = 0.94f)
                         )
                     )
                 )
                 .statusBarsPadding()
-                .padding(24.dp),
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 20.dp),
             contentAlignment = Alignment.Center
         ) {
             Card(
@@ -135,23 +171,62 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     .fillMaxWidth()
                     .widthIn(max = 460.dp),
                 shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = HudSurface.copy(alpha = 0.94f)),
+                colors = CardDefaults.cardColors(containerColor = HudSurface.copy(alpha = 0.95f)),
                 border = BorderStroke(1.dp, HudSurfaceBorder)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(28.dp),
+                        .padding(horizontal = 22.dp, vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    if (!lastCrashReport.isNullOrBlank()) {
+                        Surface(
+                            color = StarkGold.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.WarningAmber,
+                                    contentDescription = "Crash recovered",
+                                    tint = StarkGold,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Recovered safely: $lastCrashReport",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StarkGold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onDismissCrashReport,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Dismiss crash note",
+                                        tint = StarkGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Box(
-                        modifier = Modifier.size(124.dp),
+                        modifier = Modifier.size(116.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(120.dp)
+                                .size(112.dp)
                                 .graphicsLayer { rotationZ = rotation }
                                 .border(
                                     width = 2.dp,
@@ -166,34 +241,50 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                             contentDescription = "Jarvis Core Emblem",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(96.dp)
+                                .size(88.dp)
                                 .clip(CircleShape)
-                                .border(1.5.dp, ArcCyan.copy(alpha = 0.7f), CircleShape)
+                                .border(1.5.dp, ArcCyan.copy(alpha = 0.75f), CircleShape)
                         )
                     }
 
-                    Text(
-                        text = "J.A.R.V.I.S.",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = ArcCyan
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "J.A.R.V.I.S.",
+                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = ArcCyan,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "EXECUTIVE AI COMMAND CENTER",
+                            style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp),
+                            color = StarkGold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
 
-                    Text(
-                        text = "PERSONAL AI COMMAND CENTER",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = StarkGold,
-                        textAlign = TextAlign.Center
-                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AuthCapabilityBadge("Voice & Wake HUD", Icons.Filled.GraphicEq, ArcCyan)
+                        AuthCapabilityBadge("24/7 Autopilot", Icons.Filled.Security, EmeraldOnline)
+                        AuthCapabilityBadge("System Control", Icons.Filled.Tune, StarkGold)
+                        AuthCapabilityBadge("Offline + Cloud AI", Icons.Filled.AutoAwesome, ArcCyan)
+                    }
 
-    val rememberedEmail = remember(context) { com.example.firebase.getRememberedGoogleEmail(context) }
+                    val rememberedEmail = remember(context) { getRememberedGoogleEmail(context) }
 
                     Text(
                         text = if (isCheckingAuto && !rememberedEmail.isNullOrBlank()) {
                             "Restoring your JARVIS session for $rememberedEmail..."
                         } else if (!rememberedEmail.isNullOrBlank()) {
-                            "Welcome back ($rememberedEmail). Tap below once to reconnect your Google session after app update."
+                            "Welcome back ($rememberedEmail). Tap once below to reconnect your Google session."
                         } else {
-                            "Sign in with Google to sync your memory, timetable, tasks, and engineering study sessions securely to your private cloud."
+                            "Sign in with Google to sync your memory, timetable, AI studio creations, and device autopilot securely."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
@@ -201,18 +292,30 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     )
 
                     if (errorMessage != null) {
-                        Text(
-                            text = errorMessage ?: "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center
-                        )
+                        Surface(
+                            color = AlertCrimson.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errorMessage ?: "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AlertCrimson,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
 
                     Button(
                         onClick = {
+                            if (credentialManager == null) {
+                                errorMessage = "Google Play Services Credential Manager is unavailable on this device."
+                                return@Button
+                            }
                             errorMessage = null
                             isLoading = true
                             onGoogleSignInClicked(
@@ -255,12 +358,45 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                             )
                             Text(
                                 text = if (!rememberedEmail.isNullOrBlank()) "Continue with Google" else "Sign in with Google",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AuthCapabilityBadge(
+    label: String,
+    icon: ImageVector,
+    tint: Color
+) {
+    Surface(
+        color = HudSurfaceElevated,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(50)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = tint,
+                maxLines = 1
+            )
         }
     }
 }

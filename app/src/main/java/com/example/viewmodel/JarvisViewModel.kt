@@ -311,9 +311,12 @@ class JarvisViewModel(
         // Ensure no legacy persistent floating bubble exists on launch (ephemeral Siri Wake HUD only)
         runCatching { appContext.stopService(Intent(appContext, JarvisFloatingService::class.java)) }
 
-        // Re-start background wake word / autopilot service if enabled previously & permissions intact
-        if (vaultRepository.settings.value.alwaysListeningEnabled && permissionManager.isMicGranted()) {
-            toggleAlwaysListening(true, quiet = true)
+        // Defer background wake service start briefly so Activity window reaches RESUMED state on Android 11
+        viewModelScope.launch {
+            delay(700L)
+            if (vaultRepository.settings.value.alwaysListeningEnabled && permissionManager.isMicGranted()) {
+                runCatching { toggleAlwaysListening(true, quiet = true) }
+            }
         }
 
         // Collect voice / background-service commands routed through CommandBus
@@ -1170,6 +1173,7 @@ class JarvisViewModel(
         return UiState.Error(root.message ?: "Failed to load $label")
     }
 
+    fun reportStartupCrashBanner(message: String) { _errorBanner.value = message }
     fun dismissError() { _errorBanner.value = null }
     fun dismissPimmmm() { _pimmmmBanner.value = null }
 

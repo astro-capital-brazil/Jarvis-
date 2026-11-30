@@ -18,6 +18,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "Auth"
 private const val AUTH_PREFS = "jarvis_auth_session_prefs"
@@ -103,12 +105,14 @@ fun attemptAutoSignIn(
         }
 
         // Stage 1: Fast silent check for previously authorized Google account
-        val primarySuccess = tryCredentialSignIn(
-            context = activityContext,
-            credentialManager = credentialManager,
-            clientId = clientId,
-            filterByAuthorized = true
-        )
+        val primarySuccess = withTimeoutOrNull(3500L) {
+            tryCredentialSignIn(
+                context = activityContext,
+                credentialManager = credentialManager,
+                clientId = clientId,
+                filterByAuthorized = true
+            )
+        } == true
         if (primarySuccess) {
             onAuthSuccess()
             return@launch
@@ -117,12 +121,14 @@ fun attemptAutoSignIn(
         // Stage 2: If APK update/reinstall reset Credential Manager's authorized filter cache
         // and the user previously signed in, silently auto-select matching Google account
         if (wasSignedInBefore) {
-            val fallbackSuccess = tryCredentialSignIn(
-                context = activityContext,
-                credentialManager = credentialManager,
-                clientId = clientId,
-                filterByAuthorized = false
-            )
+            val fallbackSuccess = withTimeoutOrNull(4500L) {
+                tryCredentialSignIn(
+                    context = activityContext,
+                    credentialManager = credentialManager,
+                    clientId = clientId,
+                    filterByAuthorized = false
+                )
+            } == true
             if (fallbackSuccess) {
                 onAuthSuccess()
                 return@launch
@@ -159,7 +165,9 @@ private suspend fun tryCredentialSignIn(
         } else {
             false
         }
-    } catch (e: Exception) {
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
         Log.d(TAG, "Auto sign-in stage (authorizedOnly=$filterByAuthorized) skipped: ${e.message}")
         false
     }
@@ -198,12 +206,14 @@ fun onGoogleSignInClicked(
             } else {
                 onAuthError("Unexpected credential type received.")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            onAuthError(e.localizedMessage ?: "Sign in unavailable on this device. Update Google Play Services and try again.")
         }
     }
 }

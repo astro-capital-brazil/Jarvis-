@@ -55,45 +55,52 @@ class JarvisSpeechManager(private val context: Context) {
     val ttsInitializedState: StateFlow<Boolean> = _ttsInitializedState.asStateFlow()
 
     init {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val langResult = tts?.setLanguage(Locale.UK)
-                if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.setLanguage(Locale.US)
+        runCatching {
+            tts = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val langResult = tts?.setLanguage(Locale.UK)
+                    if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        tts?.setLanguage(Locale.US)
+                    }
+                    ttsReady = true
+                    _ttsInitializedState.value = true
+                    applyVoiceProfile(currentGender)
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            _isSpeaking.value = true
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            _isSpeaking.value = false
+                            mainHandler.post {
+                                pendingOneShotDoneCallback?.invoke()
+                                pendingOneShotDoneCallback = null
+                                onSpeechDoneCallback?.invoke()
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            _isSpeaking.value = false
+                            mainHandler.post {
+                                pendingOneShotDoneCallback?.invoke()
+                                pendingOneShotDoneCallback = null
+                                onSpeechDoneCallback?.invoke()
+                            }
+                        }
+                    })
+                } else {
+                    ttsReady = false
+                    _ttsInitializedState.value = false
+                    _lastDiagnosticError.value = "TTS engine init failed (status=$status)"
+                    Log.w(TAG, "TextToSpeech initialization failed with status=$status")
                 }
-                ttsReady = true
-                _ttsInitializedState.value = true
-                applyVoiceProfile(currentGender)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        _isSpeaking.value = true
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        _isSpeaking.value = false
-                        mainHandler.post {
-                            pendingOneShotDoneCallback?.invoke()
-                            pendingOneShotDoneCallback = null
-                            onSpeechDoneCallback?.invoke()
-                        }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        _isSpeaking.value = false
-                        mainHandler.post {
-                            pendingOneShotDoneCallback?.invoke()
-                            pendingOneShotDoneCallback = null
-                            onSpeechDoneCallback?.invoke()
-                        }
-                    }
-                })
-            } else {
-                ttsReady = false
-                _ttsInitializedState.value = false
-                _lastDiagnosticError.value = "TTS engine init failed (status=$status)"
-                Log.w(TAG, "TextToSpeech initialization failed with status=$status")
             }
+        }.onFailure { err ->
+            ttsReady = false
+            _ttsInitializedState.value = false
+            _lastDiagnosticError.value = "TTS unavailable on device: ${err.localizedMessage}"
+            Log.w(TAG, "TextToSpeech constructor failed safely", err)
         }
     }
 

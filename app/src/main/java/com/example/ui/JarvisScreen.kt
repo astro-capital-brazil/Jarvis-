@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.Tune
@@ -306,8 +307,10 @@ fun JarvisScreen(
     }
 
     val startScreenShareFlow: () -> Unit = {
-        val intent = com.example.hardware.JarvisScreenShareManager.createCaptureIntent(context)
-        screenCaptureLauncher.launch(intent)
+        runCatching {
+            val intent = com.example.hardware.JarvisScreenShareManager.createCaptureIntent(context)
+            screenCaptureLauncher.launch(intent)
+        }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -393,7 +396,9 @@ fun JarvisScreen(
                 onOpenMemory = { selectedNavTab = MainNavTab.MEMORY },
                 onToggleVoiceGender = { viewModel.toggleVoiceGender() },
                 onToggleMute = { viewModel.toggleMute() },
-                onSignOut = onSignOut
+                onSignOut = onSignOut,
+                autopilotEnabled = settings.autopilotEnabled,
+                isOnline = systemConsciousness.isOnline && !settings.offlineModeForced
             )
 
             // Sleek HUD Main Navigation Tab Bar
@@ -401,24 +406,24 @@ fun JarvisScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(HudSurface.copy(alpha = 0.95f))
-                    .border(BorderStroke(1.dp, HudSurfaceBorder), RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(HudSurface.copy(alpha = 0.96f))
+                    .border(BorderStroke(1.dp, HudSurfaceBorder), RoundedCornerShape(14.dp))
                     .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MainNavTab.values().forEach { tab ->
                     val isSelected = selectedNavTab == tab
                     val tabColor = if (isSelected) StarkGold else TextSecondary
                     val tabBg = if (isSelected) ArcCyan.copy(alpha = 0.18f) else Color.Transparent
-                    val tabBorder = if (isSelected) BorderStroke(1.dp, StarkGold.copy(alpha = 0.7f)) else null
+                    val tabBorder = if (isSelected) BorderStroke(1.dp, StarkGold.copy(alpha = 0.72f)) else null
 
                     Surface(
                         onClick = { selectedNavTab = tab },
                         color = tabBg,
                         border = tabBorder,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("nav_tab_${tab.name.lowercase()}")
@@ -432,15 +437,16 @@ fun JarvisScreen(
                                 imageVector = tab.icon,
                                 contentDescription = tab.label,
                                 tint = tabColor,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(3.dp))
                             Text(
                                 text = tab.label,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = tabColor,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -517,6 +523,7 @@ fun JarvisScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                     )
                 }
                 MainNavTab.LEARN -> {
@@ -556,6 +563,7 @@ fun JarvisScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                     )
                 }
                 MainNavTab.MEMORY -> {
@@ -580,6 +588,7 @@ fun JarvisScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                     )
                 }
                 MainNavTab.CONTROLS -> {
@@ -632,6 +641,7 @@ fun JarvisScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .navigationBarsPadding()
                     )
                 }
                 MainNavTab.CHAT -> {
@@ -778,17 +788,17 @@ fun JarvisScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
+                                onClick = { runCatching { pdfPickerLauncher.launch(arrayOf("application/pdf")) } },
                                 border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.65f)),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("chat_upload_pdf_button")
                             ) {
-                                Icon(Icons.Filled.UploadFile, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Filled.UploadFile, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Upload PDF", style = MaterialTheme.typography.labelSmall, color = ArcCyan, maxLines = 1)
+                                Text("Upload PDF", style = MaterialTheme.typography.labelSmall, color = ArcCyan, maxLines = 1, softWrap = false)
                             }
 
                             OutlinedButton(
@@ -798,29 +808,64 @@ fun JarvisScreen(
                                 },
                                 border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.65f)),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("chat_my_pdfs_button")
                             ) {
-                                Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = StarkGold, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = StarkGold, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("My PDFs (${pdfs.size})", style = MaterialTheme.typography.labelSmall, color = StarkGold, maxLines = 1)
+                                Text("My PDFs (${pdfs.size})", style = MaterialTheme.typography.labelSmall, color = StarkGold, maxLines = 1, softWrap = false)
                             }
 
                             OutlinedButton(
-                                onClick = { snapNoteCameraLauncher.launch(null) },
+                                onClick = { runCatching { snapNoteCameraLauncher.launch(null) } },
                                 border = BorderStroke(1.dp, EmeraldOnline.copy(alpha = 0.65f)),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("chat_snap_note_button")
                             ) {
-                                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = EmeraldOnline, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = EmeraldOnline, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Snap Note", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline, maxLines = 1)
+                                Text("Snap Note", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline, maxLines = 1, softWrap = false)
                             }
+                        }
+
+                        // Executive Service & Control Dock
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TelemetryChip(
+                                text = if (isAlwaysListening) "Wake HUD ON" else "Wake HUD OFF",
+                                color = if (isAlwaysListening) EmeraldOnline else TextSecondary,
+                                icon = Icons.Filled.RecordVoiceOver,
+                                onClick = { viewModel.toggleAlwaysListening(!isAlwaysListening) }
+                            )
+                            TelemetryChip(
+                                text = if (settings.autopilotEnabled) "Autopilot ON" else "Autopilot OFF",
+                                color = if (settings.autopilotEnabled) ArcCyan else TextSecondary,
+                                icon = Icons.Filled.Shield,
+                                onClick = { viewModel.toggleAutopilot(!settings.autopilotEnabled) }
+                            )
+                            TelemetryChip(
+                                text = "Control Center",
+                                color = StarkGold,
+                                icon = Icons.Filled.Tune,
+                                onClick = { showControlCenterSheet = true }
+                            )
+                            TelemetryChip(
+                                text = "System Check",
+                                color = ArcCyan,
+                                icon = Icons.Filled.Build,
+                                onClick = { viewModel.runDiagnostics() }
+                            )
                         }
 
                         // Real Permissions Grant Card

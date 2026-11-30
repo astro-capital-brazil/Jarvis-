@@ -42,10 +42,14 @@ private const val TAG = "PhoneControlManager"
 
 class PhoneControlManager(private val context: Context) {
 
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-    private val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-    private val bluetoothAdapter: BluetoothAdapter? = BluetoothAdapter.getDefaultAdapter()
+    private val audioManager: AudioManager? =
+        runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
+    private val cameraManager: CameraManager? =
+        runCatching { context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager }.getOrNull()
+    private val batteryManager: BatteryManager? =
+        runCatching { context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager }.getOrNull()
+    private val bluetoothAdapter: BluetoothAdapter? =
+        runCatching { BluetoothAdapter.getDefaultAdapter() }.getOrNull()
 
     @Volatile
     var isTorchTrackedOn: Boolean = false
@@ -53,33 +57,39 @@ class PhoneControlManager(private val context: Context) {
 
     fun getBatteryPercent(): Int {
         return try {
-            val level = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            val level = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
             if (level in 0..100) level else 100
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             100
         }
     }
 
     fun getRingerLabel(): String {
-        return when (audioManager.ringerMode) {
-            AudioManager.RINGER_MODE_SILENT -> "Silent"
-            AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
-            else -> "Normal"
-        }
+        return runCatching {
+            when (audioManager?.ringerMode) {
+                AudioManager.RINGER_MODE_SILENT -> "Silent"
+                AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
+                else -> "Normal"
+            }
+        }.getOrDefault("Normal")
     }
 
     fun getVolumePercent(): Int {
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        return ((current.toFloat() / max) * 100f).toInt().coerceIn(0, 100)
+        val am = audioManager ?: return 50
+        return runCatching {
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            ((current.toFloat() / max) * 100f).toInt().coerceIn(0, 100)
+        }.getOrDefault(50)
     }
 
     fun setVolumePercent(percent: Int) {
+        val am = audioManager ?: return
         val clamped = percent.coerceIn(0, 100)
         try {
-            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
             val target = ((clamped / 100f) * max).toInt().coerceIn(0, max)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
         } catch (e: Exception) {
             Log.w(TAG, "Unable to adjust system volume", e)
         }
@@ -115,13 +125,14 @@ class PhoneControlManager(private val context: Context) {
     }
 
     fun setFlashlight(enabled: Boolean): Boolean {
+        val cm = cameraManager ?: return false
         return try {
-            val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
-                cameraManager.getCameraCharacteristics(id)
+            val cameraId = cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id)
                     .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }
             if (cameraId != null) {
-                cameraManager.setTorchMode(cameraId, enabled)
+                cm.setTorchMode(cameraId, enabled)
                 isTorchTrackedOn = enabled
                 true
             } else {
@@ -541,10 +552,11 @@ class PhoneControlManager(private val context: Context) {
             else -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
         }
         return try {
+            val am = audioManager ?: return "Audio controller unavailable, Boss."
             val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
             val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
-            audioManager.dispatchMediaKeyEvent(down)
-            audioManager.dispatchMediaKeyEvent(up)
+            am.dispatchMediaKeyEvent(down)
+            am.dispatchMediaKeyEvent(up)
             when (action.lowercase()) {
                 "next" -> "Don skip to next track/video, Boss!"
                 "previous", "prev" -> "Don return to previous track/video, Boss!"
@@ -1060,11 +1072,12 @@ class PhoneControlManager(private val context: Context) {
     }
 
     fun setStreamVolumePercent(streamType: Int, percent: Int) {
+        val am = audioManager ?: return
         val clamped = percent.coerceIn(0, 100)
         try {
-            val max = audioManager.getStreamMaxVolume(streamType).coerceAtLeast(1)
+            val max = am.getStreamMaxVolume(streamType).coerceAtLeast(1)
             val target = ((clamped / 100f) * max).toInt().coerceIn(0, max)
-            audioManager.setStreamVolume(streamType, target, 0)
+            am.setStreamVolume(streamType, target, 0)
         } catch (e: Exception) {
             Log.w(TAG, "Unable to set stream volume", e)
         }
@@ -1072,10 +1085,11 @@ class PhoneControlManager(private val context: Context) {
 
     fun setRingerMode(mode: String): String {
         try {
+            val am = audioManager ?: return openSettingsIntent(Settings.ACTION_SOUND_SETTINGS)
             when (mode.lowercase()) {
-                "silent" -> audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
-                "vibrate" -> audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-                else -> audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                "silent" -> am.ringerMode = AudioManager.RINGER_MODE_SILENT
+                "vibrate" -> am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                else -> am.ringerMode = AudioManager.RINGER_MODE_NORMAL
             }
             return "Don do am Boss"
         } catch (e: Exception) {
