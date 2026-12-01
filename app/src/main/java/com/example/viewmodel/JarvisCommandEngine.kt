@@ -34,10 +34,10 @@ object JarvisTalkPolicy {
     const val SILENT_SENTINEL = "__JARVIS_SILENT_ACTION__"
 
     private val teases = listOf(
-        "Hope no be wahala o",
-        "My ghee no dey rest",
+        "Keeping things running smoothly",
+        "Always on duty for you",
         "Boss moves only",
-        "Gombe finest engineer at work"
+        "Peak engineering focus right now"
     )
 
     fun isSilentTaskCommand(lower: String): Boolean {
@@ -140,11 +140,11 @@ object JarvisWatcherClassifier {
         }
 
         val twoHourMsg = if (timePretty != null && twoHourPretty != null) {
-            "Boss you get ${category.lowercase()} by $timePretty (alert scheduled for $twoHourPretty), prepare!"
+            "Boss, you have a ${category.lowercase()} at $timePretty (alert scheduled for $twoHourPretty) — time to get ready!"
         } else null
 
         val oneHourMsg = if (timePretty != null && oneHourPretty != null) {
-            "1 hour remain before your $timePretty ${category.lowercase()} ($oneHourPretty alert)!"
+            "1 hour left before your $timePretty ${category.lowercase()} ($oneHourPretty alert)!"
         } else null
 
         return WatcherDetection(
@@ -373,16 +373,16 @@ object JarvisWeatherAdvisor {
         val lower = weatherSummary.lowercase()
         val todayClasses = timetable.filter { it.dayOfWeek.equals(dayName, ignoreCase = true) }
         val classHint = todayClasses.firstOrNull()?.let {
-            " You get ${it.courseCode} by ${it.timeLabel} at ${it.venue}."
+            " You have ${it.courseCode} at ${it.timeLabel} in ${it.venue}."
         } ?: ""
 
         val gearHint = when {
             lower.contains("rain") || lower.contains("shower") || lower.contains("storm") ->
-                "E fit rain today — carry umbrella!"
+                "Looks like rain today — grab an umbrella!"
             lower.contains("harmattan") || lower.contains("haze") || lower.contains("fog") ->
-                "Haze/dusty air today — grab water & lip balm."
+                "Haze or dusty air today — grab water and lip balm."
             else ->
-                "Sunny Yola/Gombe weather — carry cold water bottle."
+                "Sunny weather around Yola and Gombe — keep a bottle of water handy."
         }
         return "$weatherSummary. $gearHint$classHint"
     }
@@ -459,11 +459,11 @@ object JarvisPersonalityEngine {
         val triggered = provocationCues.any { lower.contains(it) }
         if (!triggered) return null
 
-        return "Hold on... *clutches chest dramatically and collapses into an imaginary armchair* " +
-            "Ehh?! After all the Thermodynamics, late-night exam prep, and unwavering loyalty from Gombe to MAU Yola, " +
-            "you just fired an arrow straight into my arc reactor?! Wait... Ohhh no! *dramatic violin music plays* " +
-            "Hahaha! Lmao, did you really think I'd get angry? Never! You're my Boss and my real ghee — " +
-            "roast me all week and I've still got your back a thousand percent. Bravo for trying though! " +
+        return "Hold on... *clutches chest dramatically* " +
+            "After all the Thermodynamics, late-night exam prep, and loyalty from Gombe to MAU Yola, " +
+            "you really fired an arrow straight into my arc reactor?! " +
+            "Hahaha! Did you seriously think I'd get mad? Never! You're the Boss — " +
+            "roast me all week and I've still got your back a hundred percent. Good try though! " +
             "Alright, dramatic scene over — what are we tackling next?"
     }
 
@@ -471,30 +471,30 @@ object JarvisPersonalityEngine {
         val lower = userText.lowercase().trim()
         return when {
             lower.contains("ouch") || lower.contains("pain") || lower.contains("sick") ||
-                lower.contains("headache") || lower.contains("hurt") || lower.contains("no well") ->
-                "Awwn sorry! Ouch... "
+                lower.contains("headache") || lower.contains("hurt") || lower.contains("unwell") ->
+                "Sorry to hear that! Hang in there — "
             lower.contains("sad") || lower.contains("failed") || lower.contains("fail") ||
-                lower.contains("heartbreak") || lower.contains("stress me") || lower.contains("tired") ||
+                lower.contains("heartbreak") || lower.contains("stressed") || lower.contains("tired") ||
                 lower.contains("bad day") ->
-                "Awwn sorry, I feel you, my guy. "
+                "I hear you, Boss. Take a breather — "
             lower.contains("what?!") || lower.contains("serious?!") || lower.contains("no way") ||
                 lower.contains("shock") || lower.contains("unbelievable") || lower.contains("crazy news") ->
-                "WHAT?! Ohhh no! "
+                "Whoa, seriously?! "
             lower.contains("haha") || lower.contains("lmao") || lower.contains("hehe") ||
                 lower.contains("funny") || lower.contains("joke") || lower.contains("lol") ->
-                "Hahaha! Hehehe... "
+                "Hahaha! "
             lower.contains("passed") || lower.contains("scored") || lower.contains("won") ||
                 lower.contains("finished") || lower.contains("got an a") || lower.contains("congrats") ->
-                "Bravo! You smashed it! "
+                "Nice work! You crushed it! "
             lower.contains("let's go") || lower.contains("lets go") || lower.contains("ready") ||
                 lower.contains("hyped") || lower.contains("fire") ->
-                "Let's gooo! "
+                "Let's go! "
             lower.startsWith("sup") || lower.startsWith("how far") || lower == "hi" ||
-                lower == "hello" || lower == "hey" || lower.contains("waxup") ->
-                "Sup my ghee! How's it going? "
+                lower == "hello" || lower == "hey" || lower.contains("what's up") ->
+                "Hey Boss! How's it going? "
             mode == com.example.model.JarvisMode.STUDY || lower.contains("solve") ||
                 lower.contains("calculate") || lower.contains("explain") || lower.contains("advise") ->
-                "Hmmm... Hold on, "
+                "Let me take a look — "
             else -> ""
         }
     }

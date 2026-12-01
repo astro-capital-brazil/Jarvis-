@@ -28,10 +28,14 @@ import com.example.hardware.JarvisSpeechManager
 import com.example.hardware.JarvisUnlockReceiver
 import com.example.hardware.PhoneControlManager
 import com.example.model.JarvisMode
+import com.example.model.JarvisSettingsState
 import com.example.model.QuizState
 import com.example.model.SupabaseConfig
+import com.example.model.VoiceStyle
 import com.example.ui.AuthScreen
+import com.example.ui.JarvisScreen
 import com.example.ui.LearnTab
+import com.example.ui.LiveDiagnosticNotifierBanner
 import com.example.ui.MemoryScreen
 import com.example.ui.theme.JarvisTheme
 import com.example.viewmodel.JarvisCallButlerEngine
@@ -43,11 +47,13 @@ import com.example.viewmodel.JarvisSecurityScanner
 import com.example.viewmodel.JarvisViewModel
 import com.example.viewmodel.JarvisWeatherAdvisor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -74,8 +80,18 @@ class FeatureCompatibilityDiagnosticTest {
             crashes.isEmpty()
         )
         val report = JarvisStepNotifier.formatFullReport()
+        println("=== MODULE DIAGNOSTIC REPORT ===\n$report")
         assertTrue(report.contains("PASS="))
         assertTrue(report.contains("CRASH=0"))
+
+        val modules = JarvisStepNotifier.moduleSummaries(lines)
+        val firebaseSummary = modules.firstOrNull { it.module == "Firebase" }
+        val supabaseSummary = modules.firstOrNull { it.module == "Supabase" }
+        assertNotNull("Firebase module summary missing", firebaseSummary)
+        assertNotNull("Supabase module summary missing", supabaseSummary)
+        assertEquals(0, firebaseSummary!!.crashCount)
+        assertEquals(0, supabaseSummary!!.crashCount)
+        assertTrue("Expected zero crashes across every module", modules.all { it.crashCount == 0 })
     }
 
     @Test
@@ -244,5 +260,92 @@ class FeatureCompatibilityDiagnosticTest {
             speech.release()
             Thread.setDefaultUncaughtExceptionHandler(originalHandler)
         }
+    }
+
+    @Test
+    fun `default voice style is pure English and offline responses avoid Pidgin`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = JarvisSettingsState()
+        assertEquals(VoiceStyle.ENGLISH, settings.voiceStyle)
+
+        val vault = JarvisVaultRepository(context)
+        assertEquals(VoiceStyle.ENGLISH, vault.settings.value.voiceStyle)
+
+        val samples = listOf(
+            JarvisOfflineBrain.buildReply("time", mode = JarvisMode.NORMAL),
+            JarvisOfflineBrain.buildReply("hello jarvis", mode = JarvisMode.JIST),
+            JarvisOfflineBrain.buildReply("thermodynamics", mode = JarvisMode.STUDY),
+            JarvisWeatherAdvisor.buildAdvice("Gombe 34C", emptyList(), "Monday"),
+            JarvisPersonalityEngine.handleProvocation("you are useless").orEmpty()
+        )
+        val pidginMarkers = listOf("we dey", "sharp sharp", "wetin", "don do am", "abeg", "my ghee")
+        samples.forEach { reply ->
+            assertTrue("Expected non-blank English reply", reply.isNotBlank())
+            pidginMarkers.forEach { marker ->
+                assertFalse(
+                    "Unexpected Pidgin marker '$marker' in: $reply",
+                    reply.contains(marker, ignoreCase = true)
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `unmetered wifi check returns false when offline or metered and notifier stays visible on AuthScreen`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pcm = PhoneControlManager(context)
+        assertFalse(pcm.isUnmeteredWifiConnected())
+
+        JarvisStepNotifier.clearAll()
+        JarvisStepCompatibilityProbe.runFullDeviceAndFeatureScan(context)
+
+        composeRule.setContent {
+            JarvisTheme {
+                AuthScreen(onAuthSuccess = {})
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("diag_notifier_bar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `notifier stays visible across restored JarvisScreen tabs`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pcm = PhoneControlManager(context)
+        JarvisStepNotifier.clearAll()
+        JarvisStepCompatibilityProbe.runFullDeviceAndFeatureScan(context)
+
+        val speech = JarvisSpeechManager(context)
+        val vm = JarvisViewModel(
+            repository = JarvisFirestoreRepository(db = null),
+            aiRepository = JarvisAiRepository(),
+            phoneControlManager = pcm,
+            speechManager = speech,
+            currentUserId = "offline_boss",
+            userDisplayName = "Boss Offline",
+            appContext = context,
+            isFirebaseOfflineMode = true
+        )
+        try {
+            composeRule.setContent {
+                JarvisTheme {
+                    JarvisScreen(viewModel = vm, onSignOut = {})
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("diag_notifier_bar").assertIsDisplayed()
+            composeRule.onNodeWithTag("nav_tab_chat").assertIsDisplayed()
+            composeRule.onNodeWithTag("nav_tab_controls").assertIsDisplayed()
+        } finally {
+            speech.release()
+        }
+    }
+
+    @Test
+    fun `restored MainActivity creates and launches safely without crashes`() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        assertNotNull(activity)
+        controller.pause().stop().destroy()
     }
 }

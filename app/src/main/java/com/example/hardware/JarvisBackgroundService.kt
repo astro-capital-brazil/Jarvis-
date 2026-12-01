@@ -212,7 +212,14 @@ class JarvisBackgroundService : Service() {
                 delay(30_000L)
                 // When main UI is closed/destroyed, JarvisBackgroundService takes over 24/7 Autopilot!
                 if (!JarvisCommandBus.isUiActive) {
-                    runBackgroundAutopilotTick()
+                    runCatching { runBackgroundAutopilotTick() }.onFailure { err ->
+                        Log.w(TAG, "Background autopilot tick error", err)
+                        com.example.diagnostics.JarvisStepNotifier.recordCrash(
+                            "Autopilot",
+                            "Background Tick",
+                            err
+                        )
+                    }
                 }
             }
         }
@@ -530,7 +537,7 @@ class JarvisBackgroundService : Service() {
                         }
                         val delay = when {
                             error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
-                            consecutiveErrors > 5 -> 3000L
+                            consecutiveErrors > 5 -> 6000L
                             else -> 700L
                         }
                         lastErrorNote = if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
@@ -656,7 +663,7 @@ class JarvisBackgroundService : Service() {
                 }
             }
             if (remainingAi.isEmpty() && results.isNotEmpty()) {
-                val msg = "Let's gooo! Multi-task done Boss: ${results.joinToString(". ")}"
+                val msg = "All set! Completed tasks, Boss: ${results.joinToString(". ")}"
                 showSiriWakeHud("DONE", msg, 5_000L)
                 speakThenResumeListening(msg)
                 return
@@ -885,8 +892,18 @@ class JarvisBackgroundService : Service() {
                     else -> 0.6f
                 }
                 phoneControlManager.applySystemBrightness(null, lvl)
-                "Don set brightness, Boss."
+                "Brightness adjusted, Boss."
             }
+            command.startsWith("tap ") || command.startsWith("click ") -> {
+                val target = commandRaw.replace(Regex("^(?:tap|click)\\s+", RegexOption.IGNORE_CASE), "").trim()
+                phoneControlManager.tapScreenElement(target)
+            }
+            command.startsWith("type ") -> {
+                val textToType = commandRaw.replace(Regex("^type\\s+", RegexOption.IGNORE_CASE), "").trim()
+                phoneControlManager.typeIntoFocusedField(textToType)
+            }
+            command.contains("scroll down") -> phoneControlManager.scrollActiveWindow(forward = true)
+            command.contains("scroll up") -> phoneControlManager.scrollActiveWindow(forward = false)
             command.contains("wifi") || command.contains("wi-fi") -> phoneControlManager.controlWifi(turnOn)
             command.contains("data saver") -> phoneControlManager.controlDataSaver(turnOn)
             command.contains("data") -> phoneControlManager.controlMobileData(turnOn)

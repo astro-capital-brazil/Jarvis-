@@ -89,7 +89,7 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
     private val offlineNotificationsFlow = MutableStateFlow(
         listOf(
             InboxNotification(id = "off_n1", userId = "offline_boss", appName = "Phone", senderName = "Michael Yakubu", body = "Missed call at 7:40 AM", unread = true),
-            InboxNotification(id = "off_n2", userId = "offline_boss", appName = "WhatsApp", senderName = "David", body = "Omo you don finish the Kirchhoff loop assignment?", unread = true)
+            InboxNotification(id = "off_n2", userId = "offline_boss", appName = "WhatsApp", senderName = "David", body = "Hey, have you finished the Kirchhoff loop assignment yet?", unread = true)
         )
     )
     private val offlineNotesFlow = MutableStateFlow<List<NoteItem>>(emptyList())
@@ -378,9 +378,9 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
 
             listOf(
                 Triple("Phone", "Michael Yakubu", "Missed call at 7:40 AM"),
-                Triple("WhatsApp", "Michael Yakubu", "Waxup boss"),
-                Triple("WhatsApp", "David", "Omo you don finish the Kirchhoff loop assignment?"),
-                Triple("WhatsApp", "Joseph", "We dey LT 4 front row already o")
+                Triple("WhatsApp", "Michael Yakubu", "Hey Boss, how's your morning going?"),
+                Triple("WhatsApp", "David", "Have you finished the Kirchhoff loop assignment?"),
+                Triple("WhatsApp", "Joseph", "We're already seated in the front row at LT 4")
             ).forEach { (app, sender, body) ->
                 val nRef = userRef.collection("notifications").document()
                 batch.set(

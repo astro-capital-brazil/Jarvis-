@@ -62,6 +62,7 @@ class JarvisVaultRepository(context: Context) {
         private const val KEY_LAST_INTERACTION = "last_interaction_millis"
         private const val KEY_CACHED_TIMETABLE = "cached_timetable_snapshot_json"
         private const val KEY_AUTOPILOT_LOGS = "autopilot_logs_json"
+        private const val KEY_MIGRATED_EN_V2 = "migrated_en_v2"
     }
 
     private val _pdfs = MutableStateFlow(loadPdfs())
@@ -378,7 +379,17 @@ class JarvisVaultRepository(context: Context) {
         greetingStartHour = prefs.getInt(KEY_MORNING_HOUR, 6),
         greetingStartMinute = prefs.getInt(KEY_MORNING_MIN, 0),
         voiceSpeed = VoiceSpeed.fromRaw(prefs.getString(KEY_VOICE_SPEED, VoiceSpeed.NORMAL.name)),
-        voiceStyle = VoiceStyle.fromRaw(prefs.getString(KEY_VOICE_STYLE, VoiceStyle.PIDGIN.name)),
+        voiceStyle = run {
+            if (!prefs.getBoolean(KEY_MIGRATED_EN_V2, false)) {
+                prefs.edit()
+                    .putString(KEY_VOICE_STYLE, VoiceStyle.ENGLISH.name)
+                    .putBoolean(KEY_MIGRATED_EN_V2, true)
+                    .apply()
+                VoiceStyle.ENGLISH
+            } else {
+                VoiceStyle.fromRaw(prefs.getString(KEY_VOICE_STYLE, VoiceStyle.ENGLISH.name))
+            }
+        },
         handsFreeModeEnabled = prefs.getBoolean(KEY_HANDS_FREE, false),
         lastMorningGreetingDate = prefs.getString(KEY_LAST_GREETED_DATE, "") ?: "",
         alwaysListeningEnabled = prefs.getBoolean(KEY_ALWAYS_LISTENING, false),

@@ -168,14 +168,21 @@ fun AuthScreen(
                 .padding(horizontal = 20.dp, vertical = 20.dp),
             contentAlignment = Alignment.Center
         ) {
-            Card(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 460.dp),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = HudSurface.copy(alpha = 0.95f)),
-                border = BorderStroke(1.dp, HudSurfaceBorder)
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                LiveDiagnosticNotifierBanner()
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = HudSurface.copy(alpha = 0.95f)),
+                    border = BorderStroke(1.dp, HudSurfaceBorder)
+                ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -383,6 +390,7 @@ fun AuthScreen(
                         )
                     }
                 }
+            }
             }
         }
     }

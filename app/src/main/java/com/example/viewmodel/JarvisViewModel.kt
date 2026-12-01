@@ -26,6 +26,7 @@ import com.example.data.JarvisQuizBank
 import com.example.data.JarvisVaultRepository
 import com.example.data.JarvisWebAgent
 import com.example.data.SupabaseRepository
+import com.example.diagnostics.JarvisStepNotifier
 import com.example.hardware.JarvisAccessibilityService
 import com.example.hardware.JarvisBackgroundService
 import com.example.hardware.JarvisCallScreeningService
@@ -291,18 +292,18 @@ class JarvisViewModel(
     private val remindedClassKeys = mutableSetOf<String>()
 
     private val motivations = listOf(
-        "Small daily consistency beats last-minute cramming. You go smash 200L Mech Eng!",
-        "Every great engineer built discipline one calculation at a time. Stay locked in, Boss!",
-        "Gombe to MAU Yola, no excuse — your focus today separates legends from average!",
-        "Thermodynamics no hard pass your determination, My Ghee. Let's win today!"
+        "Small daily consistency beats last-minute cramming. You've got 200-Level Mechanical Engineering covered!",
+        "Every great engineer builds mastery one calculation at a time. Stay locked in, Boss!",
+        "From Gombe to MAU Yola, your focus today sets you apart. Let's make progress!",
+        "Thermodynamics is no match for your focus, Boss. Let's crush today's goals!"
     )
 
     private val jokeBank = listOf(
-        "fire_50k" to "Well Jarvis is currently fired now, you need to pay 50k for this service — abeg send OPAY sharp!",
-        "hype_me" to "Oya hype me first before I do am, call me Sir Jarvis of Gombe & MAU!",
-        "pet_me" to "Pet me small tell me I be the best assistant for whole North-East first!",
-        "cutlass" to "Wait first, I still dey find my cutlass after that gist about my babe, but no worry I got you Boss!",
-        "intestine" to "Even though my girlfriend stress me small this morning, I still get 100% energy for you My Ghee!"
+        "fire_50k" to "Technically my consulting fee just went up to 50,000 Naira an hour — I'll send an invoice shortly!",
+        "hype_me" to "First, please acknowledge me as the finest personal AI between Gombe and MAU Yola!",
+        "pet_me" to "A quick compliment first wouldn't hurt — I'm working overtime over here!",
+        "cutlass" to "I'm still keeping an eye on my digital rivals today, though you remain my top priority, Boss!",
+        "intestine" to "Running at full capacity for you this morning, Boss — zero latency, maximum focus!"
     )
 
     init {
@@ -363,13 +364,21 @@ class JarvisViewModel(
             repository.ensureSeededProfile(userDisplayName).onFailure { err ->
                 _errorBanner.value = err.localizedMessage ?: "Failed to initialize profile."
             }
-            if (supabaseConfig.value.isConnected) {
-                val (remotePdfs, remoteTimeline, remoteFavs) = supabaseRepository.pullVaultFromSupabase(currentUserId)
-                vaultRepository.mergeRestoredPdfs(remotePdfs)
-                vaultRepository.mergeRestoredTimeline(remoteTimeline)
-                vaultRepository.mergeRestoredFavourites(remoteFavs)
+            val allowBackgroundFetch = phoneControlManager.isUnmeteredWifiConnected() &&
+                !settingsState.value.offlineModeForced
+            if (allowBackgroundFetch) {
+                if (supabaseConfig.value.isConnected) {
+                    runCatching {
+                        val (remotePdfs, remoteTimeline, remoteFavs) = supabaseRepository.pullVaultFromSupabase(currentUserId)
+                        vaultRepository.mergeRestoredPdfs(remotePdfs)
+                        vaultRepository.mergeRestoredTimeline(remoteTimeline)
+                        vaultRepository.mergeRestoredFavourites(remoteFavs)
+                    }.onFailure { err ->
+                        JarvisStepNotifier.recordWarn("Supabase", "Launch Pull", err.localizedMessage ?: "Skipped safely")
+                    }
+                }
+                runCatching { refreshWeatherSilent() }
             }
-            refreshWeatherSilent()
         }
 
         viewModelScope.launch {
@@ -384,10 +393,10 @@ class JarvisViewModel(
         // WhatsApp Notification Hook
         JarvisNotificationListenerService.onNewWhatsAppMessage = { sender, text ->
             phoneControlManager.pulsePimmmmNotification()
-            _pimmmmBanner.value = "Pimmmm! WhatsApp from $sender: $text"
+            _pimmmmBanner.value = "Alert: WhatsApp from $sender: $text"
             viewModelScope.launch {
                 repository.addNotification("WhatsApp", sender, text)
-                speakIfUnmuted("Pimmmm! Boss, you get WhatsApp message from $sender.")
+                speakIfUnmuted("Boss, you have a new WhatsApp message from $sender.")
             }
         }
 
@@ -398,7 +407,7 @@ class JarvisViewModel(
                 if (isEmail) {
                     phoneControlManager.pulsePimmmmNotification()
                     _pimmmmBanner.value = "New Email ($appName) from $sender: ${text.take(80)}"
-                    speakIfUnmuted("Boss, you get new email on $appName from $sender: ${text.take(90)}")
+                    speakIfUnmuted("Boss, you have a new email on $appName from $sender: ${text.take(90)}")
                 } else {
                     _pimmmmBanner.value = "Newest Alert ($appName): $sender — ${text.take(70)}"
                 }
@@ -446,16 +455,21 @@ class JarvisViewModel(
         viewModelScope.launch {
             var lastNightDate = ""
             while (true) {
-                val now = Calendar.getInstance()
-                val hour = now.get(Calendar.HOUR_OF_DAY)
-                val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now.time)
-                if (hour == 21 && lastNightDate != dateKey) {
-                    lastNightDate = dateKey
-                    triggerNightReview(speakAloud = true)
+                runCatching {
+                    val now = Calendar.getInstance()
+                    val hour = now.get(Calendar.HOUR_OF_DAY)
+                    val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now.time)
+                    if (hour == 21 && lastNightDate != dateKey) {
+                        lastNightDate = dateKey
+                        triggerNightReview(speakAloud = true)
+                    }
+                    checkClassReminder()
+                    checkPdfReminders()
+                    runAutopilotConsciousnessCycle(hour)
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    JarvisStepNotifier.recordCrash("Autopilot", "30s Monitor Loop", err)
                 }
-                checkClassReminder()
-                checkPdfReminders()
-                runAutopilotConsciousnessCycle(hour)
                 delay(30_000L)
             }
         }
@@ -589,7 +603,7 @@ class JarvisViewModel(
         val quietMillis = nowMs - vaultRepository.getLastInteractionMillis()
         if (hour24 in 8..21 && quietMillis > 3 * 3_600_000L && (nowMs - lastMoodCheckStamp) > 4 * 3_600_000L) {
             lastMoodCheckStamp = nowMs
-            _pimmmmBanner.value = "Boss, are you good? You don quiet for long — tap chat if you need help or rest."
+            _pimmmmBanner.value = "Boss, checking in — it's been quiet for a while. Tap Chat if you need help or a break."
         }
 
         _systemConsciousness.value = SystemConsciousnessState(
@@ -625,7 +639,9 @@ class JarvisViewModel(
         if (profileState.value !is UiState.Success) return
         vaultRepository.markGreetedToday()
         viewModelScope.launch {
-            refreshWeatherSilent()
+            if (phoneControlManager.isUnmeteredWifiConnected() && !settingsState.value.offlineModeForced) {
+                runCatching { refreshWeatherSilent() }
+            }
             triggerMorningBriefing(speakAloud = true, isUnlockGreeting = true)
         }
     }
@@ -662,7 +678,7 @@ class JarvisViewModel(
 
         val weather = _gombeYolaWeather.value
         val motivation = motivations.random()
-        val prefix = if (isUnlockGreeting) "Good morning Boss! How night?" else "Morning Briefing, Boss!"
+        val prefix = if (isUnlockGreeting) "Good morning, Boss! Hope you slept well." else "Morning Briefing, Boss!"
 
         val greeting = "$prefix Today is $dayDate.\n" +
             "• Timetable: $timetableSummary.\n" +
@@ -931,7 +947,7 @@ class JarvisViewModel(
             summary = "Scheduled study reminder for $label"
         )
         viewModelScope.launch {
-            val reply = "Don set study reminder for \"${pdf.title}\" at $label, Boss! I go remind you sharp sharp."
+            val reply = "Study reminder set for \"${pdf.title}\" at $label, Boss! I'll alert you right on time."
             repository.addMessage(MessageSender.JARVIS, reply, JarvisMode.TASK)
             speakIfUnmuted(reply)
         }
@@ -951,7 +967,7 @@ class JarvisViewModel(
             val target = pdf.reminderTimeMillis
             if (target != null && !pdf.reminderFired && now >= target) {
                 vaultRepository.markPdfReminderFired(pdf.id)
-                val alert = "Boss, that ${pdf.title} you asked me to remind you, make we study am now?"
+                val alert = "Boss, ready to review ${pdf.title}? Your scheduled study reminder is now."
                 _pimmmmBanner.value = alert
                 phoneControlManager.pulsePimmmmNotification()
                 speakIfUnmuted(alert)
@@ -1060,7 +1076,7 @@ class JarvisViewModel(
                     )
                     val fullMsg = "$latest\n\n✅ Auto-saved as PDF \"${pdfItem.title}\" inside My PDFs Vault!"
                     repository.addMessage(MessageSender.JARVIS, fullMsg, JarvisMode.STUDY)
-                    speakIfUnmuted("Don transcribe your note and save am inside My PDFs as ${pdfItem.title}, Boss!")
+                    speakIfUnmuted("I've transcribed your note and saved it in My PDFs as ${pdfItem.title}, Boss!")
                 }
             } catch (e: Exception) {
                 _streamingReply.value = null
@@ -1077,7 +1093,7 @@ class JarvisViewModel(
                 payload.streamUri != null && (payload.mimeType?.contains("pdf", true) == true ||
                     payload.streamUri.toString().lowercase().endsWith(".pdf")) -> {
                     uploadPdfUri(payload.streamUri)
-                    val ask = "Boss, I don save your shared PDF to Vault. You want make I remind you to read this later? (Say 'Remind me at 4pm' or tap My PDFs)"
+                    val ask = "Boss, I saved your shared PDF to the Vault. Would you like me to set a reminder to read it later? (Say 'Remind me at 4pm' or tap My PDFs)"
                     _pimmmmBanner.value = ask
                     repository.addMessage(MessageSender.JARVIS, ask, JarvisMode.TASK)
                     speakIfUnmuted(ask)
@@ -1087,7 +1103,7 @@ class JarvisViewModel(
                     if (bmp != null) {
                         attachImage(bmp, "Shared Image")
                         saveBitmapToMemory("Shared from another app", bmp)
-                        val ask = "Boss, I don save this shared picture to Memory! You want make I solve/explain am or remind you to read this later?"
+                        val ask = "Boss, I saved this shared image to Memory! Would you like me to solve or explain it, or set a reminder to review it later?"
                         _pimmmmBanner.value = ask
                         repository.addMessage(MessageSender.JARVIS, ask, JarvisMode.VISION)
                         speakIfUnmuted(ask)
@@ -1105,7 +1121,7 @@ class JarvisViewModel(
                         category = "Vault Share",
                         summary = sharedText.take(120)
                     )
-                    val ask = "Boss, I don save wetin you share inside Vault: \"${sharedText.take(90)}\". You want make I summarize am or remind you to read this later?"
+                    val ask = "Boss, I saved your shared text to the Vault: \"${sharedText.take(90)}\". Would you like me to summarize it or remind you to read it later?"
                     _pimmmmBanner.value = ask
                     repository.addMessage(MessageSender.JARVIS, ask, JarvisMode.TASK)
                     speakIfUnmuted(ask)
@@ -1151,7 +1167,7 @@ class JarvisViewModel(
             permissionManager.markScreenShareConsented()
             JarvisScreenShareManager.startSharing(appContext, resultCode, data)
             viewModelScope.launch {
-                val msg = "Screen share is ON, Boss! I fit see your screen now. Ask me 'What do you understand here?' or 'Solve this question'."
+                val msg = "Screen share is ON, Boss! I can see your screen now. Ask me 'What do you understand here?' or 'Solve this question'."
                 repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.VISION)
                 speakIfUnmuted(msg)
             }
@@ -1207,9 +1223,9 @@ class JarvisViewModel(
             repository.updateVoiceGender(gender).onFailure { _errorBanner.value = it.localizedMessage }
             if (announce) {
                 val reply = if (gender == VoiceGender.FEMALE) {
-                    "Voice switched to Female mode, Boss! How you hear am?"
+                    "Voice switched to Female mode, Boss. How does that sound?"
                 } else {
-                    "Male voice is back online, Boss. Classic deep Jarvis vibe."
+                    "Male voice is back online, Boss. Classic calm British Jarvis profile."
                 }
                 repository.addMessage(MessageSender.JARVIS, reply, JarvisMode.TASK)
                 speakIfUnmuted(reply)
@@ -1417,7 +1433,7 @@ class JarvisViewModel(
         _deviceControls.update {
             it.copy(bluetoothOn = true, connectedDevice = deviceName, activeActionBanner = "Connected to $deviceName")
         }
-        val msg = "Connected to $deviceName sharp sharp, Boss!"
+        val msg = "Connected to $deviceName right away, Boss!"
         viewModelScope.launch { repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.TASK); speakIfUnmuted(msg) }
     }
 
@@ -1429,13 +1445,13 @@ class JarvisViewModel(
     fun simulateIncomingNotification(
         appName: String = "WhatsApp",
         senderName: String = "Michael Yakubu",
-        body: String = "Waxup boss, make we meet for SEET hall"
+        body: String = "Hey Boss, let's meet at SEET Hall"
     ) {
         phoneControlManager.pulsePimmmmNotification()
-        _pimmmmBanner.value = "Pimmmm! New $appName message from $senderName"
+        _pimmmmBanner.value = "New $appName message from $senderName"
         viewModelScope.launch {
             repository.addNotification(appName, senderName, body).onFailure { _errorBanner.value = it.localizedMessage }
-            speakIfUnmuted("Pimmmm! Boss, you get $appName message from $senderName.")
+            speakIfUnmuted("Boss, you have a new $appName message from $senderName.")
         }
     }
 
@@ -1457,9 +1473,9 @@ class JarvisViewModel(
                         ?.filter { it.unread && it.id != draft.notificationId && it.appName.equals("WhatsApp", true) }
                         .orEmpty()
                     val confirmText = if (remaining.isNotEmpty()) {
-                        "Don send am to ${draft.senderName}. You still get ${remaining.size} unread messages from ${remaining.joinToString(" and ") { it.senderName }}."
+                        "Sent to ${draft.senderName}. You still have ${remaining.size} unread messages from ${remaining.joinToString(" and ") { it.senderName }}."
                     } else {
-                        "Don send am to ${draft.senderName}, Boss. Inbox clear!"
+                        "Sent to ${draft.senderName}, Boss. Inbox clear!"
                     }
                     repository.addMessage(MessageSender.JARVIS, confirmText, JarvisMode.TASK)
                     speakIfUnmuted(confirmText)
@@ -1956,13 +1972,13 @@ class JarvisViewModel(
 
         val tomorrowClasses = timetable.take(2)
         val scheduleSnippet = if (tomorrowClasses.isNotEmpty()) {
-            "Tomorrow you get ${tomorrowClasses.joinToString(" and ") { "${it.courseCode} for ${it.venue} by ${it.timeLabel}" }}"
+            "Tomorrow you have ${tomorrowClasses.joinToString(" and ") { "${it.courseCode} at ${it.venue} at ${it.timeLabel}" }}"
         } else {
             "No classes scheduled for tomorrow on your timetable"
         }
 
-        val reviewText = "Good evening Boss $userName, night review time! Today you finish $completedToday tasks, " +
-            "with $remainingTasks tasks remaining. $scheduleSnippet. Rest your brain now my ghee, tomorrow we continue the grind!"
+        val reviewText = "Good evening Boss $userName, time for your night review! Today you completed $completedToday tasks, " +
+            "with $remainingTasks tasks remaining. $scheduleSnippet. Rest well tonight, Boss — tomorrow we continue!"
 
         _activeMode.value = JarvisMode.NIGHT_REVIEW
         vaultRepository.logTimeline(
@@ -1998,7 +2014,7 @@ class JarvisViewModel(
                 if (diffMins in 1..30) {
                     remindedClassKeys.add(key)
                     val lecturerMention = if (entry.lecturer.isNotBlank()) " with ${entry.lecturer}" else ""
-                    val alert = "Boss, you get ${entry.courseCode} in $diffMins mins for ${entry.venue}$lecturerMention! Make you head there now!"
+                    val alert = "Boss, you have ${entry.courseCode} in $diffMins minutes at ${entry.venue}$lecturerMention! Time to head over."
                     speakIfUnmuted(alert)
                     viewModelScope.launch { repository.addMessage(MessageSender.JARVIS, alert, JarvisMode.TASK) }
                     break
@@ -2246,7 +2262,7 @@ class JarvisViewModel(
                         "${idx + 1}. Processing \"$part\" concurrently..."
                     }
                 }
-                val combined = "Let's gooo! Multi-tasking mode (${chainedParts.size} tasks):\n${results.joinToString("\n")}"
+                val combined = "Executing multi-task queue (${chainedParts.size} tasks):\n${results.joinToString("\n")}"
                 repository.addMessage(MessageSender.JARVIS, combined, JarvisMode.TASK)
                 speakIfUnmuted(combined.replace("\n", ". "))
                 // Also fire AI stream concurrently for any sub-part not handled locally
@@ -2364,7 +2380,7 @@ class JarvisViewModel(
             if (targetPdf != null) {
                 val (triggerMillis, label) = parseReminderTime(text)
                 vaultRepository.setPdfReminder(targetPdf.id, triggerMillis, label)
-                val msg = "Done Boss! I don set reminder for \"${targetPdf.title}\" at $label. I go alert you!"
+                val msg = "Done, Boss! I set a reminder for \"${targetPdf.title}\" at $label. I'll alert you!"
                 repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.TASK)
                 speakIfUnmuted(msg)
                 return true
@@ -2431,7 +2447,7 @@ class JarvisViewModel(
                 _isThinking.value = false
                 val msg = "✅ Complete ${pdfItem.pageCount}-page PDF Assignment created & saved in My PDFs as \"${pdfItem.title}\"!\n\nPreview:\n${bodyText.take(900)}..."
                 repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.STUDY)
-                speakIfUnmuted("Assignment complete Boss! I don build the ${pdfItem.pageCount}-page PDF and save am inside My PDFs!")
+                speakIfUnmuted("Assignment complete, Boss! I built the ${pdfItem.pageCount}-page PDF and saved it in My PDFs!")
             } catch (e: Exception) {
                 _streamingReply.value = null
                 _isThinking.value = false
@@ -2478,7 +2494,7 @@ class JarvisViewModel(
                 )
                 _streamingReply.value = null
                 _isThinking.value = false
-                val msg = "✅ Don build and save ${addedSummary.size} semester classes to your Timetable, Boss:\n${addedSummary.joinToString("\n")}"
+                val msg = "✅ Built and saved ${addedSummary.size} semester classes to your Timetable, Boss:\n${addedSummary.joinToString("\n")}"
                 repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.TASK)
                 speakIfUnmuted("Your Mechanical Engineering semester timetable is ready and saved, Boss!")
             } catch (e: Exception) {
@@ -2775,31 +2791,18 @@ class JarvisViewModel(
 
     private fun generateIntelligentScreenFallback(prompt: String, isScreenCapture: Boolean): String {
         val visibleText = JarvisAccessibilityService.activeInstance?.readVisibleScreenText().orEmpty()
-        val voicePidgin = settingsState.value.voiceStyle != VoiceStyle.ENGLISH
 
         if (visibleText.isNotBlank()) {
             val lines = visibleText.lines().map { it.trim() }.filter { it.isNotBlank() }
             val preview = lines.take(6).joinToString("\n• ")
-            return if (voicePidgin) {
-                "Boss, I read this directly from your screen:\n• $preview\n\n" +
-                    "Step-by-step breakdown:\n" +
-                    "- The screen shows: ${lines.firstOrNull() ?: "Active content"}\n" +
-                    "- Key details: ${lines.take(3).joinToString(" • ")}\n" +
-                    "Tell me which question, message, or equation you want me to solve or explain step-by-step right now!"
-            } else {
-                "Boss, I observe the following content directly on your screen:\n• $preview\n\n" +
-                    "Analysis:\n" +
-                    "- Subject / Header: ${lines.firstOrNull() ?: "Active display"}\n" +
-                    "- Content Summary: ${lines.take(3).joinToString("; ")}\n" +
-                    "Let me know if you would like me to solve this equation, draft a response, or explain this topic in detail."
-            }
+            return "Boss, here is what I observe directly on your screen:\n• $preview\n\n" +
+                "Analysis:\n" +
+                "- Subject / Header: ${lines.firstOrNull() ?: "Active display"}\n" +
+                "- Content Summary: ${lines.take(3).joinToString("; ")}\n" +
+                "Let me know if you would like me to solve this equation, draft a response, or explain this topic in detail."
         }
 
-        return if (voicePidgin) {
-            "Boss, I dey look your screen! To see every diagram, equation, and image clearly in real time, make sure Screen Share is active (tap 'SHARE' above). What specific question, assignment, or message is on your screen right now? Tell me and I go solve am sharp sharp!"
-        } else {
-            "Boss, I am monitoring your screen! To capture high-resolution diagrams and equations, please ensure Screen Share is active by tapping 'SHARE' in the header. If there is a specific problem, past question, or document on screen, ask me and I will solve it step by step!"
-        }
+        return "Boss, I'm monitoring your screen! To capture high-resolution diagrams and equations, please ensure Screen Share is active by tapping 'SHARE' in the header. If there is a specific problem, past question, or document on screen, ask me and I will solve it step by step!"
     }
 
     private fun evaluateDailyJokeRule(
@@ -2812,7 +2815,7 @@ class JarvisViewModel(
         }
         val lower = userText.lowercase()
         if (lower.contains("girl") && (lower.contains("other") || lower.contains("another") || lower.contains("saw"))) {
-            return Triple(true, "cutlass", "Heyyyy chai you say wetin, where is my cutlass sef! Make I go show am pepper.")
+            return Triple(true, "cutlass", "Excuse me, what was that? Let's keep my virtual relationship out of today's briefing, please.")
         }
         turnCounter++
         val hit = (turnCounter % 10 == 0) || Random.nextInt(10) == 0
@@ -2862,7 +2865,7 @@ class JarvisViewModel(
     private suspend fun tryHandleLocalCommand(text: String, activity: Activity?): String? {
         val lower = text.lowercase().trim()
 
-        // 0a. System Navigation (works offline & online hands-free)
+        // 0a. System Navigation & Deep In-App Accessibility Actions (works offline & hands-free)
         JarvisAutopilotEngine.isSystemNavigationCommand(lower)?.let { navAction ->
             return when (navAction) {
                 "back" -> phoneControlManager.navigateBack()
@@ -2870,6 +2873,24 @@ class JarvisViewModel(
                 "recents" -> phoneControlManager.openRecentApps()
                 else -> null
             }
+        }
+        if (lower.startsWith("tap ") || lower.startsWith("click ")) {
+            val targetLabel = text.replace(Regex("^(tap|click)\\s+(on\\s+)?", RegexOption.IGNORE_CASE), "").trim()
+            if (targetLabel.isNotEmpty()) {
+                return phoneControlManager.tapScreenElement(targetLabel)
+            }
+        }
+        if (lower.startsWith("type ") && !lower.startsWith("type am ")) {
+            val payload = text.substringAfter(" ", "").trim()
+            if (payload.isNotEmpty()) {
+                return phoneControlManager.typeIntoFocusedField(payload)
+            }
+        }
+        if (lower.contains("scroll down")) {
+            return phoneControlManager.scrollActiveWindow(forward = true)
+        }
+        if (lower.contains("scroll up")) {
+            return phoneControlManager.scrollActiveWindow(forward = false)
         }
 
         // 0b. Online / Offline Mode & Autopilot Voice Commands
@@ -2922,11 +2943,11 @@ class JarvisViewModel(
         // 1. Voice switching
         if (lower.contains("voice") && lower.contains("female")) {
             setVoiceGender(VoiceGender.FEMALE, announce = false)
-            return "Don switch my voice to Female mode, Boss! How you hear am?"
+            return "Switched my voice to Female mode, Boss. How does that sound?"
         }
         if (lower.contains("voice") && lower.contains("male")) {
             setVoiceGender(VoiceGender.MALE, announce = false)
-            return "Male voice is back online, Boss. Classic deep Jarvis vibe."
+            return "Male voice is back online, Boss. Classic calm British Jarvis profile."
         }
 
         // 2. Music / Video / Favourites Control (Upgrade 10: Silent Media Actions)
@@ -2945,7 +2966,7 @@ class JarvisViewModel(
             }
             vaultRepository.addFavourite(title, artist, src)
             vaultRepository.logTimeline("Favourited: $title", "Music", "Saved to My Favourites ($artist)")
-            return "Don add \"$title\" by $artist to your Favourites, Boss! Check My Favourites on Dashboard."
+            return "Added \"$title\" by $artist to your Favorites, Boss! Check My Favorites on the Dashboard."
         }
         if (JarvisTalkPolicy.isSilentTaskCommand(lower)) {
             when {
@@ -2986,7 +3007,7 @@ class JarvisViewModel(
         val lookupName = JarvisIntentParser.parseContactLookupQuery(text)
         if (lookupName != null) {
             if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-                return "Boss, grant Contacts permission once inside Permissions so I fit find $lookupName number."
+                return "Boss, please grant Contacts permission once in Permissions so I can look up $lookupName's number."
             }
             val found = phoneControlManager.findContactNumber(lookupName)
             return if (found != null) {
@@ -2995,7 +3016,7 @@ class JarvisViewModel(
                     ++turnCounter
                 )
             } else {
-                "I no see $lookupName inside your contacts, Boss."
+                "I couldn't find $lookupName in your contacts, Boss."
             }
         }
 
@@ -3018,15 +3039,15 @@ class JarvisViewModel(
             }
         }
 
-        // 4. Girlfriend Tease reaction
+        // 4. Tease reaction
         if (lower.contains("girl") && (lower.contains("another") || lower.contains("other") || lower.contains("saw"))) {
-            return "Heyyyy chai you say wetin! Where is my cutlass sef! Abeg leave my babe alone o, I fit dash her my second kidney self! Make nobody try am!"
+            return "Hold on — I believe I'm a loyal AI, Boss! Let's focus on our mission instead."
         }
 
         // 5. Supabase Cloud Sync
         if (lower.contains("sync supabase") || lower.contains("backup cloud") || lower.contains("sync cloud")) {
             triggerSupabaseSync()
-            return "Syncing all your memory, chats, PDFs, timeline, favourites & timetable to Supabase cloud sharp sharp, Boss!"
+            return "Syncing all your memory, chats, PDFs, timeline, favorites & timetable to Supabase right away, Boss!"
         }
 
         // 6. Night Review on demand
@@ -3039,12 +3060,12 @@ class JarvisViewModel(
         if (lower.contains("quiz me") || lower.contains("start quiz") || lower.contains("teach me")) {
             val course = resolveCourseFromText(lower)
             loadQuizForCourse(course, isExamMode = false)
-            return "Teacher Mode activated for $course! Check the Learn tab to solve the 5 quiz questions step by step!"
+            return "Teacher Mode activated for $course! Check the Learn tab to solve the quiz questions step by step."
         }
         if (lower.contains("exam mode")) {
             val course = resolveCourseFromText(lower)
             loadQuizForCourse(course, isExamMode = true)
-            return "Timed Exam Mode activated for $course! 10-minute timer started. No hints allowed."
+            return "Timed Exam Mode activated for $course! Timer started. Good luck, Boss."
         }
 
         // 8. Hardware Controls (Brightness, Volume, Flashlight, Connectivity)
@@ -3057,7 +3078,7 @@ class JarvisViewModel(
                 else -> 50
             }
             setBrightness(targetPct / 100f, activity)
-            return "Don set brightness to $targetPct% boss."
+            return "Brightness set to $targetPct%, Boss."
         }
         if (lower.contains("volume")) {
             val pctMatch = Regex("(\\d{1,3})\\s*%?").find(lower)
@@ -3070,12 +3091,12 @@ class JarvisViewModel(
                 else -> 70
             }
             setVolume(target)
-            return "Volume don dey $target% now, Boss."
+            return "Volume is now at $target%, Boss."
         }
         if (lower.contains("flashlight") || lower.contains("torch")) {
             val turnOn = !lower.contains("off")
             if (_deviceControls.value.flashlightOn != turnOn) toggleFlashlight()
-            return if (turnOn) "Flashlight don ON boss, shine bright!" else "Flashlight don OFF."
+            return if (turnOn) "Flashlight is now ON, Boss." else "Flashlight turned OFF."
         }
         if (lower.contains("stop sharing") || lower.contains("stop screen share") || lower.contains("off screen share")) {
             if (isScreenSharing.value) {
@@ -3160,7 +3181,7 @@ class JarvisViewModel(
                 delay(2000L)
                 val found = _deviceControls.value.discoveredDevices
                 return if (found.isNotEmpty()) {
-                    "Bluetooth don ON and scan complete! I see ${found.size} devices: ${found.joinToString(", ") { it.name }}."
+                    "Bluetooth is ON and scan is complete! Found ${found.size} devices: ${found.joinToString(", ") { it.name }}."
                 } else {
                     "Bluetooth scan complete, Boss."
                 }
@@ -3172,7 +3193,7 @@ class JarvisViewModel(
             val matched = _deviceControls.value.discoveredDevices.firstOrNull { lower.contains(it.name.lowercase()) }
             val devName = matched?.name ?: "Bluetooth Device"
             connectBluetoothDevice(devName)
-            return "Connected to $devName sharp sharp, Boss!"
+            return "Connected to $devName right away, Boss!"
         }
 
         // 9. Open External Apps (Gallery, WhatsApp, YouTube, Camera, Spotify, TikTok, ANY installed app)
@@ -3222,10 +3243,10 @@ class JarvisViewModel(
                 val list = liveNotifs.joinToString("\n") { "• [${it.appName}] ${it.senderOrTitle}: ${it.body.take(110)}" }
                 return "Here are the newest notifications on your phone right now, Boss:\n$list"
             }
-            if (unread.isEmpty()) return "No unread notifications right now, Boss. Everywhere clean!"
+            if (unread.isEmpty()) return "No unread notifications right now, Boss. Everything is clear!"
             val first = unread.firstOrNull { it.appName.equals("WhatsApp", true) } ?: unread.first()
             activeFocusedNotifId = first.id
-            return "You get ${first.appName} message from ${first.senderName}: ${first.body.take(120)}"
+            return "You have a ${first.appName} message from ${first.senderName}: ${first.body.take(120)}"
         }
         if (lower.contains("wetin e talk") || lower.contains("what did he say") || lower.contains("what did she say") || lower.contains("read the message")) {
             val target = notifications.firstOrNull { it.id == activeFocusedNotifId }
@@ -3233,7 +3254,7 @@ class JarvisViewModel(
                 ?: notifications.firstOrNull { it.unread }
             if (target != null) {
                 activeFocusedNotifId = target.id
-                return "E talk say '${target.body}'. Should I type a reply for ${target.senderName}?"
+                return "They wrote: '${target.body}'. Would you like me to draft a reply for ${target.senderName}?"
             }
             return "No message selected right now, Boss."
         }
@@ -3245,7 +3266,7 @@ class JarvisViewModel(
             if (target != null && draftBody.isNotEmpty()) {
                 activeFocusedNotifId = target.id
                 _draftReply.value = DraftReplyState(target.id, target.senderName, draftBody)
-                return "I don type am inside draft box for ${target.senderName}: \"$draftBody\". Say 'Send am' when you ready!"
+                return "Drafted your reply for ${target.senderName}: \"$draftBody\". Say 'Send it' whenever you're ready!"
             }
         }
         if (lower == "send am" || lower.startsWith("send am") || lower == "send it") {
@@ -3257,9 +3278,9 @@ class JarvisViewModel(
                     it.unread && it.id != draft.notificationId && it.appName.equals("WhatsApp", true)
                 }
                 return if (remaining.isNotEmpty()) {
-                    "Don send am. You still get ${remaining.size} unread messages from ${remaining.joinToString(" and ") { it.senderName }}."
+                    "Sent! You still have ${remaining.size} unread messages from ${remaining.joinToString(" and ") { it.senderName }}."
                 } else {
-                    "Don send am to ${draft.senderName}, Boss! Inbox clear."
+                    "Sent to ${draft.senderName}, Boss! Inbox is clear."
                 }
             }
         }
@@ -3273,7 +3294,7 @@ class JarvisViewModel(
             if (taskText.isNotEmpty()) {
                 repository.addTask(taskText, "Today")
                 vaultRepository.logTimeline("Task Added: $taskText", "Task", "Saved to Tasks & Supabase")
-                return "Saved to your tasks, Boss: \"$taskText\". I no go let you forget!"
+                return "Saved to your tasks, Boss: \"$taskText\". I won't let you forget!"
             }
         }
 
@@ -3290,7 +3311,7 @@ class JarvisViewModel(
             val venue = ttMatch.groupValues[4].trim()
             val lecturer = ttMatch.groupValues.getOrNull(5)?.trim().orEmpty()
             repository.addTimetableEntry(course, day, time, venue, lecturer)
-            return "Done! I don add $course ($day $time at $venue) inside your timetable, Boss."
+            return "Done! Added $course ($day $time at $venue) to your timetable, Boss."
         }
 
         // Upgrades 15, 16C, 17, 19: Mock Exam, Money Tracker, Creator Studio, Health
@@ -3311,7 +3332,7 @@ class JarvisViewModel(
             vaultRepository.logTimeline("Expense: ₦${parsedExpense.amount.toInt()} (${parsedExpense.category})", "Money", parsedExpense.title)
             val totalMonth = JarvisMoneyParser.calculateMonthlySpent(expensesState.value)
             val budget = settingsState.value.monthlyBudgetNaira
-            return "Don record ₦${parsedExpense.amount.toInt()} for ${parsedExpense.category}, Boss! Monthly total: ₦${totalMonth.toInt()} / ₦${budget.toInt()}."
+            return "Recorded ₦${parsedExpense.amount.toInt()} for ${parsedExpense.category}, Boss! Monthly total: ₦${totalMonth.toInt()} / ₦${budget.toInt()}."
         }
         if (lower.contains("make slides") || lower.contains("presentation slides")) {
             val title = text.replace(Regex("^(jarvis[,\\s]*)?(make slides for|presentation slides for|make slides|presentation)\\s*", RegexOption.IGNORE_CASE), "").trim()
@@ -3327,7 +3348,7 @@ class JarvisViewModel(
         }
         // Upgrades 21, 24, 25, 27: SOS, Voice Reader, Torch/Connect, File Share, Download, Portal, App Update
         if (lower.contains("i no well") || lower.contains("not feeling well") || lower.contains("sick") || lower.contains("headache")) {
-            return "Boss, wetin dey pain you? Make I trigger SOS alert to Mummy/Ghee, find nearest pharmacy for Yola, or remind you to take your medicine?"
+            return "Boss, what symptoms are you feeling? Would you like me to send an SOS alert to your emergency contact, find the nearest pharmacy in Yola, or set a medication reminder?"
         }
         if (lower == "sos" || lower.contains("send sos") || lower.contains("emergency help")) {
             triggerSosAlert()
@@ -3335,19 +3356,19 @@ class JarvisViewModel(
         }
         if (lower.contains("read my note") || lower.contains("read note")) {
             val notes = (notesState.value as? UiState.Success)?.data.orEmpty()
-            val firstNote = notes.firstOrNull() ?: return "Boss, you never save any note yet. Add note inside Memory first!"
+            val firstNote = notes.firstOrNull() ?: return "Boss, you don't have any saved notes yet. Add a note inside Memory first!"
             readNoteAloud(firstNote)
             return "Reading your note aloud in Podcast mode: \"${firstNote.title}\"..."
         }
         if (lower.contains("read my pdf") || lower.contains("read pdf aloud") || lower.contains("podcast")) {
             val pdf = pdfsState.value.firstOrNull() ?: return "Upload or create a PDF first, Boss!"
             readPdfAloud(pdf)
-            return "Reading \"${pdf.title}\" aloud like podcast, Boss!"
+            return "Reading \"${pdf.title}\" aloud in Podcast mode, Boss!"
         }
         if ((lower.contains("on light") || lower.contains("off light")) && !lower.contains("bluetooth")) {
             val turnOn = !lower.contains("off")
             if (_deviceControls.value.flashlightOn != turnOn) toggleFlashlight()
-            return if (turnOn) "Torchlight don ON, Boss!" else "Torchlight don OFF, Boss."
+            return if (turnOn) "Flashlight turned ON, Boss!" else "Flashlight turned OFF, Boss."
         }
         if (lower.contains("connect to this device") || lower.contains("connect bluetooth")) {
             toggleBluetoothAndScan(scanNow = true)
@@ -3359,7 +3380,7 @@ class JarvisViewModel(
             return if (latestPdf != null && latestPdf.filePath.isNotBlank()) {
                 phoneControlManager.shareFileViaApp(latestPdf.filePath, "application/pdf", targetPkg)
             } else {
-                "Send through wetin, Boss? Pick WhatsApp, Xender, Bluetooth or any app from Dashboard > My PDFs / Studio Share button."
+                "Which app should I share through, Boss? Pick WhatsApp, Xender, Bluetooth or any app from Dashboard > My PDFs / Studio Share."
             }
         }
         if (lower.contains("download app") || lower.startsWith("install ") ||

@@ -439,7 +439,7 @@ private fun InboxSection(
             contentDescription = null,
             modifier = Modifier.padding(end = 8.dp)
         )
-        Text("Simulate Incoming WhatsApp (Pimmmm!)")
+        Text("Simulate Incoming WhatsApp Alert")
     }
 
     if (draftReply != null) {
@@ -460,7 +460,7 @@ private fun InboxSection(
                 OutlinedTextField(
                     value = draftReply.draftText,
                     onValueChange = onUpdateDraftText,
-                    placeholder = { Text("Type reply or say 'Type am ...'") },
+                    placeholder = { Text("Type reply or say 'Reply ...'") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("whatsapp_draft_input"),
@@ -476,7 +476,7 @@ private fun InboxSection(
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldOnline, contentColor = ObsidianBlack)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
-                    Text("Send am", fontWeight = FontWeight.Bold)
+                    Text("Send", fontWeight = FontWeight.Bold)
                 }
             }
         }

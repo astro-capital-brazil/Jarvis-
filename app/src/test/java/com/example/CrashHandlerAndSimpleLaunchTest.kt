@@ -27,32 +27,45 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
+import androidx.compose.ui.test.performScrollTo
+
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w360dp-h820dp-xhdpi")
 class CrashHandlerAndSimpleLaunchTest {
 
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun `main activity launches restored step 1 home screen with orb voice button and live notifier`() {
+    fun `main activity launches restored step 2 full app with live notifier and offline session`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("J.A.R.V.I.S.").assertIsDisplayed()
-        composeRule.onNodeWithTag("jarvis_home_orb").assertIsDisplayed()
-        composeRule.onNodeWithTag("hey_jarvis_mic_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("diagnostic_notifier_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("diag_notifier_bar").assertIsDisplayed()
 
-        // Filter chips & Copy button work cleanly
-        composeRule.onNodeWithTag("diag_filter_pass").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("diag_filter_all").performClick()
-        composeRule.waitForIdle()
+        // Copy button directly on pinned notifier works cleanly
         composeRule.onNodeWithTag("diag_copy_button").performClick()
-
         val context = ApplicationProvider.getApplicationContext<Context>()
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
         assertTrue("Expected diagnostic log on clipboard, got: $copied", copied.contains("J.A.R.V.I.S. DEVICE DIAGNOSTIC LOG"))
+        assertTrue("Expected per-module breakdown on clipboard, got: $copied", copied.contains("MODULE BREAKDOWN"))
+
+        // Continue offline into full restored JarvisScreen
+        composeRule.onNodeWithTag("continue_offline_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("diag_notifier_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_chat").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_controls").assertIsDisplayed()
+        composeRule.onNodeWithTag("hey_jarvis_mic_button").assertIsDisplayed()
+
+        // Expand live diagnostic sheet & test filter pills
+        composeRule.onNodeWithTag("diag_expand_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("diag_filter_pass").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("diag_filter_all").performClick()
+        composeRule.waitForIdle()
     }
 
     @Test

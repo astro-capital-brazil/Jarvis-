@@ -58,12 +58,12 @@ enum class VoiceSpeed(val rate: Float, val label: String) {
 }
 
 enum class VoiceStyle(val label: String) {
-    PIDGIN("English (UK/US) + Light Ghee"),
-    ENGLISH("Clean English");
+    ENGLISH("Pure English (British Voice)"),
+    PIDGIN("English + Light Ghee Vibe");
 
     companion object {
         fun fromRaw(raw: String?): VoiceStyle =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PIDGIN
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ENGLISH
     }
 }
 
@@ -77,7 +77,7 @@ data class UserProfileMemory(
     val courses: String = "MEE 201, MEE 202, MEE 203, MTH 201, GST 201",
     val friends: String = "Michael Yakubu, David, Simon, Joseph",
     val yesterdayNote: String = "Studied Mechanical Engineering 200L (Thermodynamics & Fluid Mechanics) for MAU Yola.",
-    val customMemory: String = "Lives in Gombe. Mechanical Engineering 200 Level student at MAU, Yola. Loves Nigerian Pidgin + sharp English vibes.",
+    val customMemory: String = "Lives in Gombe. Mechanical Engineering 200 Level student at MAU, Yola. Prefers crisp American English phrasing with a calm British voice accent.",
     val voiceGender: String = VoiceGender.MALE.name,
     val jokesUsedToday: List<String> = emptyList(),
     val lastJokeDate: String = "",
@@ -200,7 +200,7 @@ data class JarvisSettingsState(
     val greetingStartHour: Int = 6,
     val greetingStartMinute: Int = 0,
     val voiceSpeed: VoiceSpeed = VoiceSpeed.NORMAL,
-    val voiceStyle: VoiceStyle = VoiceStyle.PIDGIN,
+    val voiceStyle: VoiceStyle = VoiceStyle.ENGLISH,
     val handsFreeModeEnabled: Boolean = false,
     val lastMorningGreetingDate: String = "",
     val alwaysListeningEnabled: Boolean = false,

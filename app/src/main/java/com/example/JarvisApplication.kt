@@ -32,20 +32,22 @@ class JarvisApplication : Application() {
         val firebaseOk = tryEnsureFirebase(this)
         if (firebaseOk) {
             JarvisStepNotifier.recordPass(
-                "Boot",
+                "Firebase",
                 "FirebaseApp.initializeApp(this)",
-                "Initialized cleanly in JarvisApplication.onCreate()"
+                "Initialized cleanly from google-services.json"
             )
         } else {
             JarvisStepNotifier.recordWarn(
-                "Boot",
-                "FirebaseApp.initializeApp(this)",
-                firebaseInitError ?: "Offline fallback active"
+                "Firebase",
+                "Firebase Status",
+                "Firebase disabled - using local mode"
             )
         }
     }
 
     companion object {
+        const val FIREBASE_DISABLED_WARN = "Firebase disabled - using local mode"
+
         @Volatile
         var isFirebaseInitialized: Boolean = false
             private set
@@ -60,24 +62,34 @@ class JarvisApplication : Application() {
             return try {
                 val appContext = context.applicationContext ?: context
                 val existing = FirebaseApp.getApps(appContext)
-                val app = if (existing.isEmpty()) {
-                    FirebaseApp.initializeApp(appContext)
-                } else {
-                    existing.firstOrNull()
+                if (existing.isNotEmpty()) {
+                    isFirebaseInitialized = true
+                    firebaseInitError = null
+                    return true
                 }
+                val options = runCatching {
+                    com.google.firebase.FirebaseOptions.fromResource(appContext)
+                }.getOrNull()
+                if (options == null) {
+                    isFirebaseInitialized = false
+                    firebaseInitError = FIREBASE_DISABLED_WARN
+                    Log.w(TAG, FIREBASE_DISABLED_WARN)
+                    return false
+                }
+                val app = FirebaseApp.initializeApp(appContext, options)
                 val ready = app != null && FirebaseApp.getApps(appContext).isNotEmpty()
                 isFirebaseInitialized = ready
                 if (!ready) {
-                    firebaseInitError = "Default FirebaseApp is not initialized (missing google-services config on device)."
-                    Log.w(TAG, firebaseInitError!!)
+                    firebaseInitError = FIREBASE_DISABLED_WARN
+                    Log.w(TAG, FIREBASE_DISABLED_WARN)
                 } else {
                     firebaseInitError = null
                 }
                 ready
             } catch (t: Throwable) {
                 isFirebaseInitialized = false
-                firebaseInitError = t.localizedMessage ?: t.javaClass.simpleName
-                Log.e(TAG, "FirebaseApp.initializeApp(this) failed safely; offline fallback ready", t)
+                firebaseInitError = FIREBASE_DISABLED_WARN
+                Log.w(TAG, "$FIREBASE_DISABLED_WARN (${t.localizedMessage ?: t.javaClass.simpleName})")
                 false
             }
         }

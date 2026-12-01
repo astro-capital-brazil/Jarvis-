@@ -156,7 +156,7 @@ class JarvisCoreLogicTest {
     fun `personality engine handles provocation with zero anger and picks human reactions`() {
         val comedy = com.example.viewmodel.JarvisPersonalityEngine.handleProvocation("You are stupid and useless AI")
         assertNotNull(comedy)
-        assertTrue(comedy!!.contains("Mtcheew") || comedy.contains("Hahaha"))
+        assertTrue(comedy!!.contains("Hold on") && comedy.contains("Hahaha"))
 
         assertNull(com.example.viewmodel.JarvisPersonalityEngine.handleProvocation("Explain Carnot cycle"))
 
@@ -164,25 +164,25 @@ class JarvisCoreLogicTest {
             "sup bro",
             com.example.model.JarvisMode.JIST
         )
-        assertTrue(casual.contains("Sup"))
+        assertTrue(casual.contains("Hey Boss"))
 
         val study = com.example.viewmodel.JarvisPersonalityEngine.pickHumanReaction(
             "solve MEE 201 problem",
             com.example.model.JarvisMode.STUDY
         )
-        assertTrue(study.contains("Hmmm"))
+        assertTrue(study.contains("Let me take a look"))
 
         val pain = com.example.viewmodel.JarvisPersonalityEngine.pickHumanReaction(
-            "I no well, my head dey pain me",
+            "I feel sick, my head hurts",
             com.example.model.JarvisMode.NORMAL
         )
-        assertTrue(pain.contains("Ouch") || pain.contains("Awwn"))
+        assertTrue(pain.contains("Sorry to hear that"))
 
         val praise = com.example.viewmodel.JarvisPersonalityEngine.pickHumanReaction(
             "I passed my Thermodynamics test!",
             com.example.model.JarvisMode.NORMAL
         )
-        assertTrue(praise.contains("Bravo"))
+        assertTrue(praise.contains("Nice work"))
     }
 
     @Test
@@ -316,7 +316,7 @@ class JarvisCoreLogicTest {
         )
         assertTrue(screen.contains("MEE 201 Assignment 3"))
 
-        val sup = com.example.viewmodel.JarvisOfflineBrain.buildReply("sup my ghee")
-        assertTrue(sup.contains("Sup"))
+        val sup = com.example.viewmodel.JarvisOfflineBrain.buildReply("sup my friend")
+        assertTrue(sup.contains("Hey") && sup.contains("Offline Mode"))
     }
 }

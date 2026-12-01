@@ -401,6 +401,10 @@ fun JarvisScreen(
                 isOnline = systemConsciousness.isOnline && !settings.offlineModeForced
             )
 
+            LiveDiagnosticNotifierBanner(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+            )
+
             // Sleek HUD Main Navigation Tab Bar
             Row(
                 modifier = Modifier
@@ -1169,7 +1173,7 @@ fun JarvisScreen(
                                         )
                                     }
                                     TextButton(onClick = { viewModel.sendDraftReply() }) {
-                                        Text("Send am", color = EmeraldOnline, fontWeight = FontWeight.Bold)
+                                        Text("Send", color = EmeraldOnline, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -1950,7 +1954,7 @@ private fun QuickStartSuggestions(onSelectPrompt: (String) -> Unit) {
             "Write assignment on Fluid Mechanics, make PDF",
             "Latest news in Nigeria & weather in Gombe",
             "Create timetable for this semester",
-            "Waxup buddy! I just saw your girl with another guy"
+            "Hey Jarvis! I just saw your girl with another guy"
         ).forEach { sample ->
             Surface(
                 color = HudSurfaceElevated,
@@ -1981,7 +1985,7 @@ private fun QuickActionChipsRow(
             "What's on screen?" to "Jarvis, what do you understand here on my screen?",
             "Explain Step-by-Step" to "Explain this on my screen step by step with examples",
             "Solve Screen Q" to "Solve this question on my screen step by step",
-            "Translate to Pidgin" to "Translate what is on my screen to simple Nigerian Pidgin",
+            "Plain Summary" to "Simplify what is on my screen into clear, concise points",
             "Summarize Page" to "Summarize this page on my screen"
         )
     } else emptyList()
@@ -1989,7 +1993,7 @@ private fun QuickActionChipsRow(
     val chips = screenChips + listOf(
         "Generate Image" to "Generate image of futuristic Mechanical Engineering workshop with glowing blueprint",
         "Refine Image" to "Refine this image with dramatic golden sunset lighting and crisp futuristic details",
-        "Design Card" to "Design birthday card for my bro Elijah with golden futuristic theme",
+        "Design Card" to "Design birthday card for my brother Elijah with golden futuristic theme",
         "Deep Research" to "Research latest developments in thermodynamic hydrogen turbines and summarize",
         "Diagnostic" to "Run diagnostic check",
         "MAU Portal" to "Open MAU portal",
@@ -2001,10 +2005,10 @@ private fun QuickActionChipsRow(
         "Next Song" to "Next song",
         "Fav Song" to "Add this song to favourite",
         "Open Gallery" to "Open my Gallery",
-        "Waxup buddy" to "Waxup buddy",
-        "Roast Me" to "Jarvis roast me small",
-        "Hype Me" to "Jarvis hype me up!",
-        "On My Data" to "Jarvis, on my data",
+        "Hey Jarvis" to "Hey Jarvis, what's up?",
+        "Roast Me" to "Jarvis, roast me playfully",
+        "Hype Me" to "Jarvis, hype me up!",
+        "Enable Data" to "Jarvis, turn on mobile data",
         "Saw your girl..." to "I just saw your girl with another guy",
         "Night Review" to "Jarvis night review"
     )

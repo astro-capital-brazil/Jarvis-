@@ -8,6 +8,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.JarvisApplication
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -69,6 +70,11 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+private fun safeFirebaseAuth(context: Context): FirebaseAuth? {
+    if (!JarvisApplication.tryEnsureFirebase(context)) return null
+    return runCatching { Firebase.auth }.getOrNull()
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -76,7 +82,12 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    val existingUser = Firebase.auth.currentUser
+    val firebaseAuth = safeFirebaseAuth(context)
+    if (firebaseAuth == null) {
+        onUnauthenticated()
+        return
+    }
+    val existingUser = runCatching { firebaseAuth.currentUser }.getOrNull()
     if (existingUser != null) {
         saveSignedInHint(context, existingUser.email)
         onAuthSuccess()
@@ -95,9 +106,8 @@ fun attemptAutoSignIn(
         .getBoolean(KEY_WAS_SIGNED_IN, false)
 
     scope.launch {
-        // Give FirebaseAuth a brief moment to finish disk-cache hydration after cold start/update
         kotlinx.coroutines.delay(180L)
-        val hydratedUser = Firebase.auth.currentUser
+        val hydratedUser = runCatching { safeFirebaseAuth(context)?.currentUser }.getOrNull()
         if (hydratedUser != null) {
             saveSignedInHint(context, hydratedUser.email)
             onAuthSuccess()
@@ -145,6 +155,7 @@ private suspend fun tryCredentialSignIn(
     clientId: String,
     filterByAuthorized: Boolean
 ): Boolean {
+    val firebaseAuth = safeFirebaseAuth(context) ?: return false
     return try {
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(filterByAuthorized)
@@ -157,7 +168,7 @@ private suspend fun tryCredentialSignIn(
         val cred = credentialManager.getCredential(context, request).credential
         if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
             val idCred = GoogleIdTokenCredential.createFrom(cred.data)
-            val result = Firebase.auth.signInWithCredential(
+            val result = firebaseAuth.signInWithCredential(
                 GoogleAuthProvider.getCredential(idCred.idToken, null)
             ).await()
             saveSignedInHint(context, result.user?.email ?: idCred.id)
@@ -181,6 +192,11 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
+    val firebaseAuth = safeFirebaseAuth(context)
+    if (firebaseAuth == null) {
+        onAuthError("${JarvisApplication.FIREBASE_DISABLED_WARN}. Please continue in Offline Mode.")
+        return
+    }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
@@ -198,7 +214,7 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idCred = GoogleIdTokenCredential.createFrom(cred.data)
-                val result = Firebase.auth.signInWithCredential(
+                val result = firebaseAuth.signInWithCredential(
                     GoogleAuthProvider.getCredential(idCred.idToken, null)
                 ).await()
                 saveSignedInHint(context, result.user?.email ?: idCred.id)
@@ -234,7 +250,11 @@ fun signOut(
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                if (context != null) {
+                    safeFirebaseAuth(context)?.let { auth -> runCatching { auth.signOut() } }
+                } else {
+                    runCatching { Firebase.auth.signOut() }
+                }
                 onSignOutComplete()
             }
         }

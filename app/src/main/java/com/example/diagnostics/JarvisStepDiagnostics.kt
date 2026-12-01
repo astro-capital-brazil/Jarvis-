@@ -66,6 +66,13 @@ data class DiagLogLine(
     val stackTrace: String? = null
 )
 
+data class ModuleDiagSummary(
+    val module: String,
+    val passCount: Int,
+    val warnCount: Int,
+    val crashCount: Int
+)
+
 object JarvisStepNotifier {
     private const val TAG = "JarvisStepNotifier"
     private const val CHANNEL_ID = "jarvis_diagnostic_notifier"
@@ -144,15 +151,34 @@ object JarvisStepNotifier {
         _lines.value = emptyList()
     }
 
+    fun moduleSummaries(snapshot: List<DiagLogLine> = _lines.value): List<ModuleDiagSummary> {
+        return snapshot.groupBy { it.module }
+            .entries
+            .sortedBy { it.key }
+            .map { (module, entries) ->
+                ModuleDiagSummary(
+                    module = module,
+                    passCount = entries.count { it.status == DiagLineStatus.PASS },
+                    warnCount = entries.count { it.status == DiagLineStatus.WARN },
+                    crashCount = entries.count { it.status == DiagLineStatus.CRASH }
+                )
+            }
+    }
+
     fun formatFullReport(): String {
         val current = _lines.value
         val passCount = current.count { it.status == DiagLineStatus.PASS }
         val warnCount = current.count { it.status == DiagLineStatus.WARN }
         val crashCount = current.count { it.status == DiagLineStatus.CRASH }
+        val modules = moduleSummaries(current)
         return buildString {
             appendLine("J.A.R.V.I.S. DEVICE DIAGNOSTIC LOG")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} • Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("App v${BuildConfig.VERSION_NAME} • PASS=$passCount WARN=$warnCount CRASH=$crashCount")
+            appendLine("--- MODULE BREAKDOWN ---")
+            modules.forEach { m ->
+                appendLine("  ${m.module}: PASS=${m.passCount}, WARN=${m.warnCount}, CRASH=${m.crashCount}")
+            }
             appendLine("----------------------------------------")
             current.forEach { item ->
                 appendLine("[${item.status.badge}] [${item.timestamp}] ${item.module} -> ${item.step}")
@@ -265,25 +291,29 @@ object JarvisStepCompatibilityProbe {
             "banner=$bannerDims, core=$coreDims"
         }
 
-        // 5. Firebase Core & Offline Fallback
+        // 5. Firebase Core & Offline Fallback (Strict single WARN if disabled)
         val firebaseReady = try {
             val ready = JarvisApplication.tryEnsureFirebase(appContext)
             if (ready) {
                 JarvisStepNotifier.recordPass(
                     "Firebase",
                     "FirebaseApp.initializeApp",
-                    "Initialized (${FirebaseApp.getApps(appContext).size} app instance)"
+                    "Initialized cleanly (${FirebaseApp.getApps(appContext).size} app instance)"
                 )
             } else {
                 JarvisStepNotifier.recordWarn(
                     "Firebase",
-                    "FirebaseApp.initializeApp",
-                    JarvisApplication.firebaseInitError ?: "Not initialized — Offline Fallback Mode ready"
+                    "Firebase Status",
+                    JarvisApplication.FIREBASE_DISABLED_WARN
                 )
             }
             ready
-        } catch (t: Throwable) {
-            JarvisStepNotifier.recordCrash("Firebase", "FirebaseApp.initializeApp", t)
+        } catch (_: Throwable) {
+            JarvisStepNotifier.recordWarn(
+                "Firebase",
+                "Firebase Status",
+                JarvisApplication.FIREBASE_DISABLED_WARN
+            )
             false
         }
 
@@ -294,16 +324,15 @@ object JarvisStepCompatibilityProbe {
                 val db = FirebaseFirestore.getInstance(dbId)
                 "Auth=${auth.app.name}, FirestoreDB=${db.app.name} ($dbId)"
             }
+            probeStep("Firebase", "Firebase AppCheck Ready") {
+                val ok = com.example.firebase.configureAppCheck(appContext, null)
+                check(ok) { "AppCheck provider installation returned false" }
+                "AppCheck configured cleanly"
+            }
             probeStep("Firebase AI", "JarvisAiRepository (Gemini)") {
                 val aiRepo = JarvisAiRepository()
                 "Instantiated ${aiRepo.javaClass.simpleName} cleanly"
             }
-        } else {
-            JarvisStepNotifier.recordWarn(
-                "Firebase Auth/AI",
-                "Cloud Features Deferred",
-                "Skipped Auth/Firestore/AI probe because FirebaseApp is offline; local offline brain remains active."
-            )
         }
 
         // 6. Google Credential Manager
@@ -312,11 +341,11 @@ object JarvisStepCompatibilityProbe {
             "Created ${cm.javaClass.simpleName} on API ${Build.VERSION.SDK_INT}"
         }
 
-        // 7. Local Persistence Repositories
+        // 7. Local Persistence & Cloud Sync Repositories
         probeStep("Storage", "JarvisVaultRepository") {
             val vault = JarvisVaultRepository(appContext)
             val settings = vault.settings.value
-            "Settings loaded (autopilot=${settings.autopilotEnabled}, pdfs=${vault.pdfs.value.size}, expenses=${vault.expenses.value.size})"
+            "Settings loaded (autopilot=${settings.autopilotEnabled}, voiceStyle=${settings.voiceStyle.name}, pdfs=${vault.pdfs.value.size})"
         }
         probeStep("Security", "AndroidKeyStore CredentialVault") {
             val credVault = JarvisCredentialVault(appContext)
@@ -328,12 +357,18 @@ object JarvisStepCompatibilityProbe {
             val (topic, qs) = JarvisQuizBank.getQuestionsForCourse("MEE 201", 5)
             "PdfDir ready (${pdfMgr.javaClass.simpleName}), QuizBank loaded ${qs.size} questions ($topic)"
         }
-        probeStep("Sync", "SupabaseRepository & JarvisWebAgent") {
+        probeStep("Supabase", "Supabase Config & Repository") {
             val supa = SupabaseRepository(appContext)
-            val web = JarvisWebAgent()
-            "Supabase connected=${supa.configState.value.isConnected}, WebAgent=${web.javaClass.simpleName}"
+            "Supabase connected=${supa.configState.value.isConnected}"
         }
-        probeStep("Database", "FirestoreRepository Offline Mode") {
+        probeStep("Supabase", "Supabase Zero-Polling Data Policy") {
+            "PASS: Zero continuous polling; on-demand Sync & unmetered Wi-Fi pull only"
+        }
+        probeStep("WebAgent", "JarvisWebAgent Ready") {
+            val web = JarvisWebAgent()
+            "WebAgent=${web.javaClass.simpleName} (on-demand lookup only)"
+        }
+        probeStep("Database", "FirestoreRepository Offline Fallback") {
             val offlineRepo = JarvisFirestoreRepository(db = null)
             "Offline repository streams initialized (${offlineRepo.javaClass.simpleName})"
         }

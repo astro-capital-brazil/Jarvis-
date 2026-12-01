@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.net.Uri
@@ -8,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,20 +21,39 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.example.data.JarvisAiRepository
+import com.example.data.JarvisFirestoreRepository
 import com.example.diagnostics.JarvisStepCompatibilityProbe
 import com.example.diagnostics.JarvisStepNotifier
+import com.example.firebase.authStateFlow
+import com.example.firebase.configureAppCheck
+import com.example.firebase.signOut
+import com.example.hardware.JarvisFloatingService
 import com.example.hardware.JarvisSpeechManager
+import com.example.hardware.PhoneControlManager
 import com.example.model.JarvisMode
+import com.example.ui.AuthScreen
 import com.example.ui.JarvisHomeScreen
+import com.example.ui.JarvisScreen
 import com.example.ui.theme.JarvisTheme
 import com.example.viewmodel.JarvisOfflineBrain
+import com.example.viewmodel.JarvisViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 
 data class IncomingShareContent(
@@ -48,13 +69,16 @@ data class IncomingBubbleAction(
 
 class MainActivity : ComponentActivity() {
 
+    private var pendingShareState by mutableStateOf<IncomingShareContent?>(null)
+    private var pendingBubbleActionState by mutableStateOf<IncomingBubbleAction?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         JarvisStepNotifier.recordPass(
             "UI/Activity",
             "MainActivity.onCreate",
-            "Restored Step-1 Jarvis Home on Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+            "Full J.A.R.V.I.S. UI launched on Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         )
 
         runCatching {
@@ -66,35 +90,289 @@ class MainActivity : ComponentActivity() {
             runCatching { WindowCompat.setDecorFitsSystemWindows(window, false) }
         }
 
+        val firebaseAvailable = JarvisApplication.tryEnsureFirebase(this)
+        if (firebaseAvailable) {
+            runCatching {
+                configureAppCheck(this, intent)
+            }.onSuccess { configured ->
+                if (configured) {
+                    JarvisStepNotifier.recordPass("Firebase", "Firebase AppCheck Ready", "Configured cleanly in MainActivity")
+                } else {
+                    JarvisStepNotifier.recordWarn("Firebase", "Firebase AppCheck", "AppCheck deferred cleanly")
+                }
+            }.onFailure { err ->
+                JarvisStepNotifier.recordWarn("Firebase", "Firebase AppCheck", err.localizedMessage ?: "AppCheck skipped safely")
+            }
+        }
+
+        val initialCrash = JarvisApplication.consumeLastCrashReport(this)
+        handleIncomingIntent(intent)
+
         setContent {
             JarvisTheme {
-                JarvisStepOneHost()
+                JarvisAppRoot(
+                    firebaseAvailable = firebaseAvailable,
+                    initialCrashReport = initialCrash,
+                    incomingShare = pendingShareState,
+                    onConsumeShare = { pendingShareState = null },
+                    incomingBubbleAction = pendingBubbleActionState,
+                    onConsumeBubbleAction = { pendingBubbleActionState = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action == Intent.ACTION_SEND) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            val mimeType = intent.type
+            if (!sharedText.isNullOrBlank() || streamUri != null) {
+                pendingShareState = IncomingShareContent(
+                    text = sharedText,
+                    streamUri = streamUri,
+                    mimeType = mimeType
+                )
+            }
+        }
+
+        val bubblePrompt = intent.getStringExtra("extra_bubble_prompt")
+            ?: intent.getStringExtra(JarvisFloatingService.EXTRA_STATUS_TEXT)
+                ?.takeIf { intent.action == JarvisFloatingService.ACTION_SHOW_SIRI_WAKE }
+        val triggerMic = intent.getBooleanExtra("extra_trigger_mic", false) ||
+            intent.action == JarvisFloatingService.ACTION_SHOW_SIRI_WAKE
+        if (!bubblePrompt.isNullOrBlank() || triggerMic) {
+            pendingBubbleActionState = IncomingBubbleAction(
+                prompt = bubblePrompt,
+                triggerMic = triggerMic
+            )
         }
     }
 }
 
 @Composable
-private fun JarvisStepOneHost() {
+private fun JarvisAppRoot(
+    firebaseAvailable: Boolean,
+    initialCrashReport: String?,
+    incomingShare: IncomingShareContent?,
+    onConsumeShare: () -> Unit,
+    incomingBubbleAction: IncomingBubbleAction?,
+    onConsumeBubbleAction: () -> Unit
+) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext ?: context
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.Default) {
+            JarvisStepCompatibilityProbe.runFullDeviceAndFeatureScan(appContext, null)
+        }
+        JarvisStepNotifier.postSystemSummaryNotification(appContext)
+    }
+
+    val firebaseAuth = remember(firebaseAvailable) {
+        if (firebaseAvailable && JarvisApplication.tryEnsureFirebase(appContext)) {
+            runCatching { Firebase.auth }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val currentFirebaseUser by (firebaseAuth?.authStateFlow() ?: flowOf(null))
+        .collectAsStateWithLifecycle(initialValue = firebaseAuth?.currentUser)
+
+    var lastCrashReport by remember { mutableStateOf(initialCrashReport) }
+    var isOfflineMode by remember(firebaseAvailable) { mutableStateOf(!firebaseAvailable || firebaseAuth == null) }
+    var isSignedInSession by remember(currentFirebaseUser) { mutableStateOf(currentFirebaseUser != null) }
+
+    val credentialManager = remember(appContext) {
+        runCatching { CredentialManager.create(appContext) }.getOrNull()
+    }
+
+    val showMainSession = isOfflineMode || (firebaseAuth != null && (isSignedInSession || currentFirebaseUser != null))
+
+    if (showMainSession) {
+        if (isOfflineMode && firebaseAvailable && firebaseAuth != null) {
+            BackHandler {
+                isOfflineMode = false
+            }
+        }
+        JarvisSessionHost(
+            isOfflineMode = isOfflineMode || firebaseAuth == null,
+            userId = if (!isOfflineMode && currentFirebaseUser != null) currentFirebaseUser!!.uid else "offline_boss",
+            userDisplayName = if (!isOfflineMode && currentFirebaseUser != null) currentFirebaseUser?.displayName else "Elijah Limson (Boss)",
+            userEmail = if (!isOfflineMode && currentFirebaseUser != null) currentFirebaseUser?.email else null,
+            lastCrashReport = lastCrashReport,
+            incomingShare = incomingShare,
+            onConsumeShare = onConsumeShare,
+            incomingBubbleAction = incomingBubbleAction,
+            onConsumeBubbleAction = onConsumeBubbleAction,
+            onSignOut = {
+                isOfflineMode = false
+                isSignedInSession = false
+                if (credentialManager != null) {
+                    signOut(
+                        context = context,
+                        credentialManager = credentialManager,
+                        scope = scope,
+                        onSignOutComplete = {}
+                    )
+                } else {
+                    runCatching { firebaseAuth?.signOut() }
+                }
+            }
+        )
+    } else {
+        AuthScreen(
+            onAuthSuccess = {
+                isOfflineMode = false
+                isSignedInSession = true
+            },
+            lastCrashReport = lastCrashReport,
+            onDismissCrashReport = { lastCrashReport = null },
+            onContinueOffline = {
+                isOfflineMode = true
+            }
+        )
+    }
+}
+
+@Composable
+private fun JarvisSessionHost(
+    isOfflineMode: Boolean,
+    userId: String,
+    userDisplayName: String?,
+    userEmail: String?,
+    lastCrashReport: String?,
+    incomingShare: IncomingShareContent?,
+    onConsumeShare: () -> Unit,
+    incomingBubbleAction: IncomingBubbleAction?,
+    onConsumeBubbleAction: () -> Unit,
+    onSignOut: () -> Unit
+) {
     val context = LocalContext.current
     val appContext = context.applicationContext ?: context
 
-    val speechManager = remember(appContext) {
+    val viewModelResult = remember(userId, isOfflineMode) {
         runCatching {
-            JarvisSpeechManager(appContext).also {
-                JarvisStepNotifier.recordPass("Voice", "JarvisSpeechManager Init", "Created TTS & SpeechRecognizer manager")
+            val db = if (!isOfflineMode && JarvisApplication.tryEnsureFirebase(appContext)) {
+                runCatching {
+                    val dbId = appContext.getString(R.string.firestore_database_id)
+                    FirebaseFirestore.getInstance(dbId)
+                }.onFailure { err ->
+                    JarvisStepNotifier.recordWarn("Firebase", "Firestore Fallback", err.localizedMessage ?: "Using local mode")
+                }.getOrNull()
+            } else {
+                null
             }
+            val effectiveOffline = isOfflineMode || db == null
+            val factory = object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return JarvisViewModel(
+                        repository = JarvisFirestoreRepository(db),
+                        aiRepository = JarvisAiRepository(),
+                        phoneControlManager = PhoneControlManager(appContext),
+                        speechManager = JarvisSpeechManager(appContext),
+                        currentUserId = if (effectiveOffline) "offline_boss" else userId,
+                        userDisplayName = userDisplayName,
+                        appContext = appContext,
+                        userEmail = userEmail,
+                        isFirebaseOfflineMode = effectiveOffline
+                    ) as T
+                }
+            }
+            factory
         }.onFailure { err ->
-            JarvisStepNotifier.recordCrash("Voice", "JarvisSpeechManager Init", err)
-        }.getOrNull()
-    }
-
-    DisposableEffect(speechManager) {
-        onDispose {
-            runCatching { speechManager?.release() }
+            JarvisStepNotifier.recordCrash("ViewModel", "JarvisViewModel.Factory", err)
         }
     }
 
+    val factory = viewModelResult.getOrNull()
+    val storeOwner = LocalViewModelStoreOwner.current
+    val ownerKey = "${userId}_${if (isOfflineMode) "off" else "on"}"
+    val vmInstance = remember(factory, storeOwner, ownerKey) {
+        if (factory != null && storeOwner != null) {
+            runCatching {
+                ViewModelProvider(storeOwner, factory)[ownerKey, JarvisViewModel::class.java]
+            }.onFailure { err ->
+                JarvisStepNotifier.recordCrash("ViewModel", "JarvisViewModel.init", err)
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    if (vmInstance == null) {
+        SafeFallbackHomeHost(appContext = appContext)
+        return
+    }
+
+    LaunchedEffect(lastCrashReport, vmInstance) {
+        if (!lastCrashReport.isNullOrBlank()) {
+            vmInstance.reportStartupCrashBanner("Recovered safely from last error: $lastCrashReport")
+        }
+    }
+
+    LaunchedEffect(incomingShare, vmInstance) {
+        if (incomingShare != null) {
+            vmInstance.handleIncomingShare(incomingShare)
+            onConsumeShare()
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            vmInstance.startVoiceListening(hasPermission = true, onNeedPermission = {})
+        }
+    }
+
+    LaunchedEffect(incomingBubbleAction, vmInstance) {
+        if (incomingBubbleAction != null) {
+            if (!incomingBubbleAction.prompt.isNullOrBlank()) {
+                vmInstance.sendUserMessage(incomingBubbleAction.prompt)
+            } else if (incomingBubbleAction.triggerMic) {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                    vmInstance.startVoiceListening(hasPermission = true, onNeedPermission = {})
+                } else {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            onConsumeBubbleAction()
+        }
+    }
+
+    JarvisScreen(
+        viewModel = vmInstance,
+        onSignOut = onSignOut
+    )
+}
+
+@Composable
+private fun SafeFallbackHomeHost(appContext: android.content.Context) {
+    val speechManager = remember(appContext) {
+        runCatching { JarvisSpeechManager(appContext) }.getOrNull()
+    }
+    DisposableEffect(speechManager) {
+        onDispose { runCatching { speechManager?.release() } }
+    }
     val fallbackBoolFlow = remember { MutableStateFlow(false) }
     val fallbackTextFlow = remember { MutableStateFlow("") }
     val fallbackFloatFlow = remember { MutableStateFlow(0f) }
@@ -103,64 +381,18 @@ private fun JarvisStepOneHost() {
     val isSpeaking by (speechManager?.isSpeaking ?: fallbackBoolFlow).collectAsStateWithLifecycle()
     val partialTranscript by (speechManager?.partialTranscript ?: fallbackTextFlow).collectAsStateWithLifecycle()
     val rmsLevel by (speechManager?.rmsLevel ?: fallbackFloatFlow).collectAsStateWithLifecycle()
-
     val diagLines by JarvisStepNotifier.lines.collectAsStateWithLifecycle()
-    var lastVoiceMessage by remember { mutableStateOf<String?>(null) }
-    var isScanning by remember { mutableStateOf(true) }
-    var scanNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(scanNonce, speechManager) {
+    var lastVoiceMessage by remember { mutableStateOf<String?>(null) }
+    var scanNonce by remember { mutableIntStateOf(0) }
+    var isScanning by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scanNonce) {
         isScanning = true
         withContext(Dispatchers.Default) {
-            JarvisStepCompatibilityProbe.runFullDeviceAndFeatureScan(
-                context = appContext,
-                speechManager = speechManager
-            )
+            JarvisStepCompatibilityProbe.runFullDeviceAndFeatureScan(appContext, speechManager)
         }
-        JarvisStepNotifier.postSystemSummaryNotification(appContext)
         isScanning = false
-    }
-
-    val startVoiceCapture: () -> Unit = {
-        val mgr = speechManager
-        if (mgr == null) {
-            val msg = "Speech engine failed to initialize on this device."
-            lastVoiceMessage = msg
-            JarvisStepNotifier.recordWarn("Voice", "Hey Jarvis Tap", msg)
-        } else {
-            JarvisStepNotifier.recordPass("Voice", "SpeechRecognizer.startListening", "Microphone listening requested")
-            mgr.startListening(
-                onResult = { spoken ->
-                    JarvisStepNotifier.recordPass("Voice", "Speech Result", "Heard: $spoken")
-                    val reply = runCatching {
-                        JarvisOfflineBrain.buildReply(spoken, mode = JarvisMode.NORMAL)
-                    }.onFailure { err ->
-                        JarvisStepNotifier.recordCrash("Intelligence", "JarvisOfflineBrain.buildReply", err)
-                    }.getOrElse {
-                        "I heard \"$spoken\", Boss. Diagnostic mode active."
-                    }
-                    lastVoiceMessage = "You: $spoken\nJARVIS: $reply"
-                    mgr.speak(reply)
-                },
-                onError = { errMsg ->
-                    lastVoiceMessage = errMsg
-                    JarvisStepNotifier.recordWarn("Voice", "SpeechRecognizer Callback", errMsg)
-                }
-            )
-        }
-    }
-
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            JarvisStepNotifier.recordPass("Voice", "RECORD_AUDIO Permission", "Granted by user")
-            startVoiceCapture()
-        } else {
-            val msg = "Microphone permission denied — allow Microphone to use Hey Jarvis."
-            lastVoiceMessage = msg
-            JarvisStepNotifier.recordWarn("Voice", "RECORD_AUDIO Permission", msg)
-        }
     }
 
     JarvisHomeScreen(
@@ -174,17 +406,15 @@ private fun JarvisStepOneHost() {
         onVoiceButtonClick = {
             if (isListening) {
                 speechManager?.stopListening()
-                JarvisStepNotifier.recordPass("Voice", "Stop Listening", "User stopped voice listening")
             } else {
-                val hasMic = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-                if (hasMic) {
-                    startVoiceCapture()
-                } else {
-                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
+                speechManager?.startListening(
+                    onResult = { spoken ->
+                        val reply = JarvisOfflineBrain.buildReply(spoken, mode = JarvisMode.NORMAL)
+                        lastVoiceMessage = "You: $spoken\nJARVIS: $reply"
+                        speechManager.speak(reply)
+                    },
+                    onError = { msg -> lastVoiceMessage = msg }
+                )
             }
         },
         onRescanClick = { scanNonce++ }

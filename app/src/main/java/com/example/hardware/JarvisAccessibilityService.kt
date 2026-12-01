@@ -163,6 +163,69 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun inputTextIntoNode(targetHint: String?, textToInput: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, textToInput)
+        }
+        val hintLower = targetHint?.lowercase()?.trim().orEmpty()
+        val editable = findEditableNode(root, hintLower)
+            ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+            ?: findEditableNode(root, "")
+        return editable?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) == true
+    }
+
+    private fun findEditableNode(node: AccessibilityNodeInfo?, hintLower: String): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isEditable) {
+            if (hintLower.isBlank()) return node
+            val nodeHint = node.hintText?.toString()?.lowercase().orEmpty()
+            val nodeText = node.text?.toString()?.lowercase().orEmpty()
+            val nodeDesc = node.contentDescription?.toString()?.lowercase().orEmpty()
+            if (nodeHint.contains(hintLower) || nodeText.contains(hintLower) || nodeDesc.contains(hintLower)) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val found = findEditableNode(node.getChild(i), hintLower)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    fun scrollWindow(forward: Boolean): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val scrollable = findScrollableNode(root) ?: return false
+        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        return scrollable.performAction(action)
+    }
+
+    private fun findScrollableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isScrollable) return node
+        for (i in 0 until node.childCount) {
+            val found = findScrollableNode(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
+    }
+
+    fun scheduleInAppSequence(
+        textToInput: String? = null,
+        inputHint: String? = null,
+        clickLabelsAfter: List<String> = emptyList(),
+        delayMs: Long = 1300L
+    ) {
+        mainHandler.postDelayed({
+            if (!textToInput.isNullOrBlank()) {
+                inputTextIntoNode(inputHint, textToInput)
+            }
+            if (clickLabelsAfter.isNotEmpty()) {
+                scheduleClickAnyOf(clickLabelsAfter, desiredChecked = null, delayMs = 650L)
+            }
+        }, delayMs)
+    }
+
     fun performLockScreen(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)

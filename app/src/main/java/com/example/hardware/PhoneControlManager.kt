@@ -165,7 +165,7 @@ class PhoneControlManager(private val context: Context) {
     }
 
     fun isBluetoothEnabled(): Boolean {
-        return bluetoothAdapter?.isEnabled == true
+        return runCatching { bluetoothAdapter?.isEnabled == true }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")
@@ -310,7 +310,7 @@ class PhoneControlManager(private val context: Context) {
                     }
                     if (galleryIntent.resolveActivity(context.packageManager) != null) {
                         context.startActivity(galleryIntent)
-                        "Opening your Gallery sharp sharp, Boss!"
+                        "Opening your Gallery right away, Boss!"
                     } else {
                         val photosPkg = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.photos")
                         if (photosPkg != null) {
@@ -348,7 +348,7 @@ class PhoneControlManager(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to launch external app $appName", e)
-            "Boss, I try open $appName but Android block am or e never install."
+            "I tried opening $appName, Boss, but Android blocked it or it isn't installed yet."
         }
     }
 
@@ -375,11 +375,11 @@ class PhoneControlManager(private val context: Context) {
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(launch)
-                    return "Opening ${pm.getApplicationLabel(appInfo)} sharp sharp, Boss!"
+                    return "Opening ${pm.getApplicationLabel(appInfo)} right away, Boss!"
                 }
             }
         }
-        return "I no see $query installed on your phone, Boss."
+        return "I couldn't find $query installed on your phone, Boss."
     }
 
     @SuppressLint("QueryPermissionsNeeded")
@@ -558,15 +558,15 @@ class PhoneControlManager(private val context: Context) {
             am.dispatchMediaKeyEvent(down)
             am.dispatchMediaKeyEvent(up)
             when (action.lowercase()) {
-                "next" -> "Don skip to next track/video, Boss!"
-                "previous", "prev" -> "Don return to previous track/video, Boss!"
+                "next" -> "Skipped to the next track, Boss!"
+                "previous", "prev" -> "Returned to the previous track, Boss!"
                 "pause" -> "Media paused, Boss."
                 "play" -> "Media playing now, Boss!"
-                else -> "Media toggled, Boss!"
+                else -> "Media playback toggled, Boss!"
             }
         } catch (e: Exception) {
             Log.w(TAG, "Media key dispatch failed", e)
-            "I send media command but player no respond, Boss. Open your music/video app first."
+            "Sent the media command, Boss, but the player didn't respond. Try opening your music or video app first."
         }
     }
 
@@ -590,7 +590,7 @@ class PhoneControlManager(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Play specific song failed", e)
-            "I try search \"$clean\" for music player, Boss!"
+            "Searching your music player for \"$clean\", Boss!"
         }
     }
 
@@ -611,11 +611,11 @@ class PhoneControlManager(private val context: Context) {
                     if (accept && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         @Suppress("DEPRECATION")
                         tm.acceptRingingCall()
-                        return "Don pick the call for you, Boss!"
+                        return "Answered the call for you, Boss!"
                     } else if (!accept && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         @Suppress("DEPRECATION")
                         tm.endCall()
-                        return "Don cut/reject the call, Boss!"
+                        return "Ended the call, Boss."
                     }
                 }
             } catch (e: Exception) {
@@ -625,20 +625,20 @@ class PhoneControlManager(private val context: Context) {
 
         val notifOk = JarvisNotificationListenerService.activeInstance?.tryActionActiveCall(accept) == true
         if (notifOk) {
-            return if (accept) "Don pick the call via notification control, Boss!" else "Don reject the call, Boss!"
+            return if (accept) "Answered the call via notification control, Boss!" else "Declined the call, Boss."
         }
 
         return if (accept) {
-            "Boss, make sure you grant Phone/Call permission once or Notification Access so I fit pick incoming calls directly."
+            "Boss, please grant Phone permission once or Notification Access so I can answer incoming calls directly."
         } else {
-            "Boss, grant Phone/Call permission once or Notification Access so I fit end incoming calls directly."
+            "Boss, please grant Phone permission once or Notification Access so I can decline incoming calls directly."
         }
     }
 
     @SuppressLint("MissingPermission")
     fun callContactByName(contactQuery: String): String {
         val cleanName = contactQuery.trim()
-        if (cleanName.isBlank()) return "Tell me who you want call, Boss."
+        if (cleanName.isBlank()) return "Tell me who you'd like to call, Boss."
 
         val digitsOnly = cleanName.replace(Regex("[^0-9+]"), "")
         if (digitsOnly.length >= 7 && cleanName.none { it.isLetter() }) {
@@ -649,11 +649,11 @@ class PhoneControlManager(private val context: Context) {
             context, Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasContactsPerm) {
-            return "Boss, grant Contacts permission once inside Permissions so I fit find $cleanName and call am!"
+            return "Boss, grant Contacts permission once inside Permissions so I can look up $cleanName and place the call!"
         }
 
         val match = findContactNumber(cleanName)
-            ?: return "I no see \"$cleanName\" inside your phone contacts, Boss."
+            ?: return "I couldn't find \"$cleanName\" in your contacts, Boss."
         return placeOrDialNumber(match.first, match.second)
     }
 
@@ -706,6 +706,20 @@ class PhoneControlManager(private val context: Context) {
             val net = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(net) ?: return false
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isUnmeteredWifiConnected(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         } catch (_: Exception) {
             false
         }
@@ -813,10 +827,10 @@ class PhoneControlManager(private val context: Context) {
             val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             context.startActivity(intent)
             return customMessage
-                ?: "Boss, Android no allow me touch am directly, but I don carry you go there — press am ON or OFF for there!"
+                ?: "Android doesn't allow direct toggling here, Boss, so I've opened the settings screen for you to switch it."
         } catch (e: Exception) {
             Log.w(TAG, "Failed to open settings action $action", e)
-            return "Boss, I try open settings but Android block am."
+            return "Android prevented opening that settings screen automatically, Boss."
         }
     }
 
@@ -826,13 +840,13 @@ class PhoneControlManager(private val context: Context) {
             val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && wm != null) {
                 if (wm.setWifiEnabled(enable)) {
-                    return "Don do am Boss! Wi-Fi don ${if (enable) "ON" else "OFF"}!"
+                    return "All set, Boss! Wi-Fi is now ${if (enable) "ON" else "OFF"}."
                 }
             }
             if (hasWriteSecureSettings()) {
                 Settings.Global.putInt(context.contentResolver, Settings.Global.WIFI_ON, if (enable) 1 else 0)
                 if (wm != null && wm.setWifiEnabled(enable)) {
-                    return "Don do am Boss! Wi-Fi don ${if (enable) "ON" else "OFF"}!"
+                    return "All set, Boss! Wi-Fi is now ${if (enable) "ON" else "OFF"}."
                 }
             }
         } catch (e: Exception) {
@@ -946,7 +960,7 @@ class PhoneControlManager(private val context: Context) {
         if (hasWriteSecureSettings()) {
             try {
                 Settings.Global.putInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, if (enable) 1 else 0)
-                return "Don do am Boss! Airplane Mode don ${if (enable) "ON" else "OFF"}!"
+                return "All set, Boss! Airplane Mode is now ${if (enable) "ON" else "OFF"}."
             } catch (_: Exception) {}
         }
         return openSettingsIntent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
@@ -969,7 +983,7 @@ class PhoneControlManager(private val context: Context) {
             try {
                 val ok = if (enable) adapter.enable() else adapter.disable()
                 if (ok) {
-                    return "Don do am Boss! Bluetooth don ${if (enable) "ON" else "OFF"}!"
+                    return "All set, Boss! Bluetooth is now ${if (enable) "ON" else "OFF"}."
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Direct Bluetooth toggle failed", e)
@@ -982,7 +996,7 @@ class PhoneControlManager(private val context: Context) {
         return try {
             if (Settings.System.canWrite(context)) {
                 Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (enable) 1 else 0)
-                "Don do am Boss"
+                "All set, Boss! Auto-rotate updated."
             } else {
                 openSettingsIntent(Settings.ACTION_DISPLAY_SETTINGS)
             }
@@ -999,7 +1013,7 @@ class PhoneControlManager(private val context: Context) {
                     Settings.System.SCREEN_BRIGHTNESS_MODE,
                     if (enable) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
                 )
-                "Don do am Boss"
+                "All set, Boss! Adaptive brightness updated."
             } else {
                 openSettingsIntent(Settings.ACTION_DISPLAY_SETTINGS)
             }
@@ -1091,7 +1105,7 @@ class PhoneControlManager(private val context: Context) {
                 "vibrate" -> am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
                 else -> am.ringerMode = AudioManager.RINGER_MODE_NORMAL
             }
-            return "Don do am Boss"
+            return "All set, Boss! Ringer switched to $mode."
         } catch (e: Exception) {
             return openSettingsIntent(Settings.ACTION_SOUND_SETTINGS)
         }
@@ -1105,7 +1119,7 @@ class PhoneControlManager(private val context: Context) {
                     if (enable) android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
                     else android.app.NotificationManager.INTERRUPTION_FILTER_ALL
                 )
-                return "Don do am Boss! Do Not Disturb don ${if (enable) "ON" else "OFF"}!"
+                return "All set, Boss! Do Not Disturb is now ${if (enable) "ON" else "OFF"}."
             }
         } catch (e: Exception) {
             Log.w(TAG, "DND direct toggle failed", e)
@@ -1125,7 +1139,7 @@ class PhoneControlManager(private val context: Context) {
         if (hasWriteSecureSettings()) {
             try {
                 Settings.Global.putInt(context.contentResolver, "low_power", if (enable) 1 else 0)
-                return "Don do am Boss! Battery Saver don ${if (enable) "ON" else "OFF"}!"
+                return "All set, Boss! Battery Saver is now ${if (enable) "ON" else "OFF"}."
             } catch (_: Exception) {}
         }
         return openSettingsIntent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
@@ -1152,15 +1166,60 @@ class PhoneControlManager(private val context: Context) {
             } else {
                 context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
             }
+            val acc = JarvisAccessibilityService.activeInstance
             if (contactMatch != null) {
-                "Opened WhatsApp chat for ${contactMatch.first} with your message ready, Boss!"
+                acc?.scheduleClickAnyOf(labels = listOf("Send"), desiredChecked = null, delayMs = 1700L)
+                if (acc != null) {
+                    "Opened WhatsApp chat for ${contactMatch.first} — JARVIS Accessibility Assist is sending your message!"
+                } else {
+                    "Opened WhatsApp chat for ${contactMatch.first} with your message ready, Boss!"
+                }
             } else {
-                "Opened WhatsApp with your draft ready — pick $recipient or enable Accessibility auto-tap!"
+                "Opened WhatsApp with your draft ready — select $recipient or enable Accessibility Assist for hands-free sending."
             }
         } catch (e: Exception) {
             Log.w(TAG, "WhatsApp intent failed", e)
             openExternalApp("WhatsApp")
         }
+    }
+
+    fun tapScreenElement(label: String): String {
+        val acc = JarvisAccessibilityService.activeInstance
+            ?: return openSettingsIntent(
+                Settings.ACTION_ACCESSIBILITY_SETTINGS,
+                "Enable JARVIS Deep Control Accessibility once so I can tap buttons inside other apps, Boss."
+            )
+        val ok = acc.clickNodeByText(label.trim())
+        return if (ok) {
+            "Tapped \"$label\" on screen, Boss."
+        } else {
+            "Couldn't find an interactive button matching \"$label\" on the current screen, Boss."
+        }
+    }
+
+    fun typeIntoFocusedField(textToType: String, hint: String? = null): String {
+        val acc = JarvisAccessibilityService.activeInstance
+            ?: return openSettingsIntent(
+                Settings.ACTION_ACCESSIBILITY_SETTINGS,
+                "Enable JARVIS Deep Control Accessibility once so I can type into fields inside other apps, Boss."
+            )
+        val ok = acc.inputTextIntoNode(hint, textToType)
+        return if (ok) {
+            "Typed \"$textToType\" into the active field, Boss."
+        } else {
+            "No editable input box is currently active on screen, Boss."
+        }
+    }
+
+    fun scrollActiveWindow(forward: Boolean): String {
+        val acc = JarvisAccessibilityService.activeInstance
+            ?: return openSettingsIntent(
+                Settings.ACTION_ACCESSIBILITY_SETTINGS,
+                "Enable JARVIS Deep Control Accessibility once so I can scroll inside apps, Boss."
+            )
+        val ok = acc.scrollWindow(forward)
+        val dir = if (forward) "down" else "up"
+        return if (ok) "Scrolled $dir on screen, Boss." else "Nothing scrollable on this screen right now, Boss."
     }
 
     fun openGalleryApp(): String {
