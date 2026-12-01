@@ -63,7 +63,11 @@ class JarvisVaultRepository(context: Context) {
         private const val KEY_CACHED_TIMETABLE = "cached_timetable_snapshot_json"
         private const val KEY_AUTOPILOT_LOGS = "autopilot_logs_json"
         private const val KEY_MIGRATED_EN_V2 = "migrated_en_v2"
+        private const val KEY_SILENT_HUD = "setting_silent_hud"
+        private const val KEY_GENERAL_MEMORY = "vault_general_memory_json"
     }
+
+    typealias GeneralInteractionRecord = com.example.model.GeneralInteractionRecord
 
     private val _pdfs = MutableStateFlow(loadPdfs())
     val pdfs: StateFlow<List<PdfVaultItem>> = _pdfs.asStateFlow()
@@ -373,6 +377,73 @@ class JarvisVaultRepository(context: Context) {
         updateSettings { it.copy(lastMorningGreetingDate = today) }
     }
 
+    private val _generalMemory = MutableStateFlow(loadGeneralMemory())
+    val generalMemory: StateFlow<List<GeneralInteractionRecord>> = _generalMemory.asStateFlow()
+
+    fun logGeneralInteraction(category: String, summary: String, appName: String = "", targetName: String = "") {
+        val item = GeneralInteractionRecord(
+            id = UUID.randomUUID().toString(),
+            category = category,
+            summary = summary.take(120),
+            appName = appName,
+            targetName = targetName,
+            timestampMillis = System.currentTimeMillis()
+        )
+        val updated = (listOf(item) + _generalMemory.value).take(50)
+        _generalMemory.value = updated
+        val arr = JSONArray()
+        updated.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("id", r.id)
+                put("category", r.category)
+                put("summary", r.summary)
+                put("appName", r.appName)
+                put("targetName", r.targetName)
+                put("timestampMillis", r.timestampMillis)
+            })
+        }
+        prefs.edit().putString(KEY_GENERAL_MEMORY, arr.toString()).apply()
+    }
+
+    private fun loadGeneralMemory(): List<GeneralInteractionRecord> {
+        val raw = prefs.getString(KEY_GENERAL_MEMORY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { idx ->
+                val obj = arr.getJSONObject(idx)
+                GeneralInteractionRecord(
+                    id = obj.optString("id"),
+                    category = obj.optString("category"),
+                    summary = obj.optString("summary"),
+                    appName = obj.optString("appName"),
+                    targetName = obj.optString("targetName"),
+                    timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun resolveContextReference(phrase: String): Pair<String?, String?> {
+        val lower = phrase.lowercase()
+        val history = _generalMemory.value
+        if (history.isEmpty()) return null to null
+        val last = history.first()
+        return when {
+            lower.contains("it") || lower.contains("that") || lower.contains("continue") || lower.contains("play") -> {
+                last.appName to last.targetName.ifBlank { last.summary }
+            }
+            lower.contains("him") || lower.contains("her") || lower.contains("back") || lower.contains("call") -> {
+                null to last.targetName.ifBlank { last.summary }
+            }
+            else -> last.appName to last.targetName
+        }
+    }
+
+    fun toggleSilentHud(enabled: Boolean) {
+        updateSettings { it.copy(silentHudEnabled = enabled) }
+        prefs.edit().putBoolean(KEY_SILENT_HUD, enabled).apply()
+    }
+
     // --- JSON SERIALIZATION ---
     private fun loadSettings(): JarvisSettingsState = JarvisSettingsState(
         morningGreetingEnabled = prefs.getBoolean(KEY_MORNING_ENABLED, true),
@@ -394,6 +465,7 @@ class JarvisVaultRepository(context: Context) {
         lastMorningGreetingDate = prefs.getString(KEY_LAST_GREETED_DATE, "") ?: "",
         alwaysListeningEnabled = prefs.getBoolean(KEY_ALWAYS_LISTENING, false),
         siriWakeOverlayEnabled = prefs.getBoolean(KEY_SIRI_WAKE_OVERLAY, true),
+        silentHudEnabled = prefs.getBoolean(KEY_SILENT_HUD, true),
         callButlerEnabled = prefs.getBoolean(KEY_CALL_BUTLER, true),
         autopilotClassSilentEnabled = prefs.getBoolean(KEY_AUTOPILOT_SILENT, true),
         autopilotEnabled = prefs.getBoolean(KEY_AUTOPILOT_ENABLED, true),

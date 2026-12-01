@@ -217,6 +217,17 @@ fun JarvisScreen(
     val systemConsciousness by viewModel.systemConsciousness.collectAsStateWithLifecycle()
     val autopilotLogs by viewModel.autopilotLogs.collectAsStateWithLifecycle()
     val isGeneratingImage by viewModel.isGeneratingImage.collectAsStateWithLifecycle()
+
+    val learnRoute by viewModel.learnRouteState.collectAsStateWithLifecycle()
+    val activeStudySession by viewModel.activeStudySessionState.collectAsStateWithLifecycle()
+    val allStudySessions by viewModel.studySessionsState.collectAsStateWithLifecycle()
+    val isStudyThinking by viewModel.isStudyThinkingState.collectAsStateWithLifecycle()
+    val studyStreamingReply by viewModel.studyStreamingReplyState.collectAsStateWithLifecycle()
+    val learnAssessmentState by viewModel.learnAssessmentState.collectAsStateWithLifecycle()
+    val learnHistory by viewModel.learnHistoryState.collectAsStateWithLifecycle()
+    val selectedHistoryRecord by viewModel.selectedHistoryRecordState.collectAsStateWithLifecycle()
+    val navigateToLearnSignal by viewModel.navigateToLearnSignal.collectAsStateWithLifecycle()
+
     val clipboard = LocalClipboardManager.current
 
     val onRequestBatteryOptimization: () -> Unit = {
@@ -270,6 +281,12 @@ fun JarvisScreen(
     var dashboardInitialSection by remember { mutableStateOf(DashboardSection.PDFS) }
     var chatRefineImagePath by remember { mutableStateOf<String?>(null) }
     var chatRefinePrompt by remember { mutableStateOf("") }
+
+    LaunchedEffect(navigateToLearnSignal) {
+        if (navigateToLearnSignal > 0) {
+            selectedNavTab = MainNavTab.LEARN
+        }
+    }
 
     val roleRequestLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -532,38 +549,41 @@ fun JarvisScreen(
                 }
                 MainNavTab.LEARN -> {
                     LearnTab(
-                        quizState = quizState,
-                        examResults = examResults,
-                        pendingImage = pendingImage,
-                        isScreenSharing = isScreenSharing,
-                        onStartScreenShare = startScreenShareFlow,
-                        onStopScreenShare = { viewModel.stopScreenSharing() },
-                        onAskAboutScreen = { prompt ->
-                            selectedNavTab = MainNavTab.CHAT
-                            viewModel.sendUserMessage(prompt, activity)
+                        learnRoute = learnRoute,
+                        activeStudySession = activeStudySession,
+                        allStudySessions = allStudySessions,
+                        isStudyThinking = isStudyThinking,
+                        studyStreamingReply = studyStreamingReply,
+                        assessmentState = learnAssessmentState,
+                        allVaultPdfs = pdfs,
+                        learnHistory = learnHistory,
+                        selectedHistoryRecord = selectedHistoryRecord,
+                        onOpenRoute = { viewModel.learnCoordinator.openRoute(it) },
+                        onNavigateBack = { viewModel.learnCoordinator.navigateBack() },
+                        onNewStudyChat = { viewModel.learnCoordinator.createNewStudySession() },
+                        onSelectStudySession = { viewModel.learnCoordinator.selectStudySession(it) },
+                        onSwitchStudyPersona = { viewModel.learnCoordinator.switchStudyPersona(it) },
+                        onSendStudyMessage = { viewModel.learnCoordinator.sendStudyMessage(it) },
+                        onUploadStudyPdf = { viewModel.learnCoordinator.uploadPdfToStudy(it) },
+                        onUploadStudyImage = { viewModel.learnCoordinator.attachStudyImage(it) },
+                        onSearchStudyPdfHint = { viewModel.learnCoordinator.searchAndLoadPdfForStudy(it) },
+                        onVoiceMicClick = {
+                            val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            viewModel.startVoiceListening(hasPermission = hasPerm, onNeedPermission = {
+                                multiplePermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                            })
                         },
-                        onUploadPdf = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
-                        onOpenMyPdfs = {
-                            dashboardInitialSection = DashboardSection.PDFS
-                            selectedNavTab = MainNavTab.DASHBOARD
-                        },
-                        onSnapHandwrittenNote = { showCameraVisionModal = true },
-                        onSelectCourse = { course, isExam -> viewModel.loadQuizForCourse(course, isExam) },
-                        onChangeQuestionCount = { count -> viewModel.loadQuizForCourse(quizState.courseCode, quizState.isExamMode, count) },
-                        onGenerateAiMockExam = { course, count -> viewModel.generateAiMockExam(course, count) },
-                        onSelectAnswer = { qIdx, optIdx -> viewModel.selectQuizAnswer(qIdx, optIdx) },
-                        onSubmitQuiz = { viewModel.submitQuiz() },
-                        onLaunchPhotoPicker = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onLaunchCamera = { showCameraVisionModal = true },
-                        onSolveAttachedQuestion = {
-                            viewModel.solveAttachedPastQuestion()
-                            selectedNavTab = MainNavTab.CHAT
-                        },
-                        onClearAttachedImage = { viewModel.clearAttachedImage() },
+                        onUploadAssessmentPdf = { viewModel.learnCoordinator.uploadPdfToAssessment(it) },
+                        onSearchAssessmentPdfHint = { viewModel.learnCoordinator.searchAndLoadPdfForAssessment(it) },
+                        onSelectVaultPdfForAssessment = { viewModel.learnCoordinator.selectVaultPdfForAssessment(it) },
+                        onChangeAssessmentTimeMinutes = { viewModel.learnCoordinator.setAssessmentTimeMinutes(it) },
+                        onChangeAssessmentQuestionCount = { viewModel.learnCoordinator.setAssessmentQuestionCount(it) },
+                        onChangeAssessmentLevel = { viewModel.learnCoordinator.setAssessmentLevel(it) },
+                        onStartAssessment = { viewModel.learnCoordinator.startAssessment() },
+                        onSelectObjectiveAnswer = { q, opt -> viewModel.learnCoordinator.selectObjectiveAnswer(q, opt) },
+                        onUpdateTextAnswer = { q, txt -> viewModel.learnCoordinator.updateTextAnswer(q, txt) },
+                        onSubmitAssessment = { viewModel.learnCoordinator.submitAssessment() },
+                        onSelectHistoryItem = { viewModel.learnCoordinator.selectHistoryRecord(it) },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -626,11 +646,13 @@ fun JarvisScreen(
                         systemConsciousness = systemConsciousness,
                         autopilotLogs = autopilotLogs,
                         siriWakeOverlayEnabled = settings.siriWakeOverlayEnabled,
+                        silentHudEnabled = settings.silentHudEnabled,
                         autopilotEnabled = settings.autopilotEnabled,
                         autoOffIdleDataEnabled = settings.autoOffIdleDataEnabled,
                         autoOffUnusedRadiosEnabled = settings.autoOffUnusedRadiosEnabled,
                         offlineModeForced = settings.offlineModeForced,
                         onToggleSiriWakeOverlay = { viewModel.toggleSiriWakeOverlay(it) },
+                        onToggleSilentHud = { viewModel.toggleSilentHud(it) },
                         onToggleAutopilot = { viewModel.toggleAutopilot(it) },
                         onToggleAutoOffIdleData = { viewModel.toggleAutoOffIdleData(it) },
                         onToggleAutoOffUnusedRadios = { viewModel.toggleAutoOffUnusedRadios(it) },
@@ -1251,13 +1273,32 @@ fun JarvisScreen(
                             )
                         }
 
-                        if (isListening && partialTranscript.isNotBlank()) {
-                            Text(
-                                text = partialTranscript,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = StarkGold,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                            )
+                        if (isListening) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (partialTranscript.isNotBlank()) partialTranscript else "Listening...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = StarkGold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(AlertCrimson.copy(alpha = 0.2f))
+                                        .border(1.dp, AlertCrimson, RoundedCornerShape(8.dp))
+                                        .clickable { viewModel.stopVoiceListening() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("hud_stop_listening_btn")
+                                ) {
+                                    Text("Stop Listening", color = AlertCrimson, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
 
                         BottomCommandBar(
@@ -1406,11 +1447,13 @@ fun JarvisScreen(
                 systemConsciousness = systemConsciousness,
                 autopilotLogs = autopilotLogs,
                 siriWakeOverlayEnabled = settings.siriWakeOverlayEnabled,
+                silentHudEnabled = settings.silentHudEnabled,
                 autopilotEnabled = settings.autopilotEnabled,
                 autoOffIdleDataEnabled = settings.autoOffIdleDataEnabled,
                 autoOffUnusedRadiosEnabled = settings.autoOffUnusedRadiosEnabled,
                 offlineModeForced = settings.offlineModeForced,
                 onToggleSiriWakeOverlay = { viewModel.toggleSiriWakeOverlay(it) },
+                onToggleSilentHud = { viewModel.toggleSilentHud(it) },
                 onToggleAutopilot = { viewModel.toggleAutopilot(it) },
                 onToggleAutoOffIdleData = { viewModel.toggleAutoOffIdleData(it) },
                 onToggleAutoOffUnusedRadios = { viewModel.toggleAutoOffUnusedRadios(it) },
@@ -1474,6 +1517,7 @@ fun JarvisScreen(
             settings = settings,
             voiceGender = voiceGender,
             isMuted = isMuted,
+            loggedInEmail = viewModel.loggedInEmail,
             onDismiss = { showVoiceSettingsDialog = false },
             onToggleGender = { viewModel.toggleVoiceGender() },
             onToggleMute = { viewModel.toggleMute() },

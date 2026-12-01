@@ -263,16 +263,18 @@ class PhoneControlManager(private val context: Context) {
     /**
      * Upgrade 9 & 10: Read-only contact number finder ("Found Charity number. Do you want me to call it out for you?").
      */
-    fun findContactNumber(contactQuery: String): Pair<String, String>? {
+    fun findContactOutcome(
+        contactQuery: String,
+        recentNames: List<String> = emptyList()
+    ): com.example.viewmodel.ContactMatchOutcome {
         val cleanName = contactQuery.trim()
-        if (cleanName.isBlank()) return null
+        if (cleanName.isBlank()) return com.example.viewmodel.ContactMatchOutcome()
         val hasContactsPerm = ContextCompat.checkSelfPermission(
             context, Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
-        if (!hasContactsPerm) return null
+        if (!hasContactsPerm) return com.example.viewmodel.ContactMatchOutcome()
 
-        var matchedName: String? = null
-        var matchedNumber: String? = null
+        val candidates = mutableListOf<com.example.viewmodel.ContactEntryCandidate>()
         var cursor: Cursor? = null
         try {
             cursor = context.contentResolver.query(
@@ -281,22 +283,32 @@ class PhoneControlManager(private val context: Context) {
                     android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                     android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
                 ),
-                "${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-                arrayOf("%$cleanName%"),
+                null,
+                null,
                 null
             )
-            if (cursor != null && cursor.moveToFirst()) {
-                matchedName = cursor.getString(0)
-                matchedNumber = cursor.getString(1)
+            while (cursor != null && cursor.moveToNext()) {
+                val n = cursor.getString(0)?.trim().orEmpty()
+                val num = cursor.getString(1)?.trim().orEmpty()
+                if (n.isNotBlank() && num.isNotBlank()) {
+                    candidates.add(com.example.viewmodel.ContactEntryCandidate(n, num))
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Contact search failed", e)
         } finally {
             cursor?.close()
         }
-        return if (!matchedNumber.isNullOrBlank()) {
-            (matchedName ?: cleanName) to matchedNumber
-        } else null
+        return com.example.viewmodel.JarvisContactMatcher.resolveBestContact(cleanName, candidates, recentNames)
+    }
+
+    fun findContactNumber(
+        contactQuery: String,
+        recentNames: List<String> = emptyList()
+    ): Pair<String, String>? {
+        val outcome = findContactOutcome(contactQuery, recentNames)
+        val pick = outcome.exactMatch ?: outcome.ambiguousCandidate
+        return pick?.let { it.displayName to it.phoneNumber }
     }
 
     fun openExternalApp(appName: String): String {
@@ -693,8 +705,11 @@ class PhoneControlManager(private val context: Context) {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
             val net = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(net) ?: return false
+            val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) || hasTransport)
         } catch (_: Exception) {
             false
         }

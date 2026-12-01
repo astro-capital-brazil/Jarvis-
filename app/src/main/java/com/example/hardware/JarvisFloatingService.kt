@@ -74,7 +74,7 @@ class JarvisFloatingService : Service() {
 
         val status = intent?.getStringExtra(EXTRA_STATUS_TEXT)
             ?.takeIf { it.isNotBlank() }
-            ?: "Yes Boss, how can I help?"
+            ?: "Listening..."
         val badge = intent?.getStringExtra(EXTRA_BADGE_TEXT)
             ?.takeIf { it.isNotBlank() }
             ?: "LISTENING"
@@ -102,11 +102,6 @@ class JarvisFloatingService : Service() {
                     setColor(Color.parseColor("#F408101E"))
                     setStroke((2 * density).toInt(), Color.parseColor("#00E5FF"))
                 }
-                setOnClickListener {
-                    mainHandler.removeCallbacks(autoDismissRunnable)
-                    removeOverlay()
-                    stopSelf()
-                }
             }
 
             val headerRow = LinearLayout(this).apply {
@@ -127,23 +122,44 @@ class JarvisFloatingService : Service() {
                 setTextColor(Color.parseColor("#00E5FF"))
             }
 
-            val dismissTv = TextView(this).apply {
-                text = "Tap to close"
-                textSize = 10f
-                setTextColor(Color.parseColor("#88A2B8"))
-                gravity = Gravity.END
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            val stopBtn = TextView(this).apply {
+                text = "Stop Listening"
+                textSize = 11f
+                paint.isFakeBoldText = true
+                setTextColor(Color.parseColor("#FF5C7C"))
+                setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 12 * density
+                    setColor(Color.parseColor("#33FF5C7C"))
+                    setStroke((1 * density).toInt(), Color.parseColor("#FF5C7C"))
+                }
+                setOnClickListener {
+                    runCatching {
+                        val stopIntent = Intent(this@JarvisFloatingService, JarvisBackgroundService::class.java).apply {
+                            action = JarvisBackgroundService.ACTION_STOP_ACTIVE_LISTEN
+                        }
+                        startService(stopIntent)
+                    }
+                    mainHandler.removeCallbacks(autoDismissRunnable)
+                    removeOverlay()
+                    stopSelf()
+                }
+            }
+
+            val spacer = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
             }
 
             headerRow.addView(titleTv)
             headerRow.addView(badgeTv)
-            headerRow.addView(dismissTv)
+            headerRow.addView(spacer)
+            headerRow.addView(stopBtn)
 
             val bodyTv = TextView(this).apply {
                 text = statusText
                 textSize = 15f
                 setTextColor(Color.WHITE)
-                setPadding(0, (6 * density).toInt(), 0, 0)
+                setPadding(0, (8 * density).toInt(), 0, 0)
             }
 
             card.addView(headerRow)

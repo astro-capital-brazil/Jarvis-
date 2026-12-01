@@ -49,6 +49,7 @@ fun VoiceAndGreetingSettingsDialog(
     settings: JarvisSettingsState,
     voiceGender: VoiceGender,
     isMuted: Boolean,
+    loggedInEmail: String? = null,
     onDismiss: () -> Unit,
     onToggleGender: () -> Unit,
     onToggleMute: () -> Unit,
@@ -71,11 +72,31 @@ fun VoiceAndGreetingSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "VOICE & MORNING SETTINGS",
+                    text = "VOICE & ACCOUNT SETTINGS",
                     style = MaterialTheme.typography.titleMedium,
                     color = ArcCyan,
                     fontWeight = FontWeight.Bold
                 )
+
+                // Logged-In Account Row
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(HudSurfaceElevated)
+                        .border(1.dp, HudSurfaceBorder, RoundedCornerShape(10.dp))
+                        .padding(10.dp)
+                        .testTag("settings_account_card")
+                ) {
+                    Text("ACCOUNT", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                    Text(
+                        text = loggedInEmail?.takeIf { it.isNotBlank() } ?: "Offline Local Mode (Phone Storage)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (!loggedInEmail.isNullOrBlank()) EmeraldOnline else Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("settings_account_email")
+                    )
+                }
 
                 // Voice Gender
                 Row(

@@ -178,20 +178,44 @@ class FeatureCompatibilityDiagnosticTest {
         composeRule.setContent {
             JarvisTheme {
                 LearnTab(
-                    quizState = QuizState(courseCode = "MEE 201"),
-                    pendingImage = null,
-                    onSelectCourse = { _, _ -> },
-                    onSelectAnswer = { _, _ -> },
-                    onSubmitQuiz = {},
-                    onLaunchPhotoPicker = {},
-                    onLaunchCamera = {},
-                    onSolveAttachedQuestion = {},
-                    onClearAttachedImage = {}
+                    learnRoute = com.example.model.LearnRoute.HOME,
+                    activeStudySession = null,
+                    allStudySessions = emptyList(),
+                    isStudyThinking = false,
+                    studyStreamingReply = null,
+                    assessmentState = com.example.model.LearnAssessmentUiState(),
+                    allVaultPdfs = emptyList(),
+                    learnHistory = emptyList(),
+                    selectedHistoryRecord = null,
+                    onOpenRoute = {},
+                    onNavigateBack = {},
+                    onNewStudyChat = {},
+                    onSelectStudySession = {},
+                    onSwitchStudyPersona = {},
+                    onSendStudyMessage = {},
+                    onUploadStudyPdf = {},
+                    onUploadStudyImage = {},
+                    onSearchStudyPdfHint = {},
+                    onVoiceMicClick = {},
+                    onUploadAssessmentPdf = {},
+                    onSearchAssessmentPdfHint = {},
+                    onSelectVaultPdfForAssessment = {},
+                    onChangeAssessmentTimeMinutes = {},
+                    onChangeAssessmentQuestionCount = {},
+                    onChangeAssessmentLevel = {},
+                    onStartAssessment = {},
+                    onSelectObjectiveAnswer = { _, _ -> },
+                    onUpdateTextAnswer = { _, _ -> },
+                    onSubmitAssessment = {},
+                    onSelectHistoryItem = {}
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("MEE 201").assertIsDisplayed()
+        composeRule.onNodeWithText("Study").assertIsDisplayed()
+        composeRule.onNodeWithText("Quiz").assertIsDisplayed()
+        composeRule.onNodeWithText("Exam").assertIsDisplayed()
+        composeRule.onNodeWithText("Test").assertIsDisplayed()
     }
 
     @Test

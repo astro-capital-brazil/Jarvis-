@@ -33,6 +33,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val TAG = "Auth"
 private const val AUTH_PREFS = "jarvis_auth_session_prefs"
 private const val KEY_LAST_EMAIL = "last_signed_in_email"
+private const val KEY_LAST_UID = "last_signed_in_uid"
 private const val KEY_WAS_SIGNED_IN = "was_explicitly_signed_in"
 
 fun getRememberedGoogleEmail(context: Context): String? {
@@ -42,13 +43,27 @@ fun getRememberedGoogleEmail(context: Context): String? {
         ?.takeIf { it.isNotBlank() }
 }
 
-private fun saveSignedInHint(context: Context, email: String?) {
+fun getRememberedUserId(context: Context): String? {
+    return context.applicationContext
+        .getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
+        .getString(KEY_LAST_UID, null)
+        ?.takeIf { it.isNotBlank() }
+}
+
+fun wasUserPreviouslySignedIn(context: Context): Boolean {
+    val prefs = context.applicationContext.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
+    return prefs.getBoolean(KEY_WAS_SIGNED_IN, false) ||
+        !prefs.getString(KEY_LAST_EMAIL, null).isNullOrBlank()
+}
+
+private fun saveSignedInHint(context: Context, email: String?, uid: String? = null) {
     context.applicationContext
         .getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
         .edit()
         .putBoolean(KEY_WAS_SIGNED_IN, true)
         .apply {
             if (!email.isNullOrBlank()) putString(KEY_LAST_EMAIL, email)
+            if (!uid.isNullOrBlank()) putString(KEY_LAST_UID, uid)
         }
         .commit()
 }
@@ -59,6 +74,7 @@ private fun clearSignedInHint(context: Context) {
         .edit()
         .putBoolean(KEY_WAS_SIGNED_IN, false)
         .remove(KEY_LAST_EMAIL)
+        .remove(KEY_LAST_UID)
         .commit()
 }
 
@@ -89,7 +105,7 @@ fun attemptAutoSignIn(
     }
     val existingUser = runCatching { firebaseAuth.currentUser }.getOrNull()
     if (existingUser != null) {
-        saveSignedInHint(context, existingUser.email)
+        saveSignedInHint(context, existingUser.email, existingUser.uid)
         onAuthSuccess()
         return
     }
@@ -109,7 +125,7 @@ fun attemptAutoSignIn(
         kotlinx.coroutines.delay(180L)
         val hydratedUser = runCatching { safeFirebaseAuth(context)?.currentUser }.getOrNull()
         if (hydratedUser != null) {
-            saveSignedInHint(context, hydratedUser.email)
+            saveSignedInHint(context, hydratedUser.email, hydratedUser.uid)
             onAuthSuccess()
             return@launch
         }
@@ -171,7 +187,7 @@ private suspend fun tryCredentialSignIn(
             val result = firebaseAuth.signInWithCredential(
                 GoogleAuthProvider.getCredential(idCred.idToken, null)
             ).await()
-            saveSignedInHint(context, result.user?.email ?: idCred.id)
+            saveSignedInHint(context, result.user?.email ?: idCred.id, result.user?.uid)
             true
         } else {
             false
@@ -217,7 +233,7 @@ fun onGoogleSignInClicked(
                 val result = firebaseAuth.signInWithCredential(
                     GoogleAuthProvider.getCredential(idCred.idToken, null)
                 ).await()
-                saveSignedInHint(context, result.user?.email ?: idCred.id)
+                saveSignedInHint(context, result.user?.email ?: idCred.id, result.user?.uid)
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type received.")

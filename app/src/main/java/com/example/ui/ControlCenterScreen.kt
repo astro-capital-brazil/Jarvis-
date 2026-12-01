@@ -125,11 +125,13 @@ fun ControlCenterScreen(
     systemConsciousness: SystemConsciousnessState = SystemConsciousnessState(),
     autopilotLogs: List<String> = emptyList(),
     siriWakeOverlayEnabled: Boolean = true,
+    silentHudEnabled: Boolean = true,
     autopilotEnabled: Boolean = true,
     autoOffIdleDataEnabled: Boolean = true,
     autoOffUnusedRadiosEnabled: Boolean = true,
     offlineModeForced: Boolean = false,
     onToggleSiriWakeOverlay: (Boolean) -> Unit = {},
+    onToggleSilentHud: (Boolean) -> Unit = {},
     onToggleAutopilot: (Boolean) -> Unit = {},
     onToggleAutoOffIdleData: (Boolean) -> Unit = {},
     onToggleAutoOffUnusedRadios: (Boolean) -> Unit = {},
@@ -250,6 +252,14 @@ fun ControlCenterScreen(
                     checked = siriWakeOverlayEnabled,
                     onCheckedChange = onToggleSiriWakeOverlay,
                     tag = "cc_siri_wake_toggle"
+                )
+                ControlToggleRow(
+                    icon = Icons.Filled.VolumeUp,
+                    title = "Silent HUD (No Beep/TTS on Wake)",
+                    subtitle = if (silentHudEnabled) "Silent visual pulse only, mic releases immediately" else "Normal audio wake cues enabled",
+                    checked = silentHudEnabled,
+                    onCheckedChange = onToggleSilentHud,
+                    tag = "cc_silent_hud_toggle"
                 )
                 ControlToggleRow(
                     icon = Icons.Filled.Psychology,

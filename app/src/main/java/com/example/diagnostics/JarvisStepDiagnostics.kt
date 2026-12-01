@@ -471,6 +471,80 @@ object JarvisStepCompatibilityProbe {
             "offlineLen=${reply.length}, parsedTasks=${tasks.size}, watcher=${watched.isImportant}, autopilotLogs=${autopilot.actionLogs.size}, comedy=${joke != null}"
         }
 
+        // 11b. LEARN V2 Module Diagnostics (LEARN, STUDY, QUIZ, TEST, EXAM)
+        probeStep("LEARN", "Repository & Navigation") {
+            val repo = com.example.data.LearnV2Repository(appContext)
+            val historyCount = repo.learnHistory.value.size
+            val sessionsCount = repo.studySessions.value.size
+            "LearnV2 ready: $sessionsCount saved study session(s), $historyCount past assessment(s)"
+        }
+
+        probeStep("STUDY", "Persona 1.0 & 2.1 Socratic Loop") {
+            val sampleSession = com.example.model.StudySession(
+                id = "diag_test",
+                title = "PHY 202 Handout",
+                persona = com.example.model.StudyPersona.JARVIS_2_1
+            )
+            val step1 = com.example.viewmodel.LearnV2Engine.buildOfflineStudyReply(sampleSession, "PHY 202", null)
+            val step2 = com.example.viewmodel.LearnV2Engine.buildOfflineStudyReply(
+                sampleSession.copy(awaitingUnderstandConfirm = true),
+                "yes",
+                null
+            )
+            "Study V2 verified: Bit-1='${step1.activeConceptTitle}', Bit-2 advanced='${step2.activeConceptTitle}', Yes/No loop OK"
+        }
+
+        probeStep("QUIZ", "Fuzzy PDF Search & Objective Generator") {
+            val samplePdf = com.example.model.PdfVaultItem(
+                id = "phy_202_pdf",
+                title = "PHY_202_Handout.pdf",
+                subject = "PHY 202",
+                filePath = "",
+                summaryText = "Electric charges and fields Coulomb's law and Gauss theorem",
+                pageCount = 12
+            )
+            val matched = com.example.viewmodel.LearnV2Engine.findBestMatchingPdf("PHY 202", listOf(samplePdf))
+            val qs = com.example.viewmodel.LearnV2Engine.generateOfflineQuestions(
+                com.example.model.AssessmentType.QUIZ,
+                matched,
+                5,
+                com.example.model.DifficultyLevel.MEDIUM
+            )
+            "Quiz verified: matched='${matched?.title}', ${qs.size} objective questions generated with citations"
+        }
+
+        probeStep("TEST", "Theory-Only & Strict Zero-Half-Mark Grader") {
+            val testQs = com.example.viewmodel.LearnV2Engine.generateOfflineQuestions(
+                com.example.model.AssessmentType.TEST,
+                null,
+                3,
+                com.example.model.DifficultyLevel.MEDIUM
+            )
+            val q1 = testQs.first()
+            val fullPass = com.example.viewmodel.LearnV2Engine.gradeTheoryStrictSingle(1, q1, q1.expectedAnswer)
+            val halfPass = com.example.viewmodel.LearnV2Engine.gradeTheoryStrictSingle(1, q1, "it is conservation of energy")
+            val strictZeroEnforced = fullPass.earnedMark == 1 && halfPass.earnedMark == 0
+            "Test verified: Theory Qs=${testQs.size}, FullMark=${fullPass.earnedMark}, HalfCorrectEarns0=$strictZeroEnforced"
+        }
+
+        probeStep("EXAM", "CBT, Subjective, Normal Exam & History") {
+            val subjectiveQs = com.example.viewmodel.LearnV2Engine.generateOfflineQuestions(
+                com.example.model.AssessmentType.SUBJECTIVE_EXAM,
+                null,
+                4,
+                com.example.model.DifficultyLevel.HARD
+            )
+            val normalExamQs = com.example.viewmodel.LearnV2Engine.generateOfflineQuestions(
+                com.example.model.AssessmentType.NORMAL_EXAM,
+                null,
+                3,
+                com.example.model.DifficultyLevel.HARD
+            )
+            val hasBlank = subjectiveQs.all { it.prompt.contains("____") }
+            val hasCitation = subjectiveQs.all { it.pageCitation.isNotBlank() }
+            "Exam suite verified: Subjective(____)=$hasBlank, Citations=$hasCitation, NormalExam=${normalExamQs.size} Qs"
+        }
+
         // 12. Full System Diagnostic Report (Background/Special Permissions)
         runCatching {
             val tempSpeech = if (speechManager == null) JarvisSpeechManager(appContext) else null

@@ -118,6 +118,92 @@ class JarvisPdfManager(private val context: Context) {
     }
 
     /**
+     * Renders evenly distributed pages across the entire PDF (start, middle, end)
+     * so Quiz, CBT Exam, Subjective Exam, Test, and Study cover the whole handout.
+     */
+    fun renderDistributedPdfPages(
+        filePath: String,
+        maxPages: Int = 6
+    ): List<Pair<Int, Bitmap>> {
+        val file = File(filePath)
+        if (!file.exists()) return emptyList()
+        val result = mutableListOf<Pair<Int, Bitmap>>()
+        runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    val total = renderer.pageCount
+                    if (total <= 0) return emptyList()
+                    val desired = maxPages.coerceIn(1, total)
+                    val indices = if (total <= desired) {
+                        (0 until total).toList()
+                    } else {
+                        (0 until desired).map { step ->
+                            ((step.toFloat() / (desired - 1).coerceAtLeast(1)) * (total - 1)).toInt().coerceIn(0, total - 1)
+                        }.distinct()
+                    }
+                    for (idx in indices) {
+                        renderer.openPage(idx).use { page ->
+                            val width = (page.width * 2).coerceIn(600, 1300)
+                            val height = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * width)
+                                .toInt()
+                                .coerceIn(800, 1750)
+                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            Canvas(bitmap).drawColor(Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            result.add((idx + 1) to bitmap)
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Searches user-accessible MediaStore Downloads for PDF files matching a fuzzy hint
+     * without requiring broad legacy storage permissions (Play Policy compliant).
+     */
+    fun findDeviceDownloadPdfByHint(hint: String): ImportedPdfResult? {
+        if (hint.isBlank()) return null
+        val normHint = hint.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val hintTokens = hint.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
+        return runCatching {
+            val collection = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            } else {
+                android.provider.MediaStore.Files.getContentUri("external")
+            }
+            val proj = arrayOf(
+                android.provider.MediaStore.MediaColumns._ID,
+                android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+                android.provider.MediaStore.MediaColumns.MIME_TYPE
+            )
+            var bestUri: Uri? = null
+            var bestScore = 0
+            context.contentResolver.query(collection, proj, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns._ID)
+                val nameCol = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns.MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                    val isPdf = name.endsWith(".pdf", true) || mime.contains("pdf", true)
+                    if (!isPdf || idCol < 0) continue
+                    val normName = name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                    var score = 0
+                    if (normHint.isNotBlank() && normName.contains(normHint)) score += 100
+                    hintTokens.forEach { t -> if (normName.contains(t)) score += 30 }
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestUri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(idCol))
+                    }
+                }
+            }
+            if (bestScore >= 30 && bestUri != null) importPdfFromUri(bestUri!!) else null
+        }.getOrNull()
+    }
+
+    /**
      * Generates a real, clean multi-page PDF document using Android's native PdfDocument API.
      */
     fun generatePdfFromText(

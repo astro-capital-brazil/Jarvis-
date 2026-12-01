@@ -37,7 +37,10 @@ import com.example.diagnostics.JarvisStepCompatibilityProbe
 import com.example.diagnostics.JarvisStepNotifier
 import com.example.firebase.authStateFlow
 import com.example.firebase.configureAppCheck
+import com.example.firebase.getRememberedGoogleEmail
+import com.example.firebase.getRememberedUserId
 import com.example.firebase.signOut
+import com.example.firebase.wasUserPreviouslySignedIn
 import com.example.hardware.JarvisFloatingService
 import com.example.hardware.JarvisSpeechManager
 import com.example.hardware.PhoneControlManager
@@ -192,15 +195,23 @@ private fun JarvisAppRoot(
     val currentFirebaseUser by (firebaseAuth?.authStateFlow() ?: flowOf(null))
         .collectAsStateWithLifecycle(initialValue = firebaseAuth?.currentUser)
 
+    val rememberedEmail = remember(appContext) { getRememberedGoogleEmail(appContext) }
+    val rememberedUid = remember(appContext) { getRememberedUserId(appContext) }
+    val previouslySignedIn = remember(appContext) { wasUserPreviouslySignedIn(appContext) }
+
     var lastCrashReport by remember { mutableStateOf(initialCrashReport) }
     var isOfflineMode by remember(firebaseAvailable) { mutableStateOf(!firebaseAvailable || firebaseAuth == null) }
-    var isSignedInSession by remember(currentFirebaseUser) { mutableStateOf(currentFirebaseUser != null) }
+    var isSignedInSession by remember(currentFirebaseUser, previouslySignedIn) {
+        mutableStateOf(currentFirebaseUser != null || previouslySignedIn)
+    }
 
     val credentialManager = remember(appContext) {
         runCatching { CredentialManager.create(appContext) }.getOrNull()
     }
 
     val showMainSession = isOfflineMode || (firebaseAuth != null && (isSignedInSession || currentFirebaseUser != null))
+    val effectiveEmail = currentFirebaseUser?.email ?: rememberedEmail
+    val effectiveUserId = currentFirebaseUser?.uid ?: rememberedUid ?: "offline_boss"
 
     if (showMainSession) {
         if (isOfflineMode && firebaseAvailable && firebaseAuth != null) {
@@ -209,10 +220,10 @@ private fun JarvisAppRoot(
             }
         }
         JarvisSessionHost(
-            isOfflineMode = isOfflineMode || firebaseAuth == null,
-            userId = if (!isOfflineMode && currentFirebaseUser != null) currentFirebaseUser!!.uid else "offline_boss",
-            userDisplayName = if (!isOfflineMode && currentFirebaseUser != null) currentFirebaseUser?.displayName else "Elijah Limson (Boss)",
-            userEmail = if (!isOfflineMode && currentFirebaseUser != null) currentFirebaseUser?.email else null,
+            isOfflineMode = isOfflineMode || firebaseAuth == null || currentFirebaseUser == null,
+            userId = effectiveUserId,
+            userDisplayName = currentFirebaseUser?.displayName ?: effectiveEmail?.substringBefore("@") ?: "Elijah Limson (Boss)",
+            userEmail = effectiveEmail,
             lastCrashReport = lastCrashReport,
             incomingShare = incomingShare,
             onConsumeShare = onConsumeShare,

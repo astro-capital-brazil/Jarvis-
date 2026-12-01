@@ -2,9 +2,14 @@ package com.example.data
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.model.AssessmentType
 import com.example.model.ChatMessageRecord
+import com.example.model.DifficultyLevel
 import com.example.model.JarvisMode
+import com.example.model.LearnQuestionItem
 import com.example.model.PdfVaultItem
+import com.example.model.StudyMessage
+import com.example.model.StudyPersona
 import com.example.model.TaskItem
 import com.example.model.TimelineEntry
 import com.example.model.TimetableEntry
@@ -121,7 +126,8 @@ class JarvisAiRepository {
         selectedJokePrompt: String?,
         voiceStyle: VoiceStyle = VoiceStyle.ENGLISH,
         recentTimeline: List<TimelineEntry> = emptyList(),
-        savedPdfs: List<PdfVaultItem> = emptyList()
+        savedPdfs: List<PdfVaultItem> = emptyList(),
+        generalMemorySummary: String = ""
     ): Flow<String> = flow {
         val systemPrompt = buildSystemPrompt(
             mode = mode,
@@ -133,7 +139,8 @@ class JarvisAiRepository {
             selectedJokePrompt = selectedJokePrompt,
             voiceStyle = voiceStyle,
             recentTimeline = recentTimeline,
-            savedPdfs = savedPdfs
+            savedPdfs = savedPdfs,
+            generalMemorySummary = generalMemorySummary
         )
 
         val fullPrompt = "$systemPrompt\n\nUser just said: \"$userMessage\"\n\nRespond as JARVIS:"
@@ -396,6 +403,168 @@ class JarvisAiRepository {
         return sb.toString()
     }
 
+    fun streamStudyV2Reply(
+        userMessage: String,
+        persona: StudyPersona,
+        pdfItem: PdfVaultItem?,
+        pageBitmaps: List<Pair<Int, Bitmap>>,
+        history: List<StudyMessage>,
+        attachedImage: Bitmap? = null,
+        awaitingUnderstandConfirm: Boolean = false
+    ): Flow<String> = flow {
+        val personaInstruction = if (persona == StudyPersona.JARVIS_1_0) {
+            """
+            PERSONA: JARVIS 1.0 (Direct Complete Study Guide).
+            - Give a clean, complete, well-structured teaching answer covering formulas, intuition, worked steps, and key exam points all at once.
+            - Use helpful visual emojis sparingly where helpful (🔥, ⚙️, 🧊).
+            - Conversational American English, clear like ChatGPT.
+            """.trimIndent()
+        } else {
+            """
+            PERSONA: JARVIS 2.1 (Teach Bit-by-Bit Like Teaching a Child).
+            - NEVER dump everything at once. Teach ONE small concept bit at a time!
+            - Follow these exact 3 steps per reply:
+              Step 1: Give a very simple plain-English intro of what the current bit means.
+              Step 2: Give ONE relatable everyday life example (kettle, car engine, generator, fridge, hostel ceiling fan, water tank).
+              Step 3: End with the exact question: "Do you understand this part?"
+            - ${
+                if (awaitingUnderstandConfirm) {
+                    "If user says NO / confused / didn't understand: DO NOT advance yet — re-explain the EXACT SAME bit even more simply with a brand-new everyday example and ask again \"Do you understand this part?\". If user says YES / got it / understood: praise briefly (e.g. \"Nice!\") and teach ONLY the NEXT small bit using Step 1 -> Step 2 -> Step 3."
+                } else {
+                    "Start with ONLY Part 1 of the topic/PDF."
+                }
+            }
+            - Use light clear emojis where helpful (🔥, ⚙️, 🧊).
+            """.trimIndent()
+        }
+
+        val pdfContext = if (pdfItem != null) {
+            "LOADED PDF: \"${pdfItem.title}\" (${pdfItem.pageCount} pages, Subject: ${pdfItem.subject})\n" +
+                "Summary: ${pdfItem.summaryText.take(1600)}\n" +
+                "Content: ${pdfItem.extractedContent.take(4500)}"
+        } else {
+            "No PDF attached yet — teach the user's question or uploaded image directly."
+        }
+
+        val historyText = history.takeLast(8).joinToString("\n") {
+            "${if (it.isFromUser) "Student" else "J"}: ${it.text}"
+        }
+
+        val fullPrompt = """
+            You are J (Jarvis), clean ChatGPT-style personal university tutor.
+            $personaInstruction
+
+            $pdfContext
+
+            RECENT STUDY CHAT:
+            $historyText
+
+            Student message: "$userMessage"
+            Respond cleanly as J:
+        """.trimIndent()
+
+        val input = content {
+            attachedImage?.let { image(scaleBitmapForUpload(it)) }
+            pageBitmaps.take(5).forEach { (_, bmp) -> image(scaleBitmapForUpload(bmp)) }
+            text(fullPrompt)
+        }
+        collectStreamText(model.generateContentStream(input)) { emit(it) }
+    }
+
+    suspend fun generateAssessmentQuestionsJson(
+        type: AssessmentType,
+        pdfItem: PdfVaultItem?,
+        pageBitmaps: List<Pair<Int, Bitmap>>,
+        questionCount: Int,
+        level: DifficultyLevel
+    ): String {
+        val count = questionCount.coerceIn(1, 30)
+        val pdfTitle = pdfItem?.title ?: "Engineering & General University Course"
+        val pdfInfo = if (pdfItem != null) {
+            "PDF Title: \"$pdfTitle\" (${pdfItem.pageCount} pages)\nSummary: ${pdfItem.summaryText.take(1500)}\nContent: ${pdfItem.extractedContent.take(5000)}"
+        } else {
+            "Course Topic: $pdfTitle"
+        }
+
+        val typeRules = when (type) {
+            AssessmentType.QUIZ -> """
+                Generate $count OBJECTIVE multiple-choice questions (A/B/C/D options) covering ALL parts of the PDF (${level.label} difficulty).
+                JSON format: [{"prompt":"...","options":["Opt A","Opt B","Opt C","Opt D"],"correctIndex":0,"expectedAnswer":"Opt A","keyPoints":[],"explanation":"Clear explanation","pageCitation":"Page 2"}]
+            """.trimIndent()
+            AssessmentType.CBT_EXAM -> """
+                Generate $count UNIVERSITY CBT OBJECTIVE questions (A/B/C/D) covering beginning, middle, and end of the PDF (${level.label} difficulty). Include exact page/section citation for every question.
+                JSON format: [{"prompt":"...","options":["Opt A","Opt B","Opt C","Opt D"],"correctIndex":0,"expectedAnswer":"Opt A","keyPoints":[],"explanation":"Clear explanation","pageCitation":"Page 3"}]
+            """.trimIndent()
+            AssessmentType.SUBJECTIVE_EXAM -> """
+                Generate $count FILL-IN-THE-BLANK (Subjective) questions from all sections of the PDF (${level.label} difficulty).
+                Every prompt MUST have "____" for the missing key word/phrase and NO multiple-choice options.
+                JSON format: [{"prompt":"____ is the ...","options":[],"correctIndex":0,"expectedAnswer":"Exact missing term","keyPoints":["alias1"],"explanation":"Clear explanation","pageCitation":"Page 2"}]
+            """.trimIndent()
+            AssessmentType.TEST -> """
+                Generate $count THEORY-ONLY questions (NO multiple-choice options) covering the PDF at ${level.label} level.
+                Start prompts with "Explain...", "Examine...", "What is...", "What do you understand by...", or "List and explain...".
+                JSON format: [{"prompt":"Explain ...","options":[],"correctIndex":0,"expectedAnswer":"Complete full model answer","keyPoints":["point 1","point 2","point 3"],"explanation":"Full marking scheme & explanation","pageCitation":"Page 1"}]
+            """.trimIndent()
+            AssessmentType.NORMAL_EXAM -> """
+                Generate $count HARDER UNIVERSITY THEORY EXAM questions (tougher & deeper than a class Test, NO multiple-choice options) covering the entire PDF at ${level.label} difficulty.
+                JSON format: [{"prompt":"Examine in detail ...","options":[],"correctIndex":0,"expectedAnswer":"Complete university exam model answer","keyPoints":["core law","derivation/condition","application"],"explanation":"Detailed model solution & pitfalls","pageCitation":"Page 4"}]
+            """.trimIndent()
+        }
+
+        val input = content {
+            pageBitmaps.take(6).forEach { (_, bmp) -> image(scaleBitmapForUpload(bmp)) }
+            text(
+                """
+                You are J, university examiner. Return ONLY a valid JSON array (no markdown code fences, no extra text).
+                $pdfInfo
+                $typeRules
+                """.trimIndent()
+            )
+        }
+        val sb = StringBuilder()
+        runCatching {
+            collectStreamText(model.generateContentStream(input)) { latest ->
+                sb.clear()
+                sb.append(latest)
+            }
+        }
+        return sb.toString()
+    }
+
+    suspend fun gradeTheoryStrictBatchJson(
+        type: AssessmentType,
+        questions: List<LearnQuestionItem>,
+        userAnswers: Map<Int, String>
+    ): String {
+        val qaBlock = questions.mapIndexed { idx, q ->
+            "Q${idx + 1}: ${q.prompt}\nModel Answer: ${q.expectedAnswer}\nKey Points: ${q.keyPoints.joinToString(", ")}\nStudent Answer: ${userAnswers[idx].orEmpty().ifBlank { "(Blank)" }}"
+        }.joinToString("\n\n")
+
+        val prompt = """
+            You are a STRICT university examiner grading a ${type.label}.
+            STRICT MARKING RULE:
+            - NO half marks (never 0.5). Only integer 1 (full mark) or 0.
+            - Award 1 ONLY if the student answer is complete, accurate, and covers all core points.
+            - If half-correct, vague, incomplete, or wrong -> award 0.
+            - For each question explain clearly: full right explanation, exact mistake/missing points, and how to approach it next time.
+
+            Return ONLY a valid JSON array matching question order (no markdown fences):
+            [{"questionIndex":1,"earnedMark":0,"explanation":"...","mistakeNote":"...","nextTimeTip":"..."}]
+
+            SUBMISSIONS:
+            $qaBlock
+        """.trimIndent()
+
+        val sb = StringBuilder()
+        runCatching {
+            collectStreamText(model.generateContentStream(prompt)) { latest ->
+                sb.clear()
+                sb.append(latest)
+            }
+        }
+        return sb.toString()
+    }
+
     private suspend fun collectStreamText(
         flow: Flow<com.google.firebase.ai.type.GenerateContentResponse>,
         onPartial: suspend (String) -> Unit
@@ -446,7 +615,8 @@ class JarvisAiRepository {
         selectedJokePrompt: String?,
         voiceStyle: VoiceStyle,
         recentTimeline: List<TimelineEntry>,
-        savedPdfs: List<PdfVaultItem>
+        savedPdfs: List<PdfVaultItem>,
+        generalMemorySummary: String = ""
     ): String {
         val name = memory?.userName ?: "Elijah Limson (Boss)"
         val school = memory?.school ?: "Modibbo Adama University (MAU), Yola"
@@ -475,9 +645,9 @@ class JarvisAiRepository {
             .joinToString("\n") { "${it.sender}: ${it.text}" }
 
         val languageInstruction = if (voiceStyle == VoiceStyle.ENGLISH) {
-            "LANGUAGE & VOICE RULE (MANDATORY): Speak 100% pure, natural American English phrasing (which is spoken aloud by a calm British accent TTS engine). Never use Nigerian Pidgin or broken English unless Boss explicitly requests a translation."
+            "STYLE & VOICE RULE (MANDATORY): Speak crisp, confident, natural American Movie English (never robotic, never wordy—say things like 'Got it.', 'On it.', 'Done.', 'Say less.', 'I got you.' when confirming tasks). Never use Nigerian Pidgin unless asked to translate."
         } else {
-            "LANGUAGE & VOICE RULE: Speak primarily in crisp, natural American English phrasing with light casual bro warmth. Stay in 100% clear academic English in Study, Teacher, Exam, Coding, or Technical explanations."
+            "STYLE & VOICE RULE: Speak natural American Movie English with light warm bro rapport; keep Study/Exam teaching 100% clear academic English."
         }
 
         val unlimitedBrainDirective = """
@@ -573,6 +743,9 @@ class JarvisAiRepository {
 
             TIMELINE MEMORY LOGS (Use naturally when recalling past sessions):
             $timelineText
+
+            GENERAL CONTEXT MEMORY (Last recent activities across apps, calls, songs, PDFs & study):
+            ${generalMemorySummary.ifBlank { "No recent activity logs yet." }}
 
             RECENT CHAT CONTEXT:
             $historyText

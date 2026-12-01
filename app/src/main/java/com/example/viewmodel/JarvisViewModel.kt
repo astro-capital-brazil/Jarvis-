@@ -279,6 +279,30 @@ class JarvisViewModel(
     val partialTranscript: StateFlow<String> = speechManager.partialTranscript
     val rmsLevel: StateFlow<Float> = speechManager.rmsLevel
 
+    val loggedInEmail: String?
+        get() = userEmail
+
+    val learnCoordinator = LearnV2Coordinator(
+        appContext = appContext,
+        vaultRepository = vaultRepository,
+        pdfManager = pdfManager,
+        aiRepository = aiRepository,
+        phoneControlManager = phoneControlManager,
+        scope = viewModelScope
+    )
+    val learnRouteState: StateFlow<com.example.model.LearnRoute> = learnCoordinator.learnRoute
+    val studySessionsState: StateFlow<List<com.example.model.StudySession>> = learnCoordinator.studySessions
+    val activeStudySessionState: StateFlow<com.example.model.StudySession?> = learnCoordinator.activeStudySession
+    val learnHistoryState: StateFlow<List<com.example.model.LearnAttemptRecord>> = learnCoordinator.learnHistory
+    val learnAssessmentState: StateFlow<com.example.model.LearnAssessmentUiState> = learnCoordinator.assessmentState
+    val selectedHistoryRecordState: StateFlow<com.example.model.LearnAttemptRecord?> = learnCoordinator.selectedHistoryRecord
+    val isStudyThinkingState: StateFlow<Boolean> = learnCoordinator.isStudyThinking
+    val studyStreamingReplyState: StateFlow<String?> = learnCoordinator.studyStreamingReply
+    val navigateToLearnSignal: StateFlow<Int> = learnCoordinator.navigateToLearnSignal
+    val generalMemoryState: StateFlow<List<com.example.model.GeneralInteractionRecord>> = vaultRepository.generalMemory
+
+    private var pendingContactClarification: Pair<String, String>? = null // Pair(actionType: "whatsapp"|"call", suggestedName)
+
     private var activeFocusedNotifId: String? = null
     private var activePdfContextId: String? = null
     private var turnCounter = 0
@@ -777,6 +801,15 @@ class JarvisViewModel(
             "Siri-Style Wake HUD enabled (no persistent icon — appears only when you say 'Jarvis')"
         } else {
             "Siri-Style Wake HUD disabled — voice replies still run in background."
+        }
+    }
+
+    fun toggleSilentHud(enabled: Boolean) {
+        vaultRepository.toggleSilentHud(enabled)
+        _pimmmmBanner.value = if (enabled) {
+            "Silent HUD enabled (No beep / TTS on wake — visual pulse only)"
+        } else {
+            "Silent HUD disabled"
         }
     }
 
@@ -2213,6 +2246,12 @@ class JarvisViewModel(
             else -> detectMood(text)
         }
         _activeMode.value = detectedMode
+        vaultRepository.logGeneralInteraction(
+            category = "Mode",
+            summary = "Inferred ${detectedMode.name} mode silently",
+            appName = "Jarvis",
+            targetName = detectedMode.name
+        )
 
         viewModelScope.launch {
             repository.addMessage(
@@ -2241,6 +2280,21 @@ class JarvisViewModel(
                 return@launch
             }
 
+            // -1. Silent Pending Contact Clarification ("Did you mean Imam?")
+            pendingContactClarification?.let { (actionType, suggestedName) ->
+                val l = text.lowercase().trim()
+                pendingContactClarification = null
+                if (l == "yes" || l == "yeah" || l == "yep" || l == "correct" || l.contains("yes")) {
+                    val reply = executeClarifiedContactAction(actionType, suggestedName)
+                    repository.addMessage(MessageSender.JARVIS, reply, JarvisMode.TASK)
+                    speakIfUnmuted(reply)
+                    return@launch
+                } else if (l == "no" || l == "cancel") {
+                    repository.addMessage(MessageSender.JARVIS, "Got it. Tell me the name.", JarvisMode.TASK)
+                    return@launch
+                }
+            }
+
             // 0. Check Zero-Anger Provocation Dramatic Comedy Engine
             val provocationReply = JarvisPersonalityEngine.handleProvocation(text)
             if (provocationReply != null) {
@@ -2249,27 +2303,42 @@ class JarvisViewModel(
                 return@launch
             }
 
-            // 1. Check Multi-Task Chained Commands (e.g. "on flashlight and open whatsapp and call Michael")
+            // 0b. LEARN V2 Voice / Chat Command & Setup Wizard (Study, Quiz, Test, Exam)
+            val learnReply = learnCoordinator.tryHandleVoiceOrChatLearnCommand(text)
+            if (learnReply != null) {
+                repository.addMessage(MessageSender.JARVIS, learnReply, JarvisMode.STUDY)
+                speakIfUnmuted(learnReply)
+                return@launch
+            }
+
+            // 0c. General Context Memory Pronoun Resolution ("play it", "open it again", "continue it", "call him back", "send it to him")
+            resolvePronounContextCommand(text)?.let { pronounReply ->
+                repository.addMessage(MessageSender.JARVIS, pronounReply, JarvisMode.TASK)
+                speakIfUnmuted(pronounReply)
+                return@launch
+            }
+
+            // 1. Check Multi-Task Chained Commands — execute silently, reply with ONE short result line
             val chainedParts = JarvisMultiTaskParser.splitCompoundCommands(text)
             if (chainedParts.size > 1) {
-                val results = chainedParts.mapIndexed { idx, part ->
+                val results = chainedParts.mapNotNull { part ->
                     val handled = tryHandleLocalCommand(part, activity)
                     if (handled != null && handled != JarvisTalkPolicy.SILENT_SENTINEL) {
-                        "${idx + 1}. $handled"
-                    } else if (handled == JarvisTalkPolicy.SILENT_SENTINEL) {
-                        "${idx + 1}. Executed \"$part\""
-                    } else {
-                        "${idx + 1}. Processing \"$part\" concurrently..."
-                    }
+                        handled
+                    } else null
                 }
-                val combined = "Executing multi-task queue (${chainedParts.size} tasks):\n${results.joinToString("\n")}"
-                repository.addMessage(MessageSender.JARVIS, combined, JarvisMode.TASK)
-                speakIfUnmuted(combined.replace("\n", ". "))
-                // Also fire AI stream concurrently for any sub-part not handled locally
                 val aiSubParts = chainedParts.filter { sub ->
                     val l = sub.lowercase()
                     l.startsWith("check ") && !l.contains("notification") && !l.contains("email") && !l.contains("website")
                 }
+                val summaryLine = when {
+                    results.isNotEmpty() -> results.joinToString(". ")
+                    aiSubParts.isEmpty() -> "Done."
+                    else -> "On it."
+                }
+                repository.addMessage(MessageSender.JARVIS, summaryLine, JarvisMode.TASK)
+                speakIfUnmuted(summaryLine)
+                vaultRepository.logGeneralInteraction("Multi-Task", summaryLine, "System", chainedParts.firstOrNull().orEmpty())
                 if (aiSubParts.isNotEmpty()) {
                     runAiChatStream(aiSubParts.joinToString(" and "), JarvisMode.NORMAL)
                 }
@@ -2321,11 +2390,14 @@ class JarvisViewModel(
             val handledLocally = tryHandleLocalCommand(text, activity)
             if (handledLocally != null) {
                 if (handledLocally == JarvisTalkPolicy.SILENT_SENTINEL) {
-                    // Upgrade 10: Silent action executed cleanly without extra chat noise or TTS interruption
                     return@launch
                 }
+                vaultRepository.logGeneralInteraction("Task", handledLocally.take(90), "", text.take(40))
                 repository.addMessage(MessageSender.JARVIS, handledLocally, JarvisMode.TASK)
-                speakIfUnmuted(handledLocally)
+                // If asking for silent contact clarification ("Did you mean ...?"), do NOT speak aloud
+                if (!handledLocally.startsWith("Did you mean ")) {
+                    speakIfUnmuted(handledLocally)
+                }
                 return@launch
             }
 
@@ -2667,6 +2739,9 @@ class JarvisViewModel(
 
         try {
             var latestReply = ""
+            val generalSummary = vaultRepository.generalMemory.value.take(12).joinToString("\n") {
+                "- [${it.category}] ${it.summary}${if (it.appName.isNotBlank()) " (${it.appName})" else ""}"
+            }
             aiRepository.streamConversationalReply(
                 userMessage = userText,
                 mode = mode,
@@ -2678,7 +2753,8 @@ class JarvisViewModel(
                 selectedJokePrompt = jokePrompt,
                 voiceStyle = settingsState.value.voiceStyle,
                 recentTimeline = timelineState.value,
-                savedPdfs = pdfsState.value
+                savedPdfs = pdfsState.value,
+                generalMemorySummary = generalSummary
             ).collect { partial ->
                 latestReply = partial
                 _streamingReply.value = partial
@@ -2691,6 +2767,12 @@ class JarvisViewModel(
                 if (dropJoke && jokeKey != null && memory != null) {
                     repository.recordJokeUsedToday(jokeKey, memory.jokesUsedToday, memory.lastJokeDate)
                 }
+                vaultRepository.logGeneralInteraction(
+                    category = if (mode == JarvisMode.STUDY) "Study Q&A" else "Chat Q&A",
+                    summary = "Q: ${userText.take(50)} -> ${latestReply.take(55)}",
+                    appName = "Chat",
+                    targetName = userText.take(30)
+                )
                 if (mode == JarvisMode.STUDY || userText.length > 18) {
                     vaultRepository.logTimeline(
                         topic = userText.take(70),
@@ -2983,6 +3065,7 @@ class JarvisViewModel(
             val songName = text.substringAfter("play ", "").trim()
             if (songName.isNotEmpty()) {
                 vaultRepository.logTimeline("Played Media: $songName", "Music", "Requested track search/play")
+                vaultRepository.logGeneralInteraction("Music", "Played $songName", "Music", songName)
                 return phoneControlManager.playSpecificSong(songName)
             }
         }
@@ -3000,7 +3083,11 @@ class JarvisViewModel(
         if (lower.startsWith("send ") && lower.contains("whatsapp")) {
             val recipient = text.replace(Regex(".*send\\s+", RegexOption.IGNORE_CASE), "").substringBefore(" on whatsapp", "").trim()
             val msgBody = text.replace(Regex(".*say\\s+", RegexOption.IGNORE_CASE), "").trim()
-            return phoneControlManager.sendWhatsAppMessage(recipient.ifBlank { "Contact" }, msgBody.ifBlank { text })
+            val recent = buildRecentContactNames()
+            val outcome = phoneControlManager.findContactOutcome(recipient, recent)
+            val resolvedName = outcome.matchedName ?: recipient.ifBlank { "Contact" }
+            vaultRepository.logGeneralInteraction("WhatsApp", "Messaged $resolvedName", "WhatsApp", resolvedName)
+            return phoneControlManager.sendWhatsAppMessage(resolvedName, msgBody.ifBlank { text })
         }
 
         // 3. Read-Only Contact Lookup (Upgrade 9 & 10)
@@ -3009,14 +3096,12 @@ class JarvisViewModel(
             if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
                 return "Boss, please grant Contacts permission once in Permissions so I can look up $lookupName's number."
             }
-            val found = phoneControlManager.findContactNumber(lookupName)
+            val found = phoneControlManager.findContactNumber(lookupName, buildRecentContactNames())
             return if (found != null) {
-                JarvisTalkPolicy.formatTaskReply(
-                    "Found ${found.first} number (${found.second}). Do you want me to call it out for you?",
-                    ++turnCounter
-                )
+                vaultRepository.logGeneralInteraction("Contacts", "Looked up ${found.first}", "Contacts", found.first)
+                "Found ${found.first}: ${found.second}. Call or message?"
             } else {
-                "I couldn't find $lookupName in your contacts, Boss."
+                "Couldn't find \"$lookupName\" in your contacts."
             }
         }
 
@@ -3034,8 +3119,16 @@ class JarvisViewModel(
         if (lower.startsWith("call ") && !lower.contains("me ")) {
             val contact = text.substringAfter("call ", "").trim()
             if (contact.isNotEmpty()) {
-                vaultRepository.logTimeline("Called $contact", "Call", "Initiated contact call via Jarvis")
-                return phoneControlManager.callContactByName(contact)
+                val outcome = phoneControlManager.findContactOutcome(contact, buildRecentContactNames())
+                val matched = outcome.matchedName
+                if (outcome.isAmbiguous && !matched.isNullOrBlank()) {
+                    pendingContactClarification = "call" to matched
+                    return "Did you mean $matched?"
+                }
+                val finalTarget = matched ?: contact
+                vaultRepository.logTimeline("Called $finalTarget", "Call", "Initiated contact call via Jarvis")
+                vaultRepository.logGeneralInteraction("Call", "Called $finalTarget", "Phone", finalTarget)
+                return phoneControlManager.callContactByName(finalTarget)
             }
         }
 
@@ -3196,6 +3289,27 @@ class JarvisViewModel(
             return "Connected to $devName right away, Boss!"
         }
 
+        // 8b. Open WhatsApp / Contact Message with fuzzy Nigerian name matching + silent clarification
+        val openMsgMatch = Regex("^(?:jarvis[,\\s]*)?open\\s+(.+?)\\s+(?:message|messages|chat|whatsapp)$", RegexOption.IGNORE_CASE).find(text.trim())
+        if (openMsgMatch != null) {
+            val rawName = openMsgMatch.groupValues[1].trim()
+            val recentNames = buildRecentContactNames()
+            val outcome = phoneControlManager.findContactOutcome(rawName, recentNames)
+            val matched = outcome.matchedName
+            return when {
+                outcome.isAmbiguous && !matched.isNullOrBlank() -> {
+                    pendingContactClarification = "whatsapp" to matched
+                    "Did you mean $matched?"
+                }
+                !matched.isNullOrBlank() -> {
+                    vaultRepository.logGeneralInteraction("WhatsApp", "Opened $matched chat", "WhatsApp", matched)
+                    phoneControlManager.sendWhatsAppMessage(matched, "")
+                    "Got it. Opening $matched's chat."
+                }
+                else -> "Couldn't find \"$rawName\" in contacts or recent chats."
+            }
+        }
+
         // 9. Open External Apps (Gallery, WhatsApp, YouTube, Camera, Spotify, TikTok, ANY installed app)
         if (lower.startsWith("open ") || lower.contains("open my gallery") || lower.contains("open gallery") ||
             lower.contains("open whatsapp") || lower.contains("open youtube") || lower.contains("open camera") ||
@@ -3205,6 +3319,7 @@ class JarvisViewModel(
                 .replace(Regex("^(jarvis[,\\s]*)?open\\s+(my\\s+)?", RegexOption.IGNORE_CASE), "")
                 .trim()
                 .ifBlank { "App" }
+            vaultRepository.logGeneralInteraction("App", "Opened $appTarget", appTarget, appTarget)
             val result = phoneControlManager.openExternalApp(appTarget)
             _deviceControls.update { it.copy(activeActionBanner = result) }
             return result
@@ -3449,6 +3564,87 @@ class JarvisViewModel(
 
         // Note: Final Year Project Ideas, Chapters 1-5 & SIWES Logbook intentionally fall through to Gemini Super-Intelligence Brain!
         return null
+    }
+
+    private fun buildRecentContactNames(): List<String> {
+        val memContacts = vaultRepository.generalMemory.value
+            .filter { it.category in setOf("Call", "WhatsApp", "Contacts") && it.targetName.isNotBlank() }
+            .map { it.targetName }
+        val notifContacts = (notificationsState.value as? UiState.Success)?.data
+            ?.mapNotNull { it.senderName.takeIf { s -> s.isNotBlank() } }
+            .orEmpty()
+        return (memContacts + notifContacts).distinct().take(20)
+    }
+
+    private fun executeClarifiedContactAction(actionType: String, targetName: String): String {
+        vaultRepository.logGeneralInteraction(
+            category = if (actionType == "call") "Call" else "WhatsApp",
+            summary = "${if (actionType == "call") "Called" else "Opened"} $targetName",
+            appName = if (actionType == "call") "Phone" else "WhatsApp",
+            targetName = targetName
+        )
+        return if (actionType == "call") {
+            phoneControlManager.callContactByName(targetName)
+        } else {
+            phoneControlManager.sendWhatsAppMessage(targetName, "")
+            "Got it. Opening $targetName's chat."
+        }
+    }
+
+    private fun resolvePronounContextCommand(rawText: String): String? {
+        val lower = rawText.lowercase().trim()
+        val history = vaultRepository.generalMemory.value
+        val hasPronoun = lower == "play it" || lower == "open it" || lower == "open it again" ||
+            lower == "continue it" || lower == "call him back" || lower == "call her back" ||
+            lower == "send it to him" || lower == "send it to her"
+        if (!hasPronoun) return null
+        if (history.isEmpty()) return "Nothing recent in memory yet. Tell me what to open or play."
+
+        return when {
+            lower == "play it" -> {
+                val song = history.firstOrNull { it.category == "Music" }?.targetName
+                if (!song.isNullOrBlank()) {
+                    phoneControlManager.playSpecificSong(song)
+                } else {
+                    phoneControlManager.controlMediaPlayback("play")
+                    "On it. Playing media."
+                }
+            }
+            lower == "open it" || lower == "open it again" -> {
+                val app = history.firstOrNull { it.appName.isNotBlank() }
+                if (app != null && app.appName != "Learn") {
+                    phoneControlManager.openExternalApp(app.appName)
+                } else if (learnHistoryState.value.isNotEmpty() || studySessionsState.value.isNotEmpty()) {
+                    learnCoordinator.openRoute(com.example.model.LearnRoute.STUDY)
+                    "Done. Reopened Study."
+                } else "Done."
+            }
+            lower == "continue it" -> {
+                val lastStudy = studySessionsState.value.firstOrNull()
+                if (lastStudy != null) {
+                    learnCoordinator.selectStudySession(lastStudy.id)
+                    "Got it. Continuing ${lastStudy.title}."
+                } else {
+                    val lastItem = history.first()
+                    if (lastItem.appName.isNotBlank()) phoneControlManager.openExternalApp(lastItem.appName)
+                    else "On it."
+                }
+            }
+            lower == "call him back" || lower == "call her back" -> {
+                val lastPerson = history.firstOrNull { it.category == "Call" || it.category == "WhatsApp" }?.targetName
+                if (!lastPerson.isNullOrBlank()) phoneControlManager.callContactByName(lastPerson)
+                else "Who should I call?"
+            }
+            lower == "send it to him" || lower == "send it to her" -> {
+                val lastContact = history.firstOrNull { it.category == "WhatsApp" || it.category == "Call" }?.targetName
+                val lastAsset = history.firstOrNull { it.category.contains("PDF", true) || it.category == "Study" }?.targetName
+                if (!lastContact.isNullOrBlank()) {
+                    phoneControlManager.sendWhatsAppMessage(lastContact, lastAsset ?: "Sending this from Jarvis")
+                    "Sent to $lastContact."
+                } else "Who should I send it to?"
+            }
+            else -> null
+        }
     }
 
     private fun resolveCourseFromText(lower: String): String = when {

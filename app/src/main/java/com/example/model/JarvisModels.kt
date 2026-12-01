@@ -205,6 +205,7 @@ data class JarvisSettingsState(
     val lastMorningGreetingDate: String = "",
     val alwaysListeningEnabled: Boolean = false,
     val siriWakeOverlayEnabled: Boolean = true,
+    val silentHudEnabled: Boolean = true,
     val callButlerEnabled: Boolean = true,
     val autopilotClassSilentEnabled: Boolean = true,
     val autopilotEnabled: Boolean = true,
@@ -412,3 +413,12 @@ sealed interface UiState<out T> {
     data class Success<T>(val data: T) : UiState<T>
     data class Error(val message: String) : UiState<Nothing>
 }
+
+data class GeneralInteractionRecord(
+    val id: String = "",
+    val category: String = "",
+    val summary: String = "",
+    val appName: String = "",
+    val targetName: String = "",
+    val timestampMillis: Long = System.currentTimeMillis()
+)

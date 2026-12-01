@@ -123,6 +123,7 @@ class JarvisBackgroundService : Service() {
     companion object {
         const val ACTION_START_LISTENING = "com.example.action.START_BACKGROUND_LISTENING"
         const val ACTION_STOP_LISTENING = "com.example.action.STOP_BACKGROUND_LISTENING"
+        const val ACTION_STOP_ACTIVE_LISTEN = "com.example.action.STOP_ACTIVE_COMMAND_LISTEN"
 
         @Volatile
         var isServiceRunning: Boolean = false
@@ -166,6 +167,21 @@ class JarvisBackgroundService : Service() {
         if (action == ACTION_STOP_LISTENING) {
             stopBackgroundGracefully()
             return START_NOT_STICKY
+        }
+        if (action == ACTION_STOP_ACTIVE_LISTEN) {
+            isCommandMode = false
+            mainHandler.removeCallbacks(commandTimeoutRunnable)
+            dismissSiriWakeHud()
+            runCatching {
+                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
+                speechRecognizer = null
+            }
+            updateNotification("JARVIS active • Say 'Jarvis'")
+            if (isListeningLoopActive) {
+                restartListeningDelay(1200L)
+            }
+            return START_STICKY
         }
 
         val hasMic = ContextCompat.checkSelfPermission(
@@ -626,10 +642,15 @@ class JarvisBackgroundService : Service() {
         mainHandler.removeCallbacks(commandTimeoutRunnable)
         pulseWakeVibrate()
         isCommandMode = true
-        updateNotification("JARVIS awake — Yes Boss, how can I help?")
-        showSiriWakeHud("LISTENING", "Yes Boss, how can I help?", 15_000L)
+        val silentHud = vaultRepository.settings.value.silentHudEnabled
+        updateNotification("JARVIS • Listening...")
+        showSiriWakeHud("LISTENING", if (silentHud) "Listening..." else "Yes Boss, how can I help?", 15_000L)
         mainHandler.postDelayed(commandTimeoutRunnable, 15_000L)
-        speakThenResumeListening("Yes Boss, how can I help?")
+        if (silentHud) {
+            restartListeningDelay(120L)
+        } else {
+            speakThenResumeListening("Yes Boss, how can I help?")
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -639,6 +660,7 @@ class JarvisBackgroundService : Service() {
         Log.d(TAG, "Handling background command: $commandRaw")
         mainHandler.removeCallbacks(commandTimeoutRunnable)
         isCommandMode = false
+        val silentHud = vaultRepository.settings.value.silentHudEnabled
         updateNotification("JARVIS active • Say 'Jarvis'")
 
         // 1. If in-app UI ViewModel is active, route full command directly through it!
@@ -649,7 +671,7 @@ class JarvisBackgroundService : Service() {
             return
         }
 
-        // 2. Multi-task execution (2-3 commands spoken together)
+        // 2. Multi-task execution (2-3 commands spoken together) — execute silently, 1 concise result line
         val subCommands = JarvisMultiTaskParser.splitCompoundCommands(commandRaw)
         if (subCommands.size > 1) {
             val results = mutableListOf<String>()
@@ -663,9 +685,14 @@ class JarvisBackgroundService : Service() {
                 }
             }
             if (remainingAi.isEmpty() && results.isNotEmpty()) {
-                val msg = "All set! Completed tasks, Boss: ${results.joinToString(". ")}"
-                showSiriWakeHud("DONE", msg, 5_000L)
-                speakThenResumeListening(msg)
+                val msg = results.joinToString(". ")
+                showSiriWakeHud("DONE", msg, 4_500L)
+                if (silentHud) {
+                    dismissSiriWakeHud(delayMs = 3000L)
+                    restartListeningDelay(650L)
+                } else {
+                    speakThenResumeListening(msg)
+                }
                 return
             }
         }
@@ -686,8 +713,13 @@ class JarvisBackgroundService : Service() {
         }
 
         if (JarvisTalkPolicy.isStandbyDismissal(command)) {
-            showSiriWakeHud("STANDBY", "Standing by, Boss.", 2_500L)
-            speakThenResumeListening("Okay.")
+            showSiriWakeHud("STANDBY", "Got it.", 2_000L)
+            if (silentHud) {
+                dismissSiriWakeHud(delayMs = 1500L)
+                restartListeningDelay(600L)
+            } else {
+                speakThenResumeListening("Got it.")
+            }
             return
         }
 
