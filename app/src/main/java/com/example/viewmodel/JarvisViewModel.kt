@@ -288,6 +288,7 @@ class JarvisViewModel(
     private var lastScreenActiveMillis = System.currentTimeMillis()
     private var tempDataActivatedMillis = 0L
     private val capturedWatcherSignatures = mutableSetOf<String>()
+    private val remindedClassKeys = mutableSetOf<String>()
 
     private val motivations = listOf(
         "Small daily consistency beats last-minute cramming. You go smash 200L Mech Eng!",
@@ -1974,8 +1975,6 @@ class JarvisViewModel(
             if (speakAloud) speakIfUnmuted(reviewText)
         }
     }
-
-    private val remindedClassKeys = mutableSetOf<String>()
 
     fun checkClassReminder() {
         val timetable = (timetableState.value as? UiState.Success)?.data.orEmpty()

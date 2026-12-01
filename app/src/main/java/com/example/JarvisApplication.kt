@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import com.example.diagnostics.JarvisStepNotifier
 import com.google.firebase.FirebaseApp
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,7 +24,25 @@ class JarvisApplication : Application() {
             return
         }
         installCrashHandler(this)
-        tryEnsureFirebase(this)
+        JarvisStepNotifier.recordPass(
+            "Boot",
+            "Thread.setDefaultUncaughtExceptionHandler",
+            "White-screen CrashActivity handler armed in :crash process"
+        )
+        val firebaseOk = tryEnsureFirebase(this)
+        if (firebaseOk) {
+            JarvisStepNotifier.recordPass(
+                "Boot",
+                "FirebaseApp.initializeApp(this)",
+                "Initialized cleanly in JarvisApplication.onCreate()"
+            )
+        } else {
+            JarvisStepNotifier.recordWarn(
+                "Boot",
+                "FirebaseApp.initializeApp(this)",
+                firebaseInitError ?: "Offline fallback active"
+            )
+        }
     }
 
     companion object {

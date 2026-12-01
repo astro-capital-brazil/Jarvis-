@@ -10,10 +10,16 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -25,17 +31,28 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class CrashHandlerAndSimpleLaunchTest {
 
-    @Test
-    fun `main activity launches cleanly on Android 11 and displays JARVIS WORKING`() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val activity = controller.get()
-        val root = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
-        val texts = collectTexts(root)
+    @get:Rule
+    val composeRule = createAndroidComposeRule<MainActivity>()
 
-        assertTrue(
-            "Expected JARVIS WORKING text on MainActivity, found: $texts",
-            texts.any { it == "JARVIS WORKING" }
-        )
+    @Test
+    fun `main activity launches restored step 1 home screen with orb voice button and live notifier`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("J.A.R.V.I.S.").assertIsDisplayed()
+        composeRule.onNodeWithTag("jarvis_home_orb").assertIsDisplayed()
+        composeRule.onNodeWithTag("hey_jarvis_mic_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("diagnostic_notifier_panel").assertIsDisplayed()
+
+        // Filter chips & Copy button work cleanly
+        composeRule.onNodeWithTag("diag_filter_pass").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("diag_filter_all").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("diag_copy_button").performClick()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertTrue("Expected diagnostic log on clipboard, got: $copied", copied.contains("J.A.R.V.I.S. DEVICE DIAGNOSTIC LOG"))
     }
 
     @Test
