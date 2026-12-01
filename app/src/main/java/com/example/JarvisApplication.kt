@@ -2,8 +2,14 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Process
 import android.util.Log
 import com.google.firebase.FirebaseApp
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.system.exitProcess
 
 private const val TAG = "JarvisApp"
 private const val CRASH_PREFS = "jarvis_crash_store"
@@ -13,7 +19,10 @@ class JarvisApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        installCrashRecorder(this)
+        if (isCrashProcess(this)) {
+            return
+        }
+        installCrashHandler(this)
         tryEnsureFirebase(this)
     }
 
@@ -25,6 +34,8 @@ class JarvisApplication : Application() {
         @Volatile
         var firebaseInitError: String? = null
             private set
+
+        private val isHandlingCrash = AtomicBoolean(false)
 
         fun tryEnsureFirebase(context: Context): Boolean {
             return try {
@@ -63,32 +74,85 @@ class JarvisApplication : Application() {
             }.getOrNull()
         }
 
-        private fun installCrashRecorder(context: Context) {
+        fun installCrashHandler(context: Context) {
+            val appContext = context.applicationContext ?: context
             val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                val launched = handleUncaughtCrash(
+                    context = appContext,
+                    thread = thread,
+                    throwable = throwable,
+                    terminateProcess = true
+                )
+                if (!launched) {
+                    previousHandler?.uncaughtException(thread, throwable)
+                }
+            }
+        }
+
+        internal fun handleUncaughtCrash(
+            context: Context,
+            thread: Thread,
+            throwable: Throwable,
+            terminateProcess: Boolean
+        ): Boolean {
+            if (!isHandlingCrash.compareAndSet(false, true)) {
+                return false
+            }
+            return try {
+                val errorMessage = buildErrorMessage(thread, throwable)
+                val stackTrace = Log.getStackTraceString(throwable)
+                    .ifBlank { throwable.stackTraceToString() }
+
                 runCatching {
-                    val summary = buildString {
-                        append(throwable.javaClass.simpleName)
-                        append(": ")
-                        append(throwable.message ?: "Unknown crash")
-                        val topFrame = throwable.stackTrace.firstOrNull {
-                            it.className.startsWith("com.example")
-                        } ?: throwable.stackTrace.firstOrNull()
-                        if (topFrame != null) {
-                            append(" @ ")
-                            append(topFrame.className.substringAfterLast('.'))
-                            append(":")
-                            append(topFrame.lineNumber)
-                        }
-                    }
+                    Log.e(TAG, "Uncaught exception on ${thread.name}: $errorMessage\n$stackTrace")
                     context.applicationContext
                         .getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE)
                         .edit()
-                        .putString(KEY_LAST_CRASH, summary)
+                        .putString(KEY_LAST_CRASH, errorMessage)
                         .commit()
                 }
-                previousHandler?.uncaughtException(thread, throwable)
+
+                val crashIntent = Intent(context, CrashActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    )
+                    putExtra(CrashActivity.EXTRA_ERROR_MESSAGE, errorMessage)
+                    putExtra(CrashActivity.EXTRA_STACK_TRACE, stackTrace)
+                }
+                context.startActivity(crashIntent)
+
+                if (terminateProcess) {
+                    Process.killProcess(Process.myPid())
+                    exitProcess(10)
+                }
+                true
+            } catch (handlerError: Throwable) {
+                Log.e(TAG, "Failed to launch CrashActivity", handlerError)
+                false
+            } finally {
+                if (!terminateProcess) {
+                    isHandlingCrash.set(false)
+                }
             }
+        }
+
+        private fun buildErrorMessage(thread: Thread, throwable: Throwable): String {
+            val detail = throwable.message?.takeIf { it.isNotBlank() } ?: "No error message"
+            return "${throwable.javaClass.name}: $detail (Thread: ${thread.name})"
+        }
+
+        private fun isCrashProcess(context: Context): Boolean {
+            val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                runCatching { getProcessName() }.getOrNull()
+            } else {
+                runCatching {
+                    File("/proc/self/cmdline").readText().trim { it <= ' ' || it == '\u0000' }
+                }.getOrNull()
+            }
+            return processName?.endsWith(":crash") == true
         }
     }
 }
