@@ -41,6 +41,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -405,6 +406,28 @@ class JarvisMemoryAndResearchTest {
         assertTrue(studyChunks.last().contains("https://mit.edu/mech/rankine"))
         assertTrue(capturedBodies.last().contains("LIVE ACADEMIC & ENGINEERING WEB RESEARCH"))
         assertTrue(capturedBodies.last().contains("MEE 201"))
+    }
+
+    @Test
+    fun `math engine solves carnot efficiency reynolds number quadratic equations and graphing data`() {
+        val carnot = com.example.data.JarvisMathEngine.evaluateQuery("Solve Carnot cycle Th=600 Tc=300")
+        assertNotNull(carnot)
+        assertTrue(carnot!!.outputValue.contains("50%"))
+        assertTrue(carnot.stepByStepExplanation.isNotEmpty())
+
+        val reynolds = com.example.data.JarvisMathEngine.evaluateQuery("Calculate Reynolds number density=998 velocity=2 diameter=0.05 viscosity=0.001")
+        assertNotNull(reynolds)
+        assertTrue(reynolds!!.outputValue.contains("Flow"))
+
+        val quadratic = com.example.data.JarvisMathEngine.evaluateQuery("Solve quadratic equation x^2 - 5x + 6 = 0")
+        assertNotNull(quadratic)
+        assertTrue(quadratic!!.outputValue.contains("x₁"))
+        assertTrue(quadratic.plotPoints.isNotEmpty())
+
+        val graphing = com.example.data.JarvisMathEngine.evaluateQuery("Plot function sine curve")
+        assertNotNull(graphing)
+        assertEquals("sine", graphing!!.graphFunctionType)
+        assertTrue(graphing.plotPoints.size > 10)
     }
 
     private object JSONHelperEcho {

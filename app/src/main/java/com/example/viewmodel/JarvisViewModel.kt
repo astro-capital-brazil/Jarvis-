@@ -23,6 +23,7 @@ import com.example.data.JarvisCredentialVault
 import com.example.data.JarvisFirestoreRepository
 import com.example.data.JarvisMemoryManager
 import com.example.data.JarvisPdfManager
+import com.example.data.JarvisMathEngine
 import com.example.model.JarvisMemoryItem
 import com.example.model.MemoryCategory
 import com.example.data.JarvisQuizBank
@@ -2476,6 +2477,24 @@ class JarvisViewModel(
                     speakIfUnmuted(guideMsg)
                     return@launch
                 }
+            }
+
+            // 4.5. Check Reliable Mathematical, Scientific & Engineering Computation Engine
+            val mathResult = JarvisMathEngine.evaluateQuery(text)
+            if (mathResult != null) {
+                val sb = StringBuilder()
+                sb.append("📊 **${mathResult.title}**\n")
+                sb.append("Formula: `${mathResult.formulaUsed}`\n")
+                sb.append("Inputs: ${mathResult.inputSummary}\n\n")
+                sb.append("Step-by-Step Derivation & Analysis:\n")
+                mathResult.stepByStepExplanation.forEach { sb.append("- $it\n") }
+                sb.append("\nFinal Computed Result: **${mathResult.outputValue}**")
+
+                val replyText = sb.toString()
+                repository.addMessage(MessageSender.JARVIS, replyText, detectedMode)
+                speakIfUnmuted(replyText)
+                vaultRepository.logTimeline(topic = mathResult.title, category = "Academic Computation", summary = mathResult.outputValue)
+                return@launch
             }
 
             // 5. Check Deep Online Research & Live Web Search (auto-checks/turns on Data if offline!)
