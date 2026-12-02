@@ -165,7 +165,8 @@ enum class MainNavTab(val label: String, val icon: ImageVector) {
 @Composable
 fun JarvisScreen(
     viewModel: JarvisViewModel,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onAuthSuccess: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -227,6 +228,7 @@ fun JarvisScreen(
     val learnHistory by viewModel.learnHistoryState.collectAsStateWithLifecycle()
     val selectedHistoryRecord by viewModel.selectedHistoryRecordState.collectAsStateWithLifecycle()
     val navigateToLearnSignal by viewModel.navigateToLearnSignal.collectAsStateWithLifecycle()
+    val activeStudyBrainLabel by viewModel.activeStudyBrainLabel.collectAsStateWithLifecycle()
 
     val clipboard = LocalClipboardManager.current
 
@@ -281,6 +283,8 @@ fun JarvisScreen(
     var dashboardInitialSection by remember { mutableStateOf(DashboardSection.PDFS) }
     var chatRefineImagePath by remember { mutableStateOf<String?>(null) }
     var chatRefinePrompt by remember { mutableStateOf("") }
+    var selectedStudyProvider by remember { mutableStateOf(viewModel.getSelectedStudyProvider()) }
+    var studyEdgeFunctionSlug by remember { mutableStateOf(viewModel.getStudyEdgeFunctionSlug()) }
 
     LaunchedEffect(navigateToLearnSignal) {
         if (navigateToLearnSignal > 0) {
@@ -393,82 +397,86 @@ fun JarvisScreen(
                 .alpha(0.18f)
         )
 
+        val isFullScreenLearn = selectedNavTab == MainNavTab.LEARN
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            ArcReactorHeader(
-                isListening = isListening,
-                isSpeaking = isSpeaking,
-                isThinking = isThinking,
-                rmsLevel = rmsLevel,
-                activeMode = activeMode,
-                voiceGender = voiceGender,
-                isMuted = isMuted,
-                unreadCount = unreadCount,
-                showSideToggleButtons = !isExpandedLayout,
-                onOpenControls = { selectedNavTab = MainNavTab.CONTROLS },
-                onOpenSchedule = { showScheduleSheet = true },
-                onOpenMemory = { selectedNavTab = MainNavTab.MEMORY },
-                onToggleVoiceGender = { viewModel.toggleVoiceGender() },
-                onToggleMute = { viewModel.toggleMute() },
-                onSignOut = onSignOut,
-                autopilotEnabled = settings.autopilotEnabled,
-                isOnline = systemConsciousness.isOnline && !settings.offlineModeForced
-            )
+            if (!isFullScreenLearn) {
+                ArcReactorHeader(
+                    isListening = isListening,
+                    isSpeaking = isSpeaking,
+                    isThinking = isThinking,
+                    rmsLevel = rmsLevel,
+                    activeMode = activeMode,
+                    voiceGender = voiceGender,
+                    isMuted = isMuted,
+                    unreadCount = unreadCount,
+                    showSideToggleButtons = !isExpandedLayout,
+                    onOpenControls = { selectedNavTab = MainNavTab.CONTROLS },
+                    onOpenSchedule = { showScheduleSheet = true },
+                    onOpenMemory = { selectedNavTab = MainNavTab.MEMORY },
+                    onToggleVoiceGender = { viewModel.toggleVoiceGender() },
+                    onToggleMute = { viewModel.toggleMute() },
+                    onSignOut = onSignOut,
+                    autopilotEnabled = settings.autopilotEnabled,
+                    isOnline = systemConsciousness.isOnline && !settings.offlineModeForced
+                )
 
-            LiveDiagnosticNotifierBanner(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
-            )
+                LiveDiagnosticNotifierBanner(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                )
 
-            // Sleek HUD Main Navigation Tab Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(HudSurface.copy(alpha = 0.96f))
-                    .border(BorderStroke(1.dp, HudSurfaceBorder), RoundedCornerShape(14.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MainNavTab.values().forEach { tab ->
-                    val isSelected = selectedNavTab == tab
-                    val tabColor = if (isSelected) StarkGold else TextSecondary
-                    val tabBg = if (isSelected) ArcCyan.copy(alpha = 0.18f) else Color.Transparent
-                    val tabBorder = if (isSelected) BorderStroke(1.dp, StarkGold.copy(alpha = 0.72f)) else null
+                // Sleek HUD Main Navigation Tab Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(HudSurface.copy(alpha = 0.96f))
+                        .border(BorderStroke(1.dp, HudSurfaceBorder), RoundedCornerShape(14.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MainNavTab.values().forEach { tab ->
+                        val isSelected = selectedNavTab == tab
+                        val tabColor = if (isSelected) StarkGold else TextSecondary
+                        val tabBg = if (isSelected) ArcCyan.copy(alpha = 0.18f) else Color.Transparent
+                        val tabBorder = if (isSelected) BorderStroke(1.dp, StarkGold.copy(alpha = 0.72f)) else null
 
-                    Surface(
-                        onClick = { selectedNavTab = tab },
-                        color = tabBg,
-                        border = tabBorder,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("nav_tab_${tab.name.lowercase()}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            onClick = { selectedNavTab = tab },
+                            color = tabBg,
+                            border = tabBorder,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("nav_tab_${tab.name.lowercase()}")
                         ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = tabColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = tabColor,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = tabColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = tabColor,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -584,6 +592,18 @@ fun JarvisScreen(
                         onUpdateTextAnswer = { q, txt -> viewModel.learnCoordinator.updateTextAnswer(q, txt) },
                         onSubmitAssessment = { viewModel.learnCoordinator.submitAssessment() },
                         onSelectHistoryItem = { viewModel.learnCoordinator.selectHistoryRecord(it) },
+                        onExitLearn = { selectedNavTab = MainNavTab.CHAT },
+                        activeStudyBrainLabel = activeStudyBrainLabel,
+                        selectedStudyProvider = selectedStudyProvider,
+                        onSelectStudyProvider = {
+                            selectedStudyProvider = it
+                            viewModel.selectStudyProvider(it)
+                        },
+                        studyEdgeFunctionSlug = studyEdgeFunctionSlug,
+                        onUpdateStudyEdgeSlug = {
+                            studyEdgeFunctionSlug = it
+                            viewModel.setStudyEdgeFunctionSlug(it)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -857,41 +877,6 @@ fun JarvisScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text("Snap Note", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline, maxLines = 1, softWrap = false)
                             }
-                        }
-
-                        // Executive Service & Control Dock
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TelemetryChip(
-                                text = if (isAlwaysListening) "Wake HUD ON" else "Wake HUD OFF",
-                                color = if (isAlwaysListening) EmeraldOnline else TextSecondary,
-                                icon = Icons.Filled.RecordVoiceOver,
-                                onClick = { viewModel.toggleAlwaysListening(!isAlwaysListening) }
-                            )
-                            TelemetryChip(
-                                text = if (settings.autopilotEnabled) "Autopilot ON" else "Autopilot OFF",
-                                color = if (settings.autopilotEnabled) ArcCyan else TextSecondary,
-                                icon = Icons.Filled.Shield,
-                                onClick = { viewModel.toggleAutopilot(!settings.autopilotEnabled) }
-                            )
-                            TelemetryChip(
-                                text = "Control Center",
-                                color = StarkGold,
-                                icon = Icons.Filled.Tune,
-                                onClick = { showControlCenterSheet = true }
-                            )
-                            TelemetryChip(
-                                text = "System Check",
-                                color = ArcCyan,
-                                icon = Icons.Filled.Build,
-                                onClick = { viewModel.runDiagnostics() }
-                            )
                         }
 
                         // Real Permissions Grant Card
@@ -1526,7 +1511,9 @@ fun JarvisScreen(
             onToggleHandsFree = { viewModel.toggleHandsFreeMode(it) },
             onUpdateGreeting = { enabled, hour, minute ->
                 viewModel.updateMorningGreetingSettings(enabled, hour, minute)
-            }
+            },
+            onAuthSuccess = onAuthSuccess,
+            onSignOut = onSignOut
         )
     }
 
@@ -1696,7 +1683,7 @@ private fun TelemetryStrip(
             onClick = onToggleHandsFree
         )
         TelemetryChip(
-            text = "Voice & Greeting",
+            text = "Settings & Gmail",
             color = ArcCyan,
             icon = Icons.Filled.Settings,
             onClick = onVoiceSettingsClick

@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -103,13 +104,64 @@ class JarvisBackgroundService : Service() {
         }
     }
 
+    @Volatile
+    private var standbyMutedNotif = false
+    @Volatile
+    private var standbyMutedSystem = false
+    @Volatile
+    private var standbyMutedMusic = false
+
+    private val restoreAudioRunnable = Runnable {
+        restoreStandbyAudioStreams()
+    }
+
+    private fun suppressStandbyRecognizerChime() {
+        if (isCommandMode) return
+        val audio = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        mainHandler.removeCallbacks(restoreAudioRunnable)
+        runCatching {
+            if (!standbyMutedNotif && !audio.isStreamMute(AudioManager.STREAM_NOTIFICATION)) {
+                audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+                standbyMutedNotif = true
+            }
+        }
+        runCatching {
+            if (!standbyMutedSystem && !audio.isStreamMute(AudioManager.STREAM_SYSTEM)) {
+                audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+                standbyMutedSystem = true
+            }
+        }
+        runCatching {
+            if (!standbyMutedMusic && !audio.isMusicActive && !audio.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+                standbyMutedMusic = true
+            }
+        }
+    }
+
+    private fun restoreStandbyAudioStreams() {
+        val audio = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        if (standbyMutedNotif) {
+            runCatching { audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0) }
+            standbyMutedNotif = false
+        }
+        if (standbyMutedSystem) {
+            runCatching { audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0) }
+            standbyMutedSystem = false
+        }
+        if (standbyMutedMusic) {
+            runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+            standbyMutedMusic = false
+        }
+    }
+
     private val commandTimeoutRunnable = Runnable {
         if (isCommandMode) {
             isCommandMode = false
             dismissSiriWakeHud()
-            updateNotification("JARVIS active • Say 'Jarvis'")
+            updateNotification("JARVIS standby • Say 'Jarvis'")
             if (isListeningLoopActive && !isPausedForSpeech) {
-                triggerSpeechRecognizer()
+                restartListeningDelay(1500L)
             }
         }
     }
@@ -196,7 +248,7 @@ class JarvisBackgroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val notification = createPersistentNotification("JARVIS active (Autopilot + Say 'Jarvis')")
+        val notification = createPersistentNotification("JARVIS standby (Autopilot + Say 'Jarvis')")
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -216,6 +268,8 @@ class JarvisBackgroundService : Service() {
             return START_STICKY
         }
 
+        // HUD remains OFF in passive standby until "Jarvis" is heard
+        dismissSiriWakeHud()
         startContinuousListening()
         return START_STICKY
     }
@@ -328,6 +382,7 @@ class JarvisBackgroundService : Service() {
         isCommandMode = false
         isPausedForSpeech = false
         mainHandler.removeCallbacksAndMessages(null)
+        restoreStandbyAudioStreams()
         dismissSiriWakeHud()
         try {
             speechRecognizer?.cancel()
@@ -429,11 +484,13 @@ class JarvisBackgroundService : Service() {
 
     private fun speakThenResumeListening(text: String) {
         if (text.isBlank()) {
-            restartListeningDelay(300L)
+            restartListeningDelay(1200L)
             return
         }
         mainHandler.post {
             mainHandler.removeCallbacks(restartRunnable)
+            mainHandler.removeCallbacks(restoreAudioRunnable)
+            restoreStandbyAudioStreams()
             try {
                 speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
@@ -441,7 +498,7 @@ class JarvisBackgroundService : Service() {
             } catch (_: Exception) {}
 
             if (!ttsReady) {
-                restartListeningDelay(500L)
+                restartListeningDelay(1200L)
                 return@post
             }
             isPausedForSpeech = true
@@ -450,7 +507,7 @@ class JarvisBackgroundService : Service() {
             if (clean.isBlank()) {
                 isPausedForSpeech = false
                 pendingAfterSpeakResume = false
-                restartListeningDelay(300L)
+                restartListeningDelay(1200L)
                 return@post
             }
             try {
@@ -465,7 +522,7 @@ class JarvisBackgroundService : Service() {
             } catch (_: Exception) {
                 isPausedForSpeech = false
                 pendingAfterSpeakResume = false
-                restartListeningDelay(500L)
+                restartListeningDelay(1200L)
             }
         }
     }
@@ -527,12 +584,17 @@ class JarvisBackgroundService : Service() {
         }
 
         try {
+            // Suppress mic beep during silent passive standby unless user explicitly invoked "Jarvis"
+            suppressStandbyRecognizerChime()
+
             speechRecognizer?.cancel()
             speechRecognizer?.destroy()
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(applicationContext).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         consecutiveErrors = 0
+                        mainHandler.removeCallbacks(restoreAudioRunnable)
+                        mainHandler.postDelayed(restoreAudioRunnable, 350L)
                     }
 
                     override fun onBeginningOfSpeech() {}
@@ -541,6 +603,8 @@ class JarvisBackgroundService : Service() {
                     override fun onEndOfSpeech() {}
 
                     override fun onError(error: Int) {
+                        mainHandler.removeCallbacks(restoreAudioRunnable)
+                        restoreStandbyAudioStreams()
                         if (!isListeningLoopActive || isPausedForSpeech) return
                         consecutiveErrors++
                         if ((error == 12 || error == 13) && activeLocaleTag != "en-US") {
@@ -552,9 +616,11 @@ class JarvisBackgroundService : Service() {
                             return
                         }
                         val delay = when {
-                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
-                            consecutiveErrors > 5 -> 6000L
-                            else -> 700L
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 2500L
+                            !isCommandMode && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ->
+                                minOf(2800L + (consecutiveErrors.coerceAtMost(5) * 900L), 7000L)
+                            consecutiveErrors > 5 -> 6500L
+                            else -> 1800L
                         }
                         lastErrorNote = if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                             "Bg Speech error #$error"
@@ -563,6 +629,8 @@ class JarvisBackgroundService : Service() {
                     }
 
                     override fun onResults(results: Bundle?) {
+                        mainHandler.removeCallbacks(restoreAudioRunnable)
+                        restoreStandbyAudioStreams()
                         if (!isListeningLoopActive) return
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         val rawSpoken = matches?.firstOrNull()?.trim().orEmpty()
@@ -570,7 +638,7 @@ class JarvisBackgroundService : Service() {
                         Log.d(TAG, "Background heard: $rawSpoken (commandMode=$isCommandMode)")
 
                         if (rawSpoken.isEmpty()) {
-                            restartListeningDelay(500L)
+                            restartListeningDelay(if (isCommandMode) 700L else 2200L)
                             return
                         }
 
@@ -584,7 +652,8 @@ class JarvisBackgroundService : Service() {
                                     handleWakeWordDetected()
                                 }
                             } else {
-                                restartListeningDelay(450L)
+                                // Unaddressed ambient chatter: stay silent & keep HUD off
+                                restartListeningDelay(2200L)
                             }
                         } else {
                             val cleanCmd = extractAfterWakeWord(rawSpoken).ifBlank { rawSpoken }
@@ -604,14 +673,23 @@ class JarvisBackgroundService : Service() {
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L)
+                if (isCommandMode) {
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+                } else {
+                    // Hold passive standby open quietly instead of resetting every second
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 5000L)
+                }
             }
             speechRecognizer?.startListening(intent)
         } catch (e: Exception) {
+            mainHandler.removeCallbacks(restoreAudioRunnable)
+            restoreStandbyAudioStreams()
             lastErrorNote = "Bg Speech start exception: ${e.localizedMessage}"
             Log.w(TAG, "Failed to start speech recognizer in background", e)
-            restartListeningDelay(1500L)
+            restartListeningDelay(2500L)
         }
     }
 
@@ -638,6 +716,7 @@ class JarvisBackgroundService : Service() {
 
     private fun handleWakeWordDetected() {
         Log.d(TAG, "Wake word 'Jarvis' detected!")
+        restoreStandbyAudioStreams()
         vaultRepository.touchInteraction()
         mainHandler.removeCallbacks(commandTimeoutRunnable)
         pulseWakeVibrate()
@@ -996,6 +1075,7 @@ class JarvisBackgroundService : Service() {
         runCatching { unregisterReceiver(screenReceiver) }
         dismissSiriWakeHud()
         mainHandler.removeCallbacksAndMessages(null)
+        restoreStandbyAudioStreams()
         serviceScope.cancel()
         try {
             speechRecognizer?.cancel()

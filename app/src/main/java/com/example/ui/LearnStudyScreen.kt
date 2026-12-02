@@ -67,6 +67,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.data.StudyBrainProvider
+import com.example.data.SupabaseAiClient
 import com.example.model.StudyMessage
 import com.example.model.StudyPersona
 import com.example.model.StudySession
@@ -98,6 +100,11 @@ fun LearnStudyScreen(
     onUploadImage: (Uri) -> Unit,
     onSearchPdfHint: (String) -> Unit,
     onVoiceMicClick: () -> Unit,
+    activeBrainLabel: String = "Supabase (Groq/OR/OpenAI)",
+    selectedProvider: StudyBrainProvider = StudyBrainProvider.AUTO,
+    onSelectProvider: (StudyBrainProvider) -> Unit = {},
+    edgeFunctionSlug: String = SupabaseAiClient.DEFAULT_EDGE_FUNCTION,
+    onUpdateEdgeSlug: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -578,6 +585,87 @@ fun LearnStudyScreen(
                         Column {
                             Text("Ask J to Find Saved PDF", color = Color.White, fontWeight = FontWeight.SemiBold)
                             Text("Type course code e.g. PHY 202 or MEE 201", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    Divider(color = HudSurfaceBorder)
+
+                    // Study Brain Engine Selector (Supabase OpenAI / Groq / OpenRouter)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "STUDY BRAIN ENGINE",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StarkGold,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Active: $activeBrainLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldOnline
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                StudyBrainProvider.AUTO to "Auto",
+                                StudyBrainProvider.GROQ to "Groq",
+                                StudyBrainProvider.OPENROUTER to "OpenRouter",
+                                StudyBrainProvider.OPENAI to "OpenAI"
+                            ).forEach { (provider, label) ->
+                                val active = selectedProvider == provider
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) ArcCyan else HudSurfaceElevated)
+                                        .border(1.dp, if (active) ArcCyan else HudSurfaceBorder, RoundedCornerShape(8.dp))
+                                        .clickable { onSelectProvider(provider) }
+                                        .padding(vertical = 8.dp)
+                                        .testTag("study_brain_${provider.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (active) ObsidianBlack else TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        var slugDraft by remember(edgeFunctionSlug) { mutableStateOf(edgeFunctionSlug) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = slugDraft,
+                                onValueChange = { slugDraft = it },
+                                label = { Text("Supabase Function Slug", style = MaterialTheme.typography.labelSmall) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = ArcCyan,
+                                    unfocusedBorderColor = HudSurfaceBorder,
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White
+                                )
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(StarkGold)
+                                    .clickable {
+                                        if (slugDraft.isNotBlank()) onUpdateEdgeSlug(slugDraft.trim())
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                            ) {
+                                Text("Save", color = ObsidianBlack, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

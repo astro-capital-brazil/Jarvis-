@@ -179,7 +179,9 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (node == null) return null
         if (node.isEditable) {
             if (hintLower.isBlank()) return node
-            val nodeHint = node.hintText?.toString()?.lowercase().orEmpty()
+            val nodeHint = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                node.hintText?.toString()?.lowercase().orEmpty()
+            } else ""
             val nodeText = node.text?.toString()?.lowercase().orEmpty()
             val nodeDesc = node.contentDescription?.toString()?.lowercase().orEmpty()
             if (nodeHint.contains(hintLower) || nodeText.contains(hintLower) || nodeDesc.contains(hintLower)) {

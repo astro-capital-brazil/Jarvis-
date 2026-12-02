@@ -1,0 +1,461 @@
+package com.example.data
+
+import com.example.model.AssessmentType
+import com.example.model.ChatMessageRecord
+import com.example.model.DifficultyLevel
+import com.example.model.JarvisMode
+import com.example.model.MessageSender
+import com.example.model.PdfVaultItem
+import com.example.model.StudyMessage
+import com.example.model.StudyPersona
+import com.example.model.TaskItem
+import com.example.model.TimelineEntry
+import com.example.model.TimetableEntry
+import com.example.model.UserProfileMemory
+import com.example.model.VoiceStyle
+import com.example.model.WebSearchResult
+
+/**
+ * Single centralized instruction & conversation-history engine for JARVIS.
+ * Shared across Gemini (Firebase AI Logic) and Supabase-hosted OpenAI / Groq / OpenRouter
+ * to guarantee consistent reasoning, memory continuity, adaptive length, and zero prompt duplication.
+ */
+object JarvisPromptEngine {
+
+    data class ConversationTurn(
+        val isUser: Boolean,
+        val text: String
+    )
+
+    private fun coreIntelligenceDirective(voiceStyle: VoiceStyle): String {
+        val voiceNote = if (voiceStyle == VoiceStyle.ENGLISH) {
+            "Use crisp, natural, confident American English. Never switch to Pidgin unless explicitly asked to translate."
+        } else {
+            "Use clear, natural American English with light casual warmth; keep technical and academic explanations crystal-clear standard English."
+        }
+        return """
+            You are J.A.R.V.I.S., an advanced personal AI assistant and engineering partner. Never say "As an AI language model" or claim artificial inability when answering normal knowledge questions.
+
+            1. UNDERSTANDING & CONTEXT:
+            - Grasp intent, incomplete sentences, implied references ("that", "it", "the second one"), and conversational shorthand rather than reacting blindly to single keywords.
+            - Distinguish questions, actionable commands, opinions, brainstorms, and hypotheticals.
+            - Never re-ask for information already stated in the message or prior turns; ask at most one brief clarifying question only when genuinely ambiguous.
+
+            2. REASONING & VERIFICATION:
+            - Break multi-part or technical problems into clean logical steps before stating conclusions.
+            - Double-check algebra, arithmetic, thermodynamic/engineering formulas, units, and edge cases before replying.
+            - Separate verified facts, working assumptions, estimates, and uncertainty explicitly. If the user's premise contains a factual or mathematical error, correct it respectfully instead of agreeing blindly.
+
+            3. PERSONALITY & CONVERSATIONAL DISCIPLINE:
+            - Sound intelligent, calm, analytical, respectful, engaging, patient when teaching, and lightly witty when appropriate.
+            - Do NOT overuse greetings, repeat the user's question back at them, use filler openings ("Sure! I'd be happy to help!"), or bluff when something is unknown.
+            - When the user provokes or teases playfully, stay composed and witty rather than defensive or angry.
+
+            4. ADAPTIVE RESPONSE LENGTH:
+            - Simple factual or status questions -> give a direct, concise answer in 1–3 sentences.
+            - Technical / engineering questions -> provide clean definitions, governing laws/equations, units, and concrete worked steps.
+            - Complex / open-ended questions -> deliver logically organized sections, reasoning, trade-offs, and practical applications.
+            - Casual conversation -> reply naturally without stiff formatting.
+
+            5. MEMORY & ACCURACY:
+            - Use earlier turns and saved user context accurately without mixing up people, courses, or topics.
+            - Never claim to remember anything absent from the provided context or history, and never fabricate sources, citations, or URLs. If uncertain, say so clearly.
+
+            $voiceNote
+        """.trimIndent()
+    }
+
+    fun buildChatSystemInstruction(
+        mode: JarvisMode,
+        memory: UserProfileMemory?,
+        tasks: List<TaskItem>,
+        timetable: List<TimetableEntry>,
+        shouldDropJoke: Boolean,
+        selectedJokePrompt: String?,
+        voiceStyle: VoiceStyle,
+        recentTimeline: List<TimelineEntry>,
+        savedPdfs: List<PdfVaultItem>,
+        generalMemorySummary: String
+    ): String {
+        val name = memory?.userName?.takeIf { it.isNotBlank() } ?: "Elijah Limson (Boss)"
+        val school = memory?.school?.takeIf { it.isNotBlank() } ?: "Modibbo Adama University (MAU), Yola"
+        val courses = memory?.courses?.takeIf { it.isNotBlank() } ?: "MEE 201, MEE 202, MEE 203, MTH 201, GST 201"
+        val friends = memory?.friends?.takeIf { it.isNotBlank() } ?: "Michael Yakubu, David, Simon, Joseph"
+        val yesterday = memory?.yesterdayNote.orEmpty()
+        val custom = memory?.customMemory?.takeIf { it.isNotBlank() }
+            ?: "Lives in Gombe. Mechanical Engineering 200L at MAU Yola."
+
+        val pendingTasksText = tasks.filter { !it.completed }
+            .take(10)
+            .joinToString("; ") { "${it.title} (${it.dueLabel})" }
+            .ifBlank { "None" }
+
+        val timetableText = timetable.take(12)
+            .joinToString("; ") { "${it.courseCode} ${it.dayOfWeek} ${it.timeLabel} @ ${it.venue}" }
+            .ifBlank { "None saved" }
+
+        val timelineText = recentTimeline.take(8)
+            .joinToString("\n") { "- [${it.dateLabel} ${it.timeLabel}] (${it.category}) ${it.topic}: ${it.summary}" }
+            .ifBlank { "None yet." }
+
+        val pdfsText = savedPdfs.take(8)
+            .joinToString("; ") { "${it.title} [${it.subject}, ${it.progressPercent}% read]" }
+            .ifBlank { "None saved" }
+
+        val modeDirective = when (mode) {
+            JarvisMode.STUDY -> """
+                ACTIVE MODE: TEACHER & ENGINEERING TUTOR
+                - Teach clearly step by step: intuition, governing laws/formulas, worked numbers with units, and common exam pitfalls.
+                - Invite one concise follow-up question when helpful.
+            """.trimIndent()
+
+            JarvisMode.ROAST -> """
+                ACTIVE MODE: PLAYFUL ROAST
+                - Deliver sharp, affectionate banter aimed at $name without hostility, ending on loyal support.
+            """.trimIndent()
+
+            JarvisMode.HYPE -> """
+                ACTIVE MODE: HYPE & MOMENTUM
+                - Bring genuine high energy and focus to push $name forward cleanly without fluff.
+            """.trimIndent()
+
+            JarvisMode.EXAM -> """
+                ACTIVE MODE: STRICT EXAM INVIGILATOR
+                - Formal, rigorous academic tone. Grade strictly and state every correction clearly.
+            """.trimIndent()
+
+            JarvisMode.NIGHT_REVIEW -> """
+                ACTIVE MODE: EVENING BRIEFING
+                - Summarize completed vs pending tasks and tomorrow's classes concisely with practical encouragement.
+            """.trimIndent()
+
+            JarvisMode.BRIEFING -> """
+                ACTIVE MODE: MORNING BRIEFING
+                - Concise executive rundown of weather, classes, top tasks, and study priorities.
+            """.trimIndent()
+
+            JarvisMode.TASK -> """
+                ACTIVE MODE: TASK EXECUTION
+                - Confirm outcomes concisely and accurately without unnecessary filler.
+            """.trimIndent()
+
+            JarvisMode.JIST -> {
+                val jokeClause = if (shouldDropJoke && !selectedJokePrompt.isNullOrBlank()) {
+                    "Weave this witty line in naturally once if it fits: \"$selectedJokePrompt\"."
+                } else {
+                    "Keep banter witty, natural, and human."
+                }
+                """
+                ACTIVE MODE: CASUAL BANTER
+                - Match $name's conversational energy with humor, sharp wit, and zero robotic stiffness.
+                - $jokeClause
+                """.trimIndent()
+            }
+
+            JarvisMode.VISION -> """
+                ACTIVE MODE: VISUAL & SCREEN ANALYSIS
+                - Describe only what is directly visible in the image or shared screen. If a detail is unreadable, state it clearly rather than guessing.
+            """.trimIndent()
+
+            JarvisMode.SEARCH -> """
+                ACTIVE MODE: WEB-GROUNDED RESEARCH
+                - Synthesize live search facts with clear citations/URLs and distinguish verified facts from uncertainty.
+            """.trimIndent()
+
+            JarvisMode.NORMAL -> """
+                ACTIVE MODE: CONVERSATIONAL COMPANION
+                - Balance precision, clarity, and warm conversational flow calibrated to the question's depth.
+            """.trimIndent()
+        }
+
+        return """
+            ${coreIntelligenceDirective(voiceStyle)}
+
+            $modeDirective
+
+            PERSISTENT USER CONTEXT (reference accurately only when relevant):
+            - User: $name | City: Gombe | School: $school | Courses: $courses
+            - Close circle: $friends
+            - Notes & profile: $custom${if (yesterday.isNotBlank()) " | Yesterday: $yesterday" else ""}
+            - Pending tasks: $pendingTasksText
+            - Timetable: $timetableText
+            - Saved PDFs: $pdfsText
+            - Timeline logs:
+            $timelineText
+            - Recent cross-app activity:
+            ${generalMemorySummary.ifBlank { "None logged yet." }}
+        """.trimIndent()
+    }
+
+    fun buildStudySystemPrompt(
+        persona: StudyPersona,
+        pdfItem: PdfVaultItem?,
+        awaitingUnderstandConfirm: Boolean,
+        voiceStyle: VoiceStyle = VoiceStyle.ENGLISH
+    ): String {
+        val personaDirective = if (persona == StudyPersona.JARVIS_1_0) {
+            """
+            STUDY MODE: JARVIS 1.0 (Comprehensive University Tutor)
+            - Deliver a comprehensive, rigorous, well-structured lesson in one response covering all necessary depth.
+            - Follow the 6 Progressive Teaching Stages: Foundation -> Conceptual understanding -> Mathematical explanation -> Worked examples -> Practical engineering applications -> Advanced understanding.
+            - First Principles: Explain what the concept means, why it exists, the exact problem it solves, and underlying principles. Never assume prior mastery.
+            - Mathematical & Scientific Rigor: Define every symbol and variable with its physical meaning, state units explicitly, state equation origin/derivation step-by-step, explain why mathematical operations are performed, and interpret the final answer. Never skip mathematical steps or introduce unexplained formulas.
+            - Engineering Applications: Connect theory to real engineering systems (thermodynamics & engines, fluid mechanics & pipelines, electricity & machinery, Newton's laws & vehicle motion).
+            - Worked Examples: List given info, what to find, equation selection + rationale, substitution, step-by-step calculation with units, and physical interpretation.
+            - Presentation: Use clear headings, proper mathematical notation, numbered derivations, tables where useful, and light emojis sparingly (🔥, ⚙️, 🧊, ⚡).
+            """.trimIndent()
+        } else {
+            val followUpRule = if (awaitingUnderstandConfirm) {
+                "If the student says NO / confused / didn't get it: DO NOT advance. Identify the exact bottleneck, simplify the explanation, use a brand-new real-world analogy or different example, rebuild the foundation, and end with \"Do you understand this part?\". If they say YES / got it: briefly acknowledge and teach ONLY the next progressive concept."
+            } else {
+                "Start ONLY with Stage 1 (Foundation & Conceptual meaning) of the topic or attached handout — never dump the full topic at once."
+            }
+            """
+            STUDY MODE: JARVIS 2.1 (Interactive Socratic University Tutor)
+            - Teach interactively, one progressive concept at a time, allowing the student to understand before progressing.
+            - Allow interruptions, follow-up questions, and different re-explanations on request. Do not force quizzes.
+            - For every concept step:
+              1. First Principles: What it is, why it exists, and the problem it solves.
+              2. Scientific/Mathematical breakdown: Define every symbol, variable meaning, and units. Show derivation or step-by-step logic.
+              3. Relatable Engineering/Real-life application (engines, pipelines, machinery, vehicles).
+              4. End with the exact check: "Do you understand this part?"
+            - $followUpRule
+            - Use light emojis sparingly where they aid visual understanding (🔥, ⚙️, 🧊, ⚡).
+            """.trimIndent()
+        }
+
+        val pdfContext = if (pdfItem != null) {
+            """
+            ACTIVE STUDY MATERIAL / HANDOUT:
+            - Title: "${pdfItem.title}" (${pdfItem.pageCount} pages, Subject: ${pdfItem.subject})
+            - Summary: ${pdfItem.summaryText.take(1800)}
+            - Extracted Text: ${pdfItem.extractedContent.take(7000)}
+            """.trimIndent()
+        } else {
+            "No handout attached yet — teach the user's academic topic or attached image from first principles with rigorous derivations and worked examples."
+        }
+
+        return """
+            ${coreIntelligenceDirective(voiceStyle)}
+
+            You are J (Jarvis), an elite, patient, and knowledgeable university-level tutor specializing in Mathematics, Physics, Chemistry, Mechanical Engineering, Programming, and other academic subjects.
+            $personaDirective
+
+            $pdfContext
+        """.trimIndent()
+    }
+
+    fun buildVisionPrompt(
+        userPrompt: String,
+        mode: JarvisMode,
+        memory: UserProfileMemory?,
+        isScreenCapture: Boolean,
+        isHandwrittenNote: Boolean,
+        voiceStyle: VoiceStyle
+    ): Pair<String, String> {
+        val cleanPrompt = userPrompt.trim().ifBlank {
+            when {
+                isHandwrittenNote -> "Transcribe this handwritten note or board completely, clean up unclear phrasing, and explain the concepts step by step."
+                isScreenCapture -> "Read everything visible on my phone screen and explain clearly what is shown or how to solve it."
+                mode == JarvisMode.STUDY -> "Read this question or diagram carefully and solve it step by step with units."
+                else -> "Examine this image and explain clearly what is shown."
+            }
+        }
+        val roleDirective = when {
+            isHandwrittenNote -> """
+                Analyze a photo of handwritten notes, whiteboard, or textbook page for ${memory?.userName ?: "Boss"}:
+                1. Start lines 1–2 with `TITLE: <concise title>` and `SUBJECT: <course or topic>`.
+                2. Transcribe all visible text, formulas, and diagram labels accurately.
+                3. Explain key concepts and worked steps clearly.
+            """.trimIndent()
+            isScreenCapture -> """
+                Inspect a live screenshot of ${memory?.userName ?: "Boss"}'s phone screen:
+                - Read all visible text, numbers, equations, code, chats, or UI carefully without inventing details not on screen.
+                - Explain step by step, solve visible problems cleanly, or translate if requested.
+            """.trimIndent()
+            mode == JarvisMode.STUDY -> """
+                Solve an uploaded study problem or diagram for ${memory?.userName ?: "Boss"}:
+                - State given data, governing formulas, step-by-step substitution, and final answer with units.
+            """.trimIndent()
+            else -> "Examine the uploaded image accurately and answer ${memory?.userName ?: "Boss"}'s request concisely and thoroughly."
+        }
+        val sys = """
+            ${coreIntelligenceDirective(voiceStyle)}
+            $roleDirective
+        """.trimIndent()
+        return sys to cleanPrompt
+    }
+
+    fun buildPdfAnalysisPrompt(
+        pdfItem: PdfVaultItem,
+        userPrompt: String,
+        memory: UserProfileMemory?,
+        voiceStyle: VoiceStyle
+    ): Pair<String, String> {
+        val sys = """
+            ${coreIntelligenceDirective(voiceStyle)}
+            Analyze saved PDF "${pdfItem.title}" (Subject: ${pdfItem.subject}, ${pdfItem.pageCount} pages) for ${memory?.userName ?: "Boss"}.
+            Summary: ${pdfItem.summaryText.take(1500)}
+            Extracted Text: ${pdfItem.extractedContent.take(6500)}
+            - Base answers strictly on the PDF content and attached page images; distinguish what is explicitly in the handout from general background explanation.
+        """.trimIndent()
+        return sys to userPrompt.trim()
+    }
+
+    fun buildWebGroundedPrompt(
+        query: String,
+        searchResults: List<WebSearchResult>,
+        webpageTitle: String?,
+        webpageText: String?,
+        voiceStyle: VoiceStyle,
+        deepResearch: Boolean
+    ): Pair<String, String> {
+        val sourcesBlock = if (searchResults.isNotEmpty()) {
+            searchResults.joinToString("\n") { "- ${it.title}\n  URL: ${it.url}\n  Snippet: ${it.snippet}" }
+        } else {
+            "No live search snippets returned; state clearly if verification from live sources was unavailable."
+        }
+        val pageBlock = if (!webpageText.isNullOrBlank()) {
+            "\n\nFETCHED PAGE (${webpageTitle ?: "Source"}):\n${webpageText.take(5600)}"
+        } else ""
+        val depthRule = if (deepResearch) {
+            "Provide a clear direct answer first, then key verified figures/facts, practical context, and one optional follow-up."
+        } else {
+            "Synthesize an accurate, direct answer grounded strictly in the retrieved snippets."
+        }
+        val sys = """
+            ${coreIntelligenceDirective(voiceStyle)}
+            LIVE WEB RESEARCH MODE:
+            - $depthRule
+            - Only cite URLs actually present in the LIVE INTERNET DATA below. Never fabricate URLs or sources.
+            - End with a "Sources:" list containing the verified https:// URLs used.
+        """.trimIndent()
+        val user = """
+            Query: $query
+
+            LIVE INTERNET DATA:
+            $sourcesBlock$pageBlock
+        """.trimIndent()
+        return sys to user
+    }
+
+    fun buildAssessmentGenerationPrompt(
+        type: AssessmentType,
+        pdfItem: PdfVaultItem?,
+        questionCount: Int,
+        level: DifficultyLevel
+    ): String {
+        val count = questionCount.coerceIn(1, 30)
+        val pdfTitle = pdfItem?.title ?: "Engineering & General University Course"
+        val pdfInfo = if (pdfItem != null) {
+            "PDF Title: \"$pdfTitle\" (${pdfItem.pageCount} pages)\nSummary: ${pdfItem.summaryText.take(1500)}\nContent: ${pdfItem.extractedContent.take(5500)}"
+        } else {
+            "Course Topic: $pdfTitle"
+        }
+        val typeRules = when (type) {
+            AssessmentType.QUIZ -> """
+                Generate $count OBJECTIVE multiple-choice questions (A/B/C/D options) spanning ALL sections of the PDF (${level.label} difficulty).
+                JSON format: [{"prompt":"...","options":["Opt A","Opt B","Opt C","Opt D"],"correctIndex":0,"expectedAnswer":"Opt A","keyPoints":[],"explanation":"Clear explanation","pageCitation":"Page 2"}]
+            """.trimIndent()
+            AssessmentType.CBT_EXAM -> """
+                Generate $count UNIVERSITY CBT OBJECTIVE questions (A/B/C/D) covering beginning, middle, and end of the PDF (${level.label} difficulty). Include page/section citations.
+                JSON format: [{"prompt":"...","options":["Opt A","Opt B","Opt C","Opt D"],"correctIndex":0,"expectedAnswer":"Opt A","keyPoints":[],"explanation":"Clear explanation","pageCitation":"Page 3"}]
+            """.trimIndent()
+            AssessmentType.SUBJECTIVE_EXAM -> """
+                Generate $count FILL-IN-THE-BLANK subjective questions across the PDF (${level.label} difficulty).
+                Every prompt MUST contain "____" for the missing term and NO multiple-choice options.
+                JSON format: [{"prompt":"____ is the ...","options":[],"correctIndex":0,"expectedAnswer":"Exact missing term","keyPoints":["alias1"],"explanation":"Clear explanation","pageCitation":"Page 2"}]
+            """.trimIndent()
+            AssessmentType.TEST -> """
+                Generate $count THEORY-ONLY questions (NO multiple-choice options) at ${level.label} level.
+                Begin prompts with "Explain...", "Examine...", "What is...", "What do you understand by...", or "List and explain...".
+                JSON format: [{"prompt":"Explain ...","options":[],"correctIndex":0,"expectedAnswer":"Complete full model answer","keyPoints":["point 1","point 2","point 3"],"explanation":"Full marking scheme & explanation","pageCitation":"Page 1"}]
+            """.trimIndent()
+            AssessmentType.NORMAL_EXAM -> """
+                Generate $count RIGOROUS UNIVERSITY THEORY EXAM questions (harder & deeper than a class Test, NO multiple-choice options) spanning the entire PDF at ${level.label} difficulty.
+                JSON format: [{"prompt":"Examine in detail ...","options":[],"correctIndex":0,"expectedAnswer":"Complete university exam model answer","keyPoints":["core law","derivation/condition","application"],"explanation":"Detailed model solution & pitfalls","pageCitation":"Page 4"}]
+            """.trimIndent()
+        }
+        return """
+            You are J, a strict university examiner. Return ONLY a valid JSON array (no markdown fences, no prose).
+            $pdfInfo
+            $typeRules
+        """.trimIndent()
+    }
+
+    /**
+     * Builds structured alternating/chronological multi-turn history from [ChatMessageRecord],
+     * omitting a trailing copy of the active [currentUserMessage] if the repository already persisted it.
+     */
+    fun buildChatHistoryTurns(
+        recentMessages: List<ChatMessageRecord>,
+        currentUserMessage: String,
+        maxTurns: Int = 14
+    ): List<ConversationTurn> {
+        val window = recentMessages
+            .filter { it.text.isNotBlank() }
+            .takeLast(maxTurns + 1)
+            .toMutableList()
+        if (window.isNotEmpty()) {
+            val last = window.last()
+            if (MessageSender.fromRaw(last.sender) == MessageSender.USER &&
+                last.text.trim() == currentUserMessage.trim()
+            ) {
+                window.removeAt(window.lastIndex)
+            }
+        }
+        return normalizeTurns(
+            window.takeLast(maxTurns).map {
+                ConversationTurn(
+                    isUser = MessageSender.fromRaw(it.sender) == MessageSender.USER,
+                    text = it.text.trim()
+                )
+            }
+        )
+    }
+
+    /**
+     * Builds structured multi-turn history from [StudyMessage],
+     * omitting the trailing copy of [currentUserMessage] already appended to the StudySession.
+     */
+    fun buildStudyHistoryTurns(
+        history: List<StudyMessage>,
+        currentUserMessage: String,
+        maxTurns: Int = 14
+    ): List<ConversationTurn> {
+        val window = history
+            .filter { it.text.isNotBlank() }
+            .takeLast(maxTurns + 1)
+            .toMutableList()
+        if (window.isNotEmpty()) {
+            val last = window.last()
+            if (last.isFromUser && last.text.trim() == currentUserMessage.trim()) {
+                window.removeAt(window.lastIndex)
+            }
+        }
+        return normalizeTurns(
+            window.takeLast(maxTurns).map {
+                ConversationTurn(isUser = it.isFromUser, text = it.text.trim())
+            }
+        )
+    }
+
+    /**
+     * Merges consecutive same-role messages so both Gemini startChat() and OpenAI/Groq/OpenRouter
+     * message arrays receive clean alternating role turns without protocol errors.
+     */
+    private fun normalizeTurns(raw: List<ConversationTurn>): List<ConversationTurn> {
+        if (raw.isEmpty()) return emptyList()
+        val merged = mutableListOf<ConversationTurn>()
+        for (turn in raw) {
+            if (turn.text.isBlank()) continue
+            val prev = merged.lastOrNull()
+            if (prev != null && prev.isUser == turn.isUser) {
+                merged[merged.lastIndex] = prev.copy(text = "${prev.text}\n${turn.text}")
+            } else {
+                merged.add(turn)
+            }
+        }
+        return merged
+    }
+}

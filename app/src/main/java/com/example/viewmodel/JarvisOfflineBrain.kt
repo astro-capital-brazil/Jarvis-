@@ -132,15 +132,15 @@ object JarvisOfflineBrain {
             lower.contains("joke")
         ) {
             return if (isCasualMix) {
-                "Hey $userName! Right here with you even offline — ask me for device controls, calls, apps, PDFs, or study formulas anytime!"
+                "Hey $userName, doing well. Offline Mode is active right now — device controls, calls, your timetable, PDFs, and study formulas are all ready."
             } else {
-                "Hey $userName, good to hear from you! I'm running cleanly in Offline Mode — we can handle device navigation and controls, place calls, review your timetable and PDFs, or drill CBT quizzes anytime."
+                "Hey $userName. Offline Mode is active — phone controls, navigation, calls, PDFs, and core engineering references are ready whenever you need them."
             }
         }
 
-        // 9. Smart Offline Catch-All with Human Reaction
+        // 9. Smart Offline Catch-All with Natural Continuity
         val reaction = JarvisPersonalityEngine.pickHumanReaction(userText, mode)
-        return "${reaction}Boss, I heard \"$userText\" while in Offline Mode. All phone navigation, controls, calls, music, saved notes/PDFs, and core study formulas work right here without mobile data. " +
-            "Whenever you want live web research, just say 'Search online for ...' and I'll handle turning data on automatically."
+        return "${reaction}I'm currently in Offline Mode, so I can't verify live or open-ended queries right now. " +
+            "Phone controls, calls, timetable, saved PDFs, and core study formulas still work locally — or say \"Search online\" when you're ready to pull live data."
     }
 }

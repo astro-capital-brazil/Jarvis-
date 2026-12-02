@@ -8,33 +8,50 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.credentials.CredentialManager
+import com.example.firebase.onGoogleSignInClicked
 import com.example.model.JarvisSettingsState
 import com.example.model.VoiceGender
 import com.example.model.VoiceSpeed
 import com.example.model.VoiceStyle
+import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.ArcCyan
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.HudSurface
@@ -43,6 +60,8 @@ import com.example.ui.theme.HudSurfaceElevated
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StarkGold
 import com.example.ui.theme.TextSecondary
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 @Composable
 fun VoiceAndGreetingSettingsDialog(
@@ -56,8 +75,23 @@ fun VoiceAndGreetingSettingsDialog(
     onSelectSpeed: (VoiceSpeed) -> Unit,
     onSelectStyle: (VoiceStyle) -> Unit,
     onToggleHandsFree: (Boolean) -> Unit,
-    onUpdateGreeting: (enabled: Boolean, hour: Int, minute: Int) -> Unit
+    onUpdateGreeting: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
+    onAuthSuccess: () -> Unit = {},
+    onSignOut: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
+    var isSigningIn by remember { mutableStateOf(false) }
+    var authFeedback by remember { mutableStateOf<String?>(null) }
+
+    val activeFirebaseEmail = remember(loggedInEmail) {
+        loggedInEmail?.takeIf { it.isNotBlank() }
+            ?: runCatching { Firebase.auth.currentUser?.email }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Card(
             colors = CardDefaults.cardColors(containerColor = HudSurface),
@@ -72,30 +106,143 @@ fun VoiceAndGreetingSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "VOICE & ACCOUNT SETTINGS",
+                    text = "JARVIS SETTINGS & ACCOUNT",
                     style = MaterialTheme.typography.titleMedium,
                     color = ArcCyan,
                     fontWeight = FontWeight.Bold
                 )
 
-                // Logged-In Account Row
+                // Firebase & Gmail Account Card
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(HudSurfaceElevated)
-                        .border(1.dp, HudSurfaceBorder, RoundedCornerShape(10.dp))
-                        .padding(10.dp)
-                        .testTag("settings_account_card")
+                        .border(
+                            1.dp,
+                            if (!activeFirebaseEmail.isNullOrBlank()) EmeraldOnline.copy(alpha = 0.55f) else StarkGold.copy(alpha = 0.5f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .padding(12.dp)
+                        .testTag("settings_account_card"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("ACCOUNT", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("GMAIL / FIREBASE ACCOUNT", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                        Text(
+                            text = if (!activeFirebaseEmail.isNullOrBlank()) "CONNECTED" else "LOCAL ONLY",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (!activeFirebaseEmail.isNullOrBlank()) EmeraldOnline else StarkGold
+                        )
+                    }
                     Text(
-                        text = loggedInEmail?.takeIf { it.isNotBlank() } ?: "Offline Local Mode (Phone Storage)",
+                        text = activeFirebaseEmail ?: "Not signed in with Gmail (Local Mode)",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (!loggedInEmail.isNullOrBlank()) EmeraldOnline else Color.White,
+                        color = if (!activeFirebaseEmail.isNullOrBlank()) EmeraldOnline else Color.White,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.testTag("settings_account_email")
                     )
+
+                    if (!authFeedback.isNullOrBlank()) {
+                        Text(
+                            text = authFeedback ?: "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (authFeedback?.contains("Signed in", ignoreCase = true) == true) EmeraldOnline else AlertCrimson,
+                            modifier = Modifier.testTag("settings_auth_feedback")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (credentialManager == null) {
+                                    authFeedback = "Google Credential Manager unavailable on this device."
+                                    return@Button
+                                }
+                                authFeedback = null
+                                isSigningIn = true
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    onAuthSuccess = {
+                                        isSigningIn = false
+                                        authFeedback = "Signed in with Gmail cleanly."
+                                        onAuthSuccess()
+                                        onDismiss()
+                                    },
+                                    onAuthError = { msg ->
+                                        isSigningIn = false
+                                        authFeedback = msg
+                                    },
+                                    scope = scope,
+                                    onAuthCancelled = {
+                                        isSigningIn = false
+                                        authFeedback = "Sign-in cancelled."
+                                    }
+                                )
+                            },
+                            enabled = !isSigningIn,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ArcCyan,
+                                contentColor = ObsidianBlack
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("settings_google_signin_btn")
+                        ) {
+                            if (isSigningIn) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = ObsidianBlack,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.VerifiedUser,
+                                    contentDescription = "Sign in with Gmail",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (!activeFirebaseEmail.isNullOrBlank()) "Switch Gmail" else "Sign in with Gmail",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        if (!activeFirebaseEmail.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    onSignOut()
+                                    onDismiss()
+                                },
+                                border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .testTag("settings_signout_btn")
+                            ) {
+                                Text(
+                                    text = "Sign Out",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AlertCrimson,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Voice Gender

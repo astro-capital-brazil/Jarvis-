@@ -2,12 +2,14 @@ package com.example.firebase
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.JarvisApplication
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -35,6 +37,15 @@ private const val AUTH_PREFS = "jarvis_auth_session_prefs"
 private const val KEY_LAST_EMAIL = "last_signed_in_email"
 private const val KEY_LAST_UID = "last_signed_in_uid"
 private const val KEY_WAS_SIGNED_IN = "was_explicitly_signed_in"
+
+/**
+ * Unwraps ContextWrappers (such as Compose Dialog ContextThemeWrappers) to locate the host Activity.
+ */
+tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 fun getRememberedGoogleEmail(context: Context): String? {
     return context.applicationContext
@@ -116,7 +127,7 @@ fun attemptAutoSignIn(
         return
     }
 
-    val activityContext = context as? Activity ?: context
+    val activityContext = context.findActivity() ?: context
     val wasSignedInBefore = context.applicationContext
         .getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
         .getBoolean(KEY_WAS_SIGNED_IN, false)
@@ -219,15 +230,33 @@ fun onGoogleSignInClicked(
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
     }
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
+
     scope.launch {
         try {
-            val activityContext = context as? Activity
-                ?: throw IllegalStateException("Google Sign-In requires an Activity context.")
-            val cred = credentialManager.getCredential(activityContext, request).credential
+            val activityContext = context.findActivity()
+                ?: throw IllegalStateException("Google Sign-In requires an active screen context.")
+
+            val primaryRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId = clientId).build())
+                .build()
+
+            val cred = try {
+                credentialManager.getCredential(activityContext, primaryRequest).credential
+            } catch (e: GetCredentialCancellationException) {
+                throw e
+            } catch (primaryErr: Throwable) {
+                Log.w(TAG, "Primary GetSignInWithGoogleOption failed (${primaryErr.javaClass.simpleName}), trying GetGoogleIdOption picker")
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                credentialManager.getCredential(activityContext, fallbackRequest).credential
+            }
+
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idCred = GoogleIdTokenCredential.createFrom(cred.data)
                 val result = firebaseAuth.signInWithCredential(
@@ -236,16 +265,22 @@ fun onGoogleSignInClicked(
                 saveSignedInHint(context, result.user?.email ?: idCred.id, result.user?.uid)
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type received.")
+                onAuthError("Unexpected credential type received from Google.")
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: NoCredentialException) {
+            Log.e(TAG, "No Google credential available on device", e)
+            onAuthError("No Gmail account found on this device. Add a Gmail account in Phone Settings -> Accounts and try again.")
         } catch (e: Throwable) {
             Log.e(TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in unavailable on this device. Update Google Play Services and try again.")
+            onAuthError(
+                e.localizedMessage
+                    ?: "Google Sign-In unavailable right now. Ensure Play Services & internet are enabled and try again."
+            )
         }
     }
 }

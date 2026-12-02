@@ -17,16 +17,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Assignment
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +38,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.StudyBrainProvider
+import com.example.data.SupabaseAiClient
 import com.example.model.DifficultyLevel
 import com.example.model.LearnAssessmentUiState
 import com.example.model.LearnAttemptRecord
@@ -82,6 +86,12 @@ fun LearnTab(
     onUpdateTextAnswer: (Int, String) -> Unit,
     onSubmitAssessment: () -> Unit,
     onSelectHistoryItem: (LearnAttemptRecord?) -> Unit,
+    onExitLearn: () -> Unit = {},
+    activeStudyBrainLabel: String = "Supabase (Groq/OpenRouter/OpenAI)",
+    selectedStudyProvider: StudyBrainProvider = StudyBrainProvider.AUTO,
+    onSelectStudyProvider: (StudyBrainProvider) -> Unit = {},
+    studyEdgeFunctionSlug: String = SupabaseAiClient.DEFAULT_EDGE_FUNCTION,
+    onUpdateStudyEdgeSlug: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     when (learnRoute) {
@@ -91,6 +101,7 @@ fun LearnTab(
                 onOpenQuiz = { onOpenRoute(LearnRoute.QUIZ) },
                 onOpenExam = { onOpenRoute(LearnRoute.EXAM_MENU) },
                 onOpenTest = { onOpenRoute(LearnRoute.TEST) },
+                onExitLearn = onExitLearn,
                 modifier = modifier
             )
         }
@@ -110,6 +121,11 @@ fun LearnTab(
                 onUploadImage = onUploadStudyImage,
                 onSearchPdfHint = onSearchStudyPdfHint,
                 onVoiceMicClick = onVoiceMicClick,
+                activeBrainLabel = activeStudyBrainLabel,
+                selectedProvider = selectedStudyProvider,
+                onSelectProvider = onSelectStudyProvider,
+                edgeFunctionSlug = studyEdgeFunctionSlug,
+                onUpdateEdgeSlug = onUpdateStudyEdgeSlug,
                 modifier = modifier
             )
         }
@@ -173,15 +189,48 @@ private fun LearnHomeView(
     onOpenQuiz: () -> Unit,
     onOpenExam: () -> Unit,
     onOpenTest: () -> Unit,
+    onExitLearn: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianBlack)
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onExitLearn,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("learn_exit_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to Jarvis",
+                        tint = ArcCyan
+                    )
+                }
+                Text(
+                    text = "LEARN",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = StarkGold
+                )
+            }
+            Text(
+                text = "Study Brain: Groq / OR / OpenAI",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+        }
+
         // 1. Study Button
         LearnHomeMajorButton(
             title = "Study",
@@ -245,7 +294,7 @@ private fun LearnHomeMajorButton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 22.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(

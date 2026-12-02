@@ -33,8 +33,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.example.data.JarvisAiRepository
 import com.example.data.JarvisFirestoreRepository
+import com.example.data.SupabaseAiClient
+import com.example.data.SupabaseRepository
 import com.example.diagnostics.JarvisStepCompatibilityProbe
 import com.example.diagnostics.JarvisStepNotifier
+import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.authStateFlow
 import com.example.firebase.configureAppCheck
 import com.example.firebase.getRememberedGoogleEmail
@@ -200,13 +203,38 @@ private fun JarvisAppRoot(
     val previouslySignedIn = remember(appContext) { wasUserPreviouslySignedIn(appContext) }
 
     var lastCrashReport by remember { mutableStateOf(initialCrashReport) }
-    var isOfflineMode by remember(firebaseAvailable) { mutableStateOf(!firebaseAvailable || firebaseAuth == null) }
+    var userExplicitOffline by remember { mutableStateOf(false) }
+    var isOfflineMode by remember(firebaseAvailable, currentFirebaseUser) {
+        mutableStateOf(
+            if (currentFirebaseUser != null) false
+            else !firebaseAvailable || firebaseAuth == null || userExplicitOffline
+        )
+    }
     var isSignedInSession by remember(currentFirebaseUser, previouslySignedIn) {
         mutableStateOf(currentFirebaseUser != null || previouslySignedIn)
     }
 
     val credentialManager = remember(appContext) {
         runCatching { CredentialManager.create(appContext) }.getOrNull()
+    }
+
+    // Actively restore Firebase Google session if Firebase is available and user previously signed in
+    LaunchedEffect(firebaseAuth, currentFirebaseUser, userExplicitOffline, credentialManager) {
+        if (firebaseAuth != null && currentFirebaseUser == null && previouslySignedIn && !userExplicitOffline && credentialManager != null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    userExplicitOffline = false
+                    isOfflineMode = false
+                    isSignedInSession = true
+                },
+                onUnauthenticated = {
+                    // Keep app accessible locally without trapping signed-out users
+                },
+                scope = scope
+            )
+        }
     }
 
     val showMainSession = isOfflineMode || (firebaseAuth != null && (isSignedInSession || currentFirebaseUser != null))
@@ -216,6 +244,7 @@ private fun JarvisAppRoot(
     if (showMainSession) {
         if (isOfflineMode && firebaseAvailable && firebaseAuth != null) {
             BackHandler {
+                userExplicitOffline = false
                 isOfflineMode = false
             }
         }
@@ -229,7 +258,13 @@ private fun JarvisAppRoot(
             onConsumeShare = onConsumeShare,
             incomingBubbleAction = incomingBubbleAction,
             onConsumeBubbleAction = onConsumeBubbleAction,
+            onAuthStateChanged = {
+                userExplicitOffline = false
+                isOfflineMode = false
+                isSignedInSession = true
+            },
             onSignOut = {
+                userExplicitOffline = false
                 isOfflineMode = false
                 isSignedInSession = false
                 if (credentialManager != null) {
@@ -247,12 +282,14 @@ private fun JarvisAppRoot(
     } else {
         AuthScreen(
             onAuthSuccess = {
+                userExplicitOffline = false
                 isOfflineMode = false
                 isSignedInSession = true
             },
             lastCrashReport = lastCrashReport,
             onDismissCrashReport = { lastCrashReport = null },
             onContinueOffline = {
+                userExplicitOffline = true
                 isOfflineMode = true
             }
         )
@@ -270,6 +307,7 @@ private fun JarvisSessionHost(
     onConsumeShare: () -> Unit,
     incomingBubbleAction: IncomingBubbleAction?,
     onConsumeBubbleAction: () -> Unit,
+    onAuthStateChanged: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -288,18 +326,21 @@ private fun JarvisSessionHost(
                 null
             }
             val effectiveOffline = isOfflineMode || db == null
+            val supabaseRepo = SupabaseRepository(appContext)
+            val supabaseAi = SupabaseAiClient(appContext, supabaseRepo)
             val factory = object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     return JarvisViewModel(
                         repository = JarvisFirestoreRepository(db),
-                        aiRepository = JarvisAiRepository(),
+                        aiRepository = JarvisAiRepository(supabaseAi),
                         phoneControlManager = PhoneControlManager(appContext),
                         speechManager = JarvisSpeechManager(appContext),
                         currentUserId = if (effectiveOffline) "offline_boss" else userId,
                         userDisplayName = userDisplayName,
                         appContext = appContext,
                         userEmail = userEmail,
+                        supabaseRepository = supabaseRepo,
                         isFirebaseOfflineMode = effectiveOffline
                     ) as T
                 }
@@ -372,7 +413,8 @@ private fun JarvisSessionHost(
 
     JarvisScreen(
         viewModel = vmInstance,
-        onSignOut = onSignOut
+        onSignOut = onSignOut,
+        onAuthSuccess = onAuthStateChanged
     )
 }
 

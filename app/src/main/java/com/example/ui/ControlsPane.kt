@@ -1,12 +1,7 @@
 package com.example.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,48 +9,34 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.BluetoothSearching
-import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.FlashlightOff
-import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewAgenda
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +45,6 @@ import com.example.model.DeviceControlsState
 import com.example.model.SystemConsciousnessState
 import com.example.ui.theme.ArcCyan
 import com.example.ui.theme.EmeraldOnline
-import com.example.ui.theme.HudSurface
 import com.example.ui.theme.HudSurfaceBorder
 import com.example.ui.theme.HudSurfaceElevated
 import com.example.ui.theme.ObsidianBlack
@@ -76,16 +56,16 @@ import java.util.Locale
 fun ControlsPane(
     state: DeviceControlsState,
     hasWriteSecureSettings: Boolean = false,
-    onBrightnessChange: (Float) -> Unit,
-    onVolumeChange: (Int) -> Unit,
-    onToggleFlashlight: () -> Unit,
-    onToggleWifi: (openPanel: Boolean) -> Unit,
-    onToggleData: () -> Unit,
-    onToggleBluetooth: (scanNow: Boolean) -> Unit,
-    onConnectBluetooth: (String) -> Unit,
-    onLaunchApp: (String) -> Unit,
-    isAlwaysListening: Boolean,
-    onToggleAlwaysListening: (Boolean) -> Unit,
+    onBrightnessChange: (Float) -> Unit = {},
+    onVolumeChange: (Int) -> Unit = {},
+    onToggleFlashlight: () -> Unit = {},
+    onToggleWifi: (openPanel: Boolean) -> Unit = {},
+    onToggleData: () -> Unit = {},
+    onToggleBluetooth: (scanNow: Boolean) -> Unit = {},
+    onConnectBluetooth: (String) -> Unit = {},
+    onLaunchApp: (String) -> Unit = {},
+    isAlwaysListening: Boolean = false,
+    onToggleAlwaysListening: (Boolean) -> Unit = {},
     systemConsciousness: SystemConsciousnessState = SystemConsciousnessState(),
     siriWakeOverlayEnabled: Boolean = true,
     autopilotEnabled: Boolean = true,
@@ -98,9 +78,9 @@ fun ControlsPane(
     onToggleAutoOffUnusedRadios: (Boolean) -> Unit = {},
     onToggleOfflineModeForced: (Boolean) -> Unit = {},
     onSystemNavigate: (String) -> Unit = {},
-    onRequestBatteryOptimization: () -> Unit,
-    onRequestOverlayPermission: () -> Unit,
-    onOpenControlCenter: () -> Unit,
+    onRequestBatteryOptimization: () -> Unit = {},
+    onRequestOverlayPermission: () -> Unit = {},
+    onOpenControlCenter: () -> Unit = {},
     onRunDiagnostics: () -> Unit = {},
     onOpenCameraVision: () -> Unit = {},
     onOpenWebPortal: () -> Unit = {},
@@ -146,7 +126,6 @@ fun ControlsPane(
             color = StarkGold
         )
 
-        // Background Wake Word & Ephemeral Siri HUD Card (NO persistent floating icon)
         Card(
             colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
             border = BorderStroke(1.dp, if (isAlwaysListening) StarkGold.copy(alpha = 0.6f) else HudSurfaceBorder),
@@ -161,7 +140,7 @@ fun ControlsPane(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Always Listening (Say 'Jarvis')", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = if (isAlwaysListening) "Invisible 24/7 background ear active" else "Off — Tap switch to enable",
+                            text = if (isAlwaysListening) "Silent standby — wakes only on 'Jarvis'" else "Off — Tap switch to enable",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isAlwaysListening) EmeraldOnline else TextSecondary
                         )
@@ -186,7 +165,7 @@ fun ControlsPane(
                         Text("Siri-Style Wake HUD", style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = if (siriWakeOverlayEnabled) {
-                                "No floating icon — appears briefly only when called"
+                                "Off until called — appears only when 'Jarvis' is heard"
                             } else {
                                 "Off — responds by voice only"
                             },
@@ -400,276 +379,23 @@ fun ControlsPane(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "SYSTEM CONTROLS",
-            style = MaterialTheme.typography.titleSmall,
-            color = ArcCyan
-        )
-
-        if (!state.activeActionBanner.isNullOrBlank()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = ArcCyan.copy(alpha = 0.14f)),
-                border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.4f)),
-                shape = RoundedCornerShape(12.dp)
-            ) {
+        // Voice-controlled hardware reference (replaces redundant manual Wi-Fi/Flashlight/sliders)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+            border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.45f)),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.testTag("voice_hardware_guide_card")
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Mic, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(18.dp))
+                    Text("VOICE HARDWARE CONTROL", style = MaterialTheme.typography.titleSmall, color = ArcCyan, fontWeight = FontWeight.Bold)
+                }
                 Text(
-                    text = state.activeActionBanner,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ArcCyan,
-                    modifier = Modifier.padding(10.dp)
+                    text = "Manual toggles removed to keep HUD clean. Just say or type commands for: Flashlight, Wi-Fi, Mobile Data, Bluetooth, Brightness, Volume, Ringer/DND, Dark Mode, or Location.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
                 )
-            }
-        }
-
-        // Brightness Slider
-        Card(
-            colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
-            border = BorderStroke(1.dp, HudSurfaceBorder),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.BrightnessHigh,
-                            contentDescription = "Brightness",
-                            tint = StarkGold
-                        )
-                        Text("Brightness", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(
-                        text = "${(state.brightness * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = StarkGold
-                    )
-                }
-                Slider(
-                    value = state.brightness,
-                    onValueChange = onBrightnessChange,
-                    valueRange = 0.05f..1.0f,
-                    modifier = Modifier.testTag("brightness_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = StarkGold,
-                        activeTrackColor = StarkGold
-                    )
-                )
-            }
-        }
-
-        // Volume Slider
-        Card(
-            colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
-            border = BorderStroke(1.dp, HudSurfaceBorder),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Volume",
-                            tint = ArcCyan
-                        )
-                        Text("Media Volume", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(
-                        text = "${state.mediaVolumePercent}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ArcCyan
-                    )
-                }
-                Slider(
-                    value = state.mediaVolumePercent.toFloat(),
-                    onValueChange = { onVolumeChange(it.toInt()) },
-                    valueRange = 0f..100f,
-                    modifier = Modifier.testTag("volume_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = ArcCyan,
-                        activeTrackColor = ArcCyan
-                    )
-                )
-            }
-        }
-
-        // Quick Toggles: Flashlight, WiFi, Data
-        ControlToggleCard(
-            icon = if (state.flashlightOn) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
-            title = "Flashlight",
-            subtitle = if (state.flashlightOn) "Torch active" else "Off",
-            checked = state.flashlightOn,
-            accentColor = StarkGold,
-            onCheckedChange = { onToggleFlashlight() },
-            tag = "flashlight_toggle"
-        )
-
-        ControlToggleCard(
-            icon = Icons.Filled.Wifi,
-            title = "Wi-Fi",
-            subtitle = if (state.wifiOn) "Connected • MAU-Yola-5G" else "Disconnected",
-            checked = state.wifiOn,
-            accentColor = ArcCyan,
-            onCheckedChange = { onToggleWifi(false) },
-            trailingAction = {
-                IconButton(
-                    onClick = { onToggleWifi(true) },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Settings,
-                        contentDescription = "Open Android Wi-Fi Panel",
-                        tint = TextSecondary
-                    )
-                }
-            },
-            tag = "wifi_toggle"
-        )
-
-        ControlToggleCard(
-            icon = Icons.Filled.CellTower,
-            title = "Mobile Data",
-            subtitle = if (state.mobileDataOn) "4G LTE Active" else "Off",
-            checked = state.mobileDataOn,
-            accentColor = EmeraldOnline,
-            onCheckedChange = { onToggleData() },
-            tag = "data_toggle"
-        )
-
-        // Bluetooth + Radar Scan
-        Card(
-            colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
-            border = BorderStroke(1.dp, if (state.bluetoothOn) ArcCyan.copy(alpha = 0.55f) else HudSurfaceBorder),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (state.bluetoothScanning) Icons.Filled.BluetoothSearching else Icons.Filled.Bluetooth,
-                            contentDescription = "Bluetooth",
-                            tint = if (state.bluetoothOn) ArcCyan else TextSecondary
-                        )
-                        Column {
-                            Text("Bluetooth", style = MaterialTheme.typography.titleMedium)
-                            val sub = when {
-                                state.bluetoothScanning -> "Scanning nearby devices..."
-                                state.connectedDevice != null -> "Connected: ${state.connectedDevice}"
-                                state.bluetoothOn -> "Ready to pair"
-                                else -> "Off"
-                            }
-                            Text(sub, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                        }
-                    }
-                    Switch(
-                        checked = state.bluetoothOn,
-                        onCheckedChange = { onToggleBluetooth(false) },
-                        modifier = Modifier.testTag("bluetooth_toggle"),
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = ObsidianBlack,
-                            checkedTrackColor = ArcCyan
-                        )
-                    )
-                }
-
-                Button(
-                    onClick = { onToggleBluetooth(true) },
-                    enabled = !state.bluetoothScanning,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("bluetooth_scan_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ArcCyan.copy(alpha = 0.16f),
-                        contentColor = ArcCyan
-                    )
-                ) {
-                    if (state.bluetoothScanning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = ArcCyan,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("Scanning...")
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.BluetoothSearching,
-                            contentDescription = null,
-                            modifier = Modifier.padding(end = 6.dp)
-                        )
-                        Text("Turn On & Scan Devices")
-                    }
-                }
-
-                AnimatedVisibility(visible = state.discoveredDevices.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Nearby Devices (Tap to connect):",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StarkGold
-                        )
-                        state.discoveredDevices.forEach { device ->
-                            val isConnected = state.connectedDevice == device.name
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isConnected) EmeraldOnline.copy(alpha = 0.15f) else HudSurface)
-                                    .border(
-                                        1.dp,
-                                        if (isConnected) EmeraldOnline else HudSurfaceBorder,
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable { onConnectBluetooth(device.name) }
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(
-                                        text = device.name,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                                    )
-                                    Text(
-                                        text = "${device.type} • ${device.signalStrength}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                Text(
-                                    text = if (isConnected) "CONNECTED" else "CONNECT",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isConnected) EmeraldOnline else ArcCyan
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
 
@@ -702,60 +428,6 @@ fun ControlsPane(
                 onClick = { onLaunchApp("Camera") },
                 modifier = Modifier.weight(1f)
             )
-        }
-    }
-}
-
-@Composable
-private fun ControlToggleCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    accentColor: androidx.compose.ui.graphics.Color,
-    onCheckedChange: (Boolean) -> Unit,
-    tag: String,
-    trailingAction: @Composable (() -> Unit)? = null
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
-        border = BorderStroke(1.dp, if (checked) accentColor.copy(alpha = 0.5f) else HudSurfaceBorder),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = if (checked) accentColor else TextSecondary
-                )
-                Column {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                trailingAction?.invoke()
-                Switch(
-                    checked = checked,
-                    onCheckedChange = onCheckedChange,
-                    modifier = Modifier.testTag(tag),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = ObsidianBlack,
-                        checkedTrackColor = accentColor
-                    )
-                )
-            }
         }
     }
 }

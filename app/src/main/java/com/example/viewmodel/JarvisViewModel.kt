@@ -299,7 +299,21 @@ class JarvisViewModel(
     val isStudyThinkingState: StateFlow<Boolean> = learnCoordinator.isStudyThinking
     val studyStreamingReplyState: StateFlow<String?> = learnCoordinator.studyStreamingReply
     val navigateToLearnSignal: StateFlow<Int> = learnCoordinator.navigateToLearnSignal
+    val activeStudyBrainLabel: StateFlow<String> = aiRepository.activeStudyBrainLabel
     val generalMemoryState: StateFlow<List<com.example.model.GeneralInteractionRecord>> = vaultRepository.generalMemory
+
+    fun selectStudyProvider(provider: com.example.data.StudyBrainProvider) {
+        aiRepository.selectStudyProvider(provider)
+    }
+
+    fun getSelectedStudyProvider(): com.example.data.StudyBrainProvider =
+        aiRepository.getSelectedStudyProvider()
+
+    fun getStudyEdgeFunctionSlug(): String = aiRepository.getStudyEdgeFunctionSlug()
+
+    fun setStudyEdgeFunctionSlug(slug: String) {
+        aiRepository.setStudyEdgeFunctionSlug(slug)
+    }
 
     private var pendingContactClarification: Pair<String, String>? = null // Pair(actionType: "whatsapp"|"call", suggestedName)
 

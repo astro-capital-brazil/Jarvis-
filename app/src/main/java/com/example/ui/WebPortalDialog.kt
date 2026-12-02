@@ -92,7 +92,7 @@ fun WebPortalDialog(
             return
         }
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && km?.isDeviceSecure == true) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && km?.isDeviceSecure == true) {
             runCatching {
                 val prompt = BiometricPrompt.Builder(context)
                     .setTitle("JARVIS Encrypted Portal Vault")
