@@ -509,8 +509,20 @@ object JarvisResearchClassifier {
         "search online", "search the web", "search internet", "research ", "look up ", "google ",
         "latest news", "current price", "exchange rate", "naira to dollar", "btc price",
         "who won", "score yesterday", "match result", "asuu", "mau yola news", "latest update on",
-        "verify online", "check online", "find online", "2026 ", "2027 ", "today news",
-        "deep research", "browse "
+        "verify online", "check online", "find online", "today news", "recent studies",
+        "deep research", "browse ", "fact check", "is it true that", "latest release",
+        "latest version", "current ceo", "who is the current"
+    )
+
+    private val dynamicYearRegex = Regex("\\b202[5-9]|203[0-5]\\b")
+    private val urlRegex = Regex("https?://\\S+|www\\.\\S+", RegexOption.IGNORE_CASE)
+
+    private val studyResearchCues = listOf(
+        "research ", "search online", "look up ", "find sources", "find references",
+        "find papers", "academic paper", "journal", "latest research", "recent study",
+        "real-world case", "real world case", "industry standard", "ieee standard",
+        "asme standard", "iso standard", "further reading", "references on", "cite sources",
+        "verify online", "check online", "wikipedia"
     )
 
     private val imageGenRegex = Regex(
@@ -531,8 +543,28 @@ object JarvisResearchClassifier {
     fun needsOnlineResearch(raw: String): Boolean {
         val lower = raw.lowercase().trim()
         if (lower.isBlank()) return false
+        if (urlRegex.containsMatchIn(lower)) return true
+        // Simple greetings/confirmations/arithmetic never trigger unnecessary search
+        if (lower.length < 8 && !lower.contains("news")) return false
         return deepResearchCues.any { lower.contains(it) } ||
-            (lower.startsWith("what is the latest ") || lower.startsWith("check the latest "))
+            dynamicYearRegex.containsMatchIn(lower) ||
+            lower.startsWith("what is the latest ") ||
+            lower.startsWith("check the latest ") ||
+            lower.startsWith("verify whether ") ||
+            lower.startsWith("compare sources ")
+    }
+
+    /**
+     * Triggers academic web/OpenAlex/Wikipedia research inside Study Mode ONLY when
+     * the student asks for references, standards, recent research, external verification,
+     * or includes a URL — avoiding unnecessary searches during normal textbook lessons.
+     */
+    fun needsStudyResearch(raw: String): Boolean {
+        val lower = raw.lowercase().trim()
+        if (lower.isBlank()) return false
+        if (urlRegex.containsMatchIn(lower)) return true
+        if (lower in setOf("yes", "no", "ok", "okay", "continue", "next", "got it", "i understand")) return false
+        return studyResearchCues.any { lower.contains(it) } || dynamicYearRegex.containsMatchIn(lower)
     }
 
     fun isImageGenRequest(raw: String): Boolean {

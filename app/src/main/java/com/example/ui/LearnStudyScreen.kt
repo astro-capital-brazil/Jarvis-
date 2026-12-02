@@ -61,9 +61,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -869,6 +876,40 @@ fun LearnStudyScreen(
 @Composable
 private fun StudyChatBubble(msg: StudyMessage) {
     val isUser = msg.isFromUser
+    val uriHandler = LocalUriHandler.current
+    val annotatedBody = remember(msg.text, isUser) {
+        val urlRegex = Regex("https?://[^\\s)\\]>]+")
+        buildAnnotatedString {
+            var lastIndex = 0
+            for (match in urlRegex.findAll(msg.text)) {
+                if (match.range.first > lastIndex) {
+                    append(msg.text.substring(lastIndex, match.range.first))
+                }
+                val url = match.value.trimEnd('.', ',', ';')
+                withLink(
+                    LinkAnnotation.Url(
+                        url = url,
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = if (isUser) ObsidianBlack else ArcCyan,
+                                textDecoration = TextDecoration.Underline,
+                                fontWeight = FontWeight.Medium
+                            )
+                        ),
+                        linkInteractionListener = {
+                            runCatching { uriHandler.openUri(url) }
+                        }
+                    )
+                ) {
+                    append(url)
+                }
+                lastIndex = match.range.first + url.length
+            }
+            if (lastIndex < msg.text.length) {
+                append(msg.text.substring(lastIndex))
+            }
+        }
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
@@ -908,7 +949,7 @@ private fun StudyChatBubble(msg: StudyMessage) {
             }
 
             Text(
-                text = msg.text,
+                text = annotatedBody,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (isUser) ObsidianBlack else Color.White,
                 lineHeight = 20.sp

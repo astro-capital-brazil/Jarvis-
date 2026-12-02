@@ -14,6 +14,7 @@ import com.example.model.TimetableEntry
 import com.example.model.UserProfileMemory
 import com.example.model.VoiceStyle
 import com.example.model.WebSearchResult
+import com.example.model.ResearchBundle
 
 /**
  * Single centralized instruction & conversation-history engine for JARVIS.
@@ -75,7 +76,9 @@ object JarvisPromptEngine {
         voiceStyle: VoiceStyle,
         recentTimeline: List<TimelineEntry>,
         savedPdfs: List<PdfVaultItem>,
-        generalMemorySummary: String
+        generalMemorySummary: String,
+        relevantMemoriesSummary: String = "",
+        earlierConversationRecap: String = ""
     ): String {
         val name = memory?.userName?.takeIf { it.isNotBlank() } ?: "Elijah Limson (Boss)"
         val school = memory?.school?.takeIf { it.isNotBlank() } ?: "Modibbo Adama University (MAU), Yola"
@@ -184,6 +187,8 @@ object JarvisPromptEngine {
             $timelineText
             - Recent cross-app activity:
             ${generalMemorySummary.ifBlank { "None logged yet." }}
+            ${if (relevantMemoriesSummary.isNotBlank()) "\nRELEVANT RETRIEVED LONG-TERM MEMORIES (use naturally when helpful):\n$relevantMemoriesSummary\n" else ""}
+            ${if (earlierConversationRecap.isNotBlank()) "\n$earlierConversationRecap\n" else ""}
         """.trimIndent()
     }
 
@@ -191,7 +196,9 @@ object JarvisPromptEngine {
         persona: StudyPersona,
         pdfItem: PdfVaultItem?,
         awaitingUnderstandConfirm: Boolean,
-        voiceStyle: VoiceStyle = VoiceStyle.ENGLISH
+        voiceStyle: VoiceStyle = VoiceStyle.ENGLISH,
+        relevantMemoriesSummary: String = "",
+        researchContext: String = ""
     ): String {
         val personaDirective = if (persona == StudyPersona.JARVIS_1_0) {
             """
@@ -242,6 +249,8 @@ object JarvisPromptEngine {
             $personaDirective
 
             $pdfContext
+            ${if (relevantMemoriesSummary.isNotBlank()) "\nRELEVANT STUDENT BACKGROUND & LEARNING MEMORIES:\n$relevantMemoriesSummary\n" else ""}
+            ${if (researchContext.isNotBlank()) "\nLIVE ACADEMIC & ENGINEERING WEB RESEARCH (cite verified URLs for further reading, never invent URLs):\n$researchContext\n" else ""}
         """.trimIndent()
     }
 
@@ -302,39 +311,101 @@ object JarvisPromptEngine {
         return sys to userPrompt.trim()
     }
 
+    fun formatResearchBundleForPrompt(bundle: ResearchBundle): String {
+        val sb = StringBuilder()
+        if (bundle.searchResults.isNotEmpty()) {
+            sb.append("RETRIEVED SEARCH SOURCES (Ranked by Authority):\n")
+            bundle.searchResults.forEachIndexed { idx, r ->
+                val dateNote = if (r.publishedDate.isNotBlank()) " | Date: ${r.publishedDate}" else ""
+                val tierNote = if (r.authorityTier.isNotBlank()) " | Tier: ${r.authorityTier}" else ""
+                sb.append("${idx + 1}. ${r.title} [${r.domain.ifBlank { "web" }}$tierNote$dateNote]\n")
+                sb.append("   URL: ${r.url}\n")
+                if (r.snippet.isNotBlank()) sb.append("   Snippet: ${r.snippet}\n")
+            }
+        } else {
+            sb.append("SEARCH RESULTS: None returned.\n")
+        }
+
+        val successfulPages = bundle.fetchedSources.filter { it.fetchSucceeded && it.excerpt.isNotBlank() }
+        if (successfulPages.isNotEmpty()) {
+            sb.append("\nEXTRACTED FULL-PAGE CONTENT (${successfulPages.size} sources):\n")
+            successfulPages.forEachIndexed { idx, src ->
+                val dateNote = if (src.publishedDate.isNotBlank()) " | Published: ${src.publishedDate}" else ""
+                sb.append("--- PAGE ${idx + 1} [${src.authorityTier}$dateNote]: ${src.title} ---\n")
+                sb.append("URL: ${src.url}\n")
+                sb.append(src.excerpt.take(2600)).append("\n\n")
+            }
+        }
+
+        if (bundle.unavailableSources.isNotEmpty()) {
+            sb.append("UNAVAILABLE / UNREACHABLE PAGES:\n")
+            bundle.unavailableSources.forEach { sb.append("- $it\n") }
+        }
+        if (bundle.searchErrors.isNotEmpty()) {
+            sb.append("SEARCH ENGINE DIAGNOSTICS:\n")
+            bundle.searchErrors.forEach { sb.append("- $it\n") }
+        }
+        return sb.toString().trim()
+    }
+
     fun buildWebGroundedPrompt(
         query: String,
         searchResults: List<WebSearchResult>,
         webpageTitle: String?,
         webpageText: String?,
         voiceStyle: VoiceStyle,
-        deepResearch: Boolean
+        deepResearch: Boolean,
+        researchBundle: ResearchBundle? = null,
+        relevantMemoriesSummary: String = ""
     ): Pair<String, String> {
-        val sourcesBlock = if (searchResults.isNotEmpty()) {
-            searchResults.joinToString("\n") { "- ${it.title}\n  URL: ${it.url}\n  Snippet: ${it.snippet}" }
+        val internetDataBlock = if (researchBundle != null) {
+            formatResearchBundleForPrompt(researchBundle)
         } else {
-            "No live search snippets returned; state clearly if verification from live sources was unavailable."
+            val sourcesBlock = if (searchResults.isNotEmpty()) {
+                searchResults.mapIndexed { idx, r ->
+                    val dateNote = if (r.publishedDate.isNotBlank()) " | Date: ${r.publishedDate}" else ""
+                    val tierNote = if (r.authorityTier.isNotBlank()) " | Tier: ${r.authorityTier}" else ""
+                    "${idx + 1}. ${r.title}$tierNote$dateNote\n   URL: ${r.url}\n   Snippet: ${r.snippet}"
+                }.joinToString("\n")
+            } else {
+                "No live search snippets returned; state clearly if verification from live sources was unavailable."
+            }
+            val pageBlock = if (!webpageText.isNullOrBlank()) {
+                "\n\nFETCHED PAGE (${webpageTitle ?: "Source"}):\n${webpageText.take(5600)}"
+            } else ""
+            "$sourcesBlock$pageBlock"
         }
-        val pageBlock = if (!webpageText.isNullOrBlank()) {
-            "\n\nFETCHED PAGE (${webpageTitle ?: "Source"}):\n${webpageText.take(5600)}"
-        } else ""
+
         val depthRule = if (deepResearch) {
-            "Provide a clear direct answer first, then key verified figures/facts, practical context, and one optional follow-up."
+            """
+            - Deliver a clear direct answer first, then structured key findings comparing multiple sources.
+            - Cross-check claims across retrieved sources; explicitly highlight agreements, conflicts, estimates, or missing data.
+            - Mention publication dates wherever available and relevant.
+            """.trimIndent()
         } else {
-            "Synthesize an accurate, direct answer grounded strictly in the retrieved snippets."
+            "- Synthesize an accurate, direct answer grounded strictly in the retrieved snippets and pages."
         }
+
+        val memoryClause = if (relevantMemoriesSummary.isNotBlank()) {
+            "\nRELEVANT USER MEMORY CONTEXT (personalize explanation gently when helpful):\n$relevantMemoriesSummary\n"
+        } else ""
+
         val sys = """
             ${coreIntelligenceDirective(voiceStyle)}
-            LIVE WEB RESEARCH MODE:
-            - $depthRule
-            - Only cite URLs actually present in the LIVE INTERNET DATA below. Never fabricate URLs or sources.
-            - End with a "Sources:" list containing the verified https:// URLs used.
+            LIVE WEB RESEARCH & VERIFICATION MODE:
+            $depthRule
+            - Prioritize authoritative sources (Academic/Scientific, Official/Reference, Reputable News) over unverified blogs.
+            - Explain technical concepts in clear, accessible language while preserving factual rigor.
+            - NEVER invent, guess, or alter URLs, citations, or dates. Only cite exact https:// URLs present in LIVE INTERNET DATA.
+            - If search failed or webpages were unavailable, state clearly what could not be verified.
+            - End with a "Sources:" list containing the exact verified clickable https:// URLs (and dates if present).$memoryClause
         """.trimIndent()
+
         val user = """
             Query: $query
 
             LIVE INTERNET DATA:
-            $sourcesBlock$pageBlock
+            $internetDataBlock
         """.trimIndent()
         return sys to user
     }

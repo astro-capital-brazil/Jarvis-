@@ -21,7 +21,10 @@ import com.example.IncomingShareContent
 import com.example.data.JarvisAiRepository
 import com.example.data.JarvisCredentialVault
 import com.example.data.JarvisFirestoreRepository
+import com.example.data.JarvisMemoryManager
 import com.example.data.JarvisPdfManager
+import com.example.model.JarvisMemoryItem
+import com.example.model.MemoryCategory
 import com.example.data.JarvisQuizBank
 import com.example.data.JarvisVaultRepository
 import com.example.data.JarvisWebAgent
@@ -49,6 +52,7 @@ import com.example.model.EmergencyProfile
 import com.example.model.ExamResultItem
 import com.example.model.ExpenseItem
 import com.example.model.FavouriteMediaItem
+import com.example.model.FetchedSourceContent
 import com.example.model.HealthSleepLog
 import com.example.model.InboxNotification
 import com.example.model.JarvisMode
@@ -60,6 +64,7 @@ import com.example.model.PendingImageAttachment
 import com.example.model.PortalCredential
 import com.example.model.QuizQuestion
 import com.example.model.QuizState
+import com.example.model.ResearchBundle
 import com.example.model.SavedImageItem
 import com.example.model.ScamAlertItem
 import com.example.model.SupabaseConfig
@@ -111,8 +116,12 @@ class JarvisViewModel(
     private val webAgent: JarvisWebAgent = JarvisWebAgent(),
     private val credentialVault: JarvisCredentialVault = JarvisCredentialVault(appContext),
     private val diagnosticsEngine: JarvisDiagnostics = JarvisDiagnostics(appContext, JarvisPermissionManager(appContext), speechManager),
+    val memoryManager: JarvisMemoryManager = JarvisMemoryManager.getInstance(appContext),
     private val isFirebaseOfflineMode: Boolean = false
 ) : ViewModel() {
+
+    val persistentMemories: StateFlow<List<JarvisMemoryItem>> = memoryManager.memories
+    val isAutoMemoryEnabled: StateFlow<Boolean> = memoryManager.isAutoCollectionEnabled
 
     val profileState: StateFlow<UiState<UserProfileMemory?>> =
         repository.observeProfileMemory(currentUserId)
@@ -2244,6 +2253,35 @@ class JarvisViewModel(
         }
     }
 
+    fun saveUserMemory(category: MemoryCategory, key: String, content: String) {
+        runCatching {
+            memoryManager.saveMemory(category, key, content, source = "user_manual")
+        }.onFailure { _errorBanner.value = it.localizedMessage }
+    }
+
+    fun updateUserMemory(id: String, category: MemoryCategory, key: String, content: String) {
+        val ok = memoryManager.updateMemory(id, category, key, content)
+        if (!ok) {
+            _errorBanner.value = "Failed to update memory. Check content and try again."
+        }
+    }
+
+    fun deleteUserMemory(id: String) {
+        memoryManager.deleteMemory(id)
+    }
+
+    fun clearAllUserMemories() {
+        memoryManager.clearAllMemories()
+    }
+
+    fun resetUserMemoriesToDefault() {
+        memoryManager.resetToDefaults()
+    }
+
+    fun setAutoMemoryEnabled(enabled: Boolean) {
+        memoryManager.setAutoCollectionEnabled(enabled)
+    }
+
     // --- UNIFIED CHAT & VOICE MESSAGE DISPATCHER ---
     fun sendUserMessage(rawInput: String, activity: Activity? = null) {
         vaultRepository.touchInteraction()
@@ -2634,43 +2672,62 @@ class JarvisViewModel(
         try {
             val lower = userText.lowercase()
             val urlMatch = Regex("(https?://\\S+|www\\.\\S+)").find(userText)?.value
+            val isAcademicQuery = JarvisResearchClassifier.needsStudyResearch(userText) ||
+                listOf("physics", "thermodynamics", "mechanics", "engineering", "algorithm", "study", "paper", "journal", "equation", "formula", "theory", "science")
+                    .any { lower.contains(it) }
+
             var pageTitle: String? = null
             var pageText = ""
 
-            val searchResults = if (lower.contains("weather")) {
+            val researchBundle: ResearchBundle = if (lower.contains("weather")) {
                 val weatherNow = webAgent.fetchGombeYolaWeather()
                 _gombeYolaWeather.value = weatherNow
                 vaultRepository.saveCachedWeather(weatherNow)
-                listOf(
-                    com.example.model.WebSearchResult(
-                        title = "Open-Meteo Live Weather (Gombe & Yola)",
-                        url = "https://open-meteo.com/",
-                        snippet = weatherNow
-                    )
-                ) + webAgent.searchWeb(userText)
+                val weatherResult = com.example.model.WebSearchResult(
+                    title = "Open-Meteo Live Weather (Gombe & Yola)",
+                    url = "https://open-meteo.com/",
+                    snippet = weatherNow,
+                    domain = "open-meteo.com",
+                    authorityTier = "Official / Reference"
+                )
+                val baseBundle = webAgent.researchTopic(userText, isAcademicFocus = false)
+                baseBundle.copy(
+                    searchResults = listOf(weatherResult) + baseBundle.searchResults
+                )
             } else if (urlMatch != null) {
-                val (t, p) = webAgent.fetchWebpageText(urlMatch)
-                pageTitle = t
-                pageText = p
-                webAgent.searchWeb(userText)
-            } else if (isDeepResearch) {
-                val (results, compiledText) = webAgent.deepResearch(userText)
-                pageTitle = "Multi-Source Research Synthesis"
-                pageText = compiledText
-                results
+                val directPage = webAgent.fetchWebpageDetails(urlMatch)
+                pageTitle = directPage.title
+                pageText = directPage.excerpt
+                val baseBundle = webAgent.researchTopic(userText, isAcademicFocus = isAcademicQuery)
+                baseBundle.copy(
+                    fetchedSources = (listOf(directPage) + baseBundle.fetchedSources).distinctBy { it.url },
+                    unavailableSources = if (!directPage.fetchSucceeded) {
+                        (listOf("${directPage.url} (${directPage.failureReason})") + baseBundle.unavailableSources).distinct()
+                    } else {
+                        baseBundle.unavailableSources
+                    }
+                )
             } else {
-                webAgent.searchWeb(userText)
+                webAgent.researchTopic(userText, isAcademicFocus = isAcademicQuery)
             }
+
+            val history = (messagesState.value as? UiState.Success)?.data.orEmpty()
+            val relevantMemories = memoryManager.retrieveRelevantMemories(userText, maxItems = 5)
+            val relevantMemoriesSummary = memoryManager.formatMemoriesForPrompt(relevantMemories)
 
             var latestReply = ""
             aiRepository.streamWebGroundedReply(
                 query = userText,
-                searchResults = searchResults,
+                searchResults = researchBundle.searchResults,
                 webpageTitle = pageTitle?.ifBlank { null },
                 webpageText = pageText.ifBlank { null },
                 memory = (profileState.value as? UiState.Success)?.data,
                 voiceStyle = settingsState.value.voiceStyle,
-                deepResearch = isDeepResearch
+                deepResearch = isDeepResearch || researchBundle.fetchedSources.any { it.fetchSucceeded },
+                recentMessages = history,
+                relevantMemoriesSummary = relevantMemoriesSummary,
+                researchBundle = researchBundle,
+                preferSupabaseBrain = true
             ).collect { partial ->
                 latestReply = partial
                 _streamingReply.value = partial
@@ -2679,10 +2736,11 @@ class JarvisViewModel(
             _streamingReply.value = null
             _isThinking.value = false
             if (latestReply.isNotBlank()) {
+                memoryManager.extractAndSaveMemories(userText, latestReply)
                 vaultRepository.logTimeline(
                     topic = if (isDeepResearch) "Deep Research: ${userText.take(55)}" else "Web Search: ${userText.take(60)}",
                     category = "Web Search",
-                    summary = "Searched online with ${searchResults.size} live source(s)"
+                    summary = "Researched online across ${researchBundle.searchResults.size} ranked source(s)"
                 )
                 repository.addMessage(MessageSender.JARVIS, latestReply, JarvisMode.SEARCH)
                 speakIfUnmuted(latestReply)
@@ -2756,6 +2814,10 @@ class JarvisViewModel(
             val generalSummary = vaultRepository.generalMemory.value.take(12).joinToString("\n") {
                 "- [${it.category}] ${it.summary}${if (it.appName.isNotBlank()) " (${it.appName})" else ""}"
             }
+            val relevantMemories = memoryManager.retrieveRelevantMemories(userText, maxItems = 6)
+            val relevantMemoriesSummary = memoryManager.formatMemoriesForPrompt(relevantMemories)
+            val earlierRecap = memoryManager.buildSummarizedConversationRecap(history)
+
             aiRepository.streamConversationalReply(
                 userMessage = userText,
                 mode = mode,
@@ -2768,7 +2830,9 @@ class JarvisViewModel(
                 voiceStyle = settingsState.value.voiceStyle,
                 recentTimeline = timelineState.value,
                 savedPdfs = pdfsState.value,
-                generalMemorySummary = generalSummary
+                generalMemorySummary = generalSummary,
+                relevantMemoriesSummary = relevantMemoriesSummary,
+                earlierConversationRecap = earlierRecap
             ).collect { partial ->
                 latestReply = partial
                 _streamingReply.value = partial
@@ -2781,6 +2845,7 @@ class JarvisViewModel(
                 if (dropJoke && jokeKey != null && memory != null) {
                     repository.recordJokeUsedToday(jokeKey, memory.jokesUsedToday, memory.lastJokeDate)
                 }
+                memoryManager.extractAndSaveMemories(userText, latestReply)
                 vaultRepository.logGeneralInteraction(
                     category = if (mode == JarvisMode.STUDY) "Study Q&A" else "Chat Q&A",
                     summary = "Q: ${userText.take(50)} -> ${latestReply.take(55)}",

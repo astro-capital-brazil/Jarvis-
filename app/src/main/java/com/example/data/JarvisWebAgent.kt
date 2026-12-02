@@ -1,25 +1,72 @@
 package com.example.data
 
 import android.util.Log
+import com.example.model.FetchedSourceContent
+import com.example.model.ResearchBundle
 import com.example.model.WebSearchResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "JarvisWebAgent"
 
-class JarvisWebAgent {
+class JarvisWebAgent(
+    private val client: OkHttpClient = defaultClient()
+) {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    companion object {
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+
+        private val ACADEMIC_DOMAINS = listOf(
+            ".edu", ".ac.", "arxiv.org", "scholar.google", "pubmed", "ncbi.nlm.nih.gov",
+            "nature.com", "science.org", "sciencedirect.com", "springer.com", "ieee.org",
+            "asme.org", "mit.edu", "stanford.edu", "nist.gov", "nasa.gov", "openstax.org",
+            "khanacademy.org", "libretexts.org", "openalex.org", "doi.org", "researchgate.net"
+        )
+
+        private val OFFICIAL_REFERENCE_DOMAINS = listOf(
+            ".gov", "who.int", "worldbank.org", "un.org", "wikipedia.org", "britannica.com",
+            "developer.android.com", "kotlinlang.org", "docs.python.org", "iso.org", "mau.edu.ng"
+        )
+
+        private val REPUTABLE_NEWS_TECH_DOMAINS = listOf(
+            "reuters.com", "apnews.com", "bbc.com", "bbc.co.uk", "aljazeera.com",
+            "arstechnica.com", "techcrunch.com", "github.com", "stackoverflow.com",
+            "engineeringtoolbox.com", "hyperphysics.phy-astr.gsu.edu"
+        )
+
+        fun extractDomain(rawUrl: String): String {
+            return runCatching {
+                val uri = URI(rawUrl)
+                uri.host?.removePrefix("www.")?.lowercase(Locale.ROOT).orEmpty()
+            }.getOrDefault("")
+        }
+
+        fun classifyAuthorityTier(domain: String): Pair<String, Int> {
+            val d = domain.lowercase(Locale.ROOT)
+            return when {
+                d.isBlank() -> "General" to 1
+                ACADEMIC_DOMAINS.any { d.contains(it) || d.endsWith(it) } -> "Academic / Scientific" to 4
+                OFFICIAL_REFERENCE_DOMAINS.any { d.contains(it) || d.endsWith(it) } -> "Official / Reference" to 3
+                REPUTABLE_NEWS_TECH_DOMAINS.any { d.contains(it) || d.endsWith(it) } -> "Reputable News / Tech" to 2
+                else -> "General Web" to 1
+            }
+        }
+    }
 
     suspend fun fetchGombeYolaWeather(): String = withContext(Dispatchers.IO) {
         val gombe = fetchSingleCityWeather(10.2897, 11.1673, "Gombe")
@@ -64,141 +111,404 @@ class JarvisWebAgent {
         else -> "Fair weather"
     }
 
-    suspend fun searchWeb(query: String): List<WebSearchResult> = withContext(Dispatchers.IO) {
-        val cleanQuery = query.trim()
-        if (cleanQuery.isBlank()) return@withContext emptyList()
-        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
-        val results = mutableListOf<WebSearchResult>()
+    suspend fun searchWeb(query: String, isAcademicFocus: Boolean = false): List<WebSearchResult> = withContext(Dispatchers.IO) {
+        val (results, _) = searchWebWithErrors(query, isAcademicFocus)
+        results
+    }
 
-        // 1. Query DuckDuckGo HTML search endpoint
+    private suspend fun searchWebWithErrors(
+        query: String,
+        isAcademicFocus: Boolean
+    ): Pair<List<WebSearchResult>, List<String>> = coroutineScope {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@coroutineScope emptyList<WebSearchResult>() to emptyList()
+        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+        val errors = mutableListOf<String>()
+
+        val ddgJob = async(Dispatchers.IO) {
+            fetchDuckDuckGoResults(encoded, errors)
+        }
+        val wikiJob = async(Dispatchers.IO) {
+            fetchWikipediaSearchResults(encoded, errors)
+        }
+        val openAlexJob = if (isAcademicFocus) {
+            async(Dispatchers.IO) {
+                fetchOpenAlexAcademicResults(encoded, errors)
+            }
+        } else {
+            null
+        }
+
+        val combined = mutableListOf<WebSearchResult>()
+        combined.addAll(ddgJob.await())
+        combined.addAll(wikiJob.await())
+        if (openAlexJob != null) {
+            combined.addAll(openAlexJob.await())
+        }
+
+        val ranked = combined
+            .filter { it.url.startsWith("http") && it.title.isNotBlank() }
+            .distinctBy { normalizeUrl(it.url) }
+            .sortedByDescending { classifyAuthorityTier(it.domain.ifBlank { extractDomain(it.url) }).second }
+            .take(8)
+
+        ranked to errors.distinct()
+    }
+
+    private fun fetchDuckDuckGoResults(encodedQuery: String, errors: MutableList<String>): List<WebSearchResult> {
+        val out = mutableListOf<WebSearchResult>()
         runCatching {
             val req = Request.Builder()
-                .url("https://html.duckduckgo.com/html/?q=$encoded")
+                .url("https://html.duckduckgo.com/html/?q=$encodedQuery")
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
                 .build()
             client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val html = resp.body?.string().orEmpty()
-                    val linkRegex = Regex(
-                        "<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>",
-                        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-                    )
-                    val snippetRegex = Regex(
-                        "<a[^>]*class=\"result__snippet\"[^>]*>(.*?)</a>",
-                        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-                    )
-                    val links = linkRegex.findAll(html).toList()
-                    val snippets = snippetRegex.findAll(html).toList()
-
-                    links.take(6).forEachIndexed { idx, match ->
-                        val rawUrl = match.groupValues[1]
-                        val resolvedUrl = resolveDuckDuckGoRedirect(rawUrl)
-                        val title = stripHtml(match.groupValues[2])
-                        val snippet = snippets.getOrNull(idx)?.let { stripHtml(it.groupValues[1]) }.orEmpty()
-                        if (title.isNotBlank() && resolvedUrl.startsWith("http")) {
-                            results.add(WebSearchResult(title = title, url = resolvedUrl, snippet = snippet))
-                        }
-                    }
+                if (!resp.isSuccessful) {
+                    errors.add("Web search engine returned HTTP ${resp.code}")
+                    return out
                 }
-            }
-        }.onFailure { Log.w(TAG, "DDG search failed", it) }
+                val html = resp.body?.string().orEmpty()
+                val linkRegex = Regex(
+                    "<a[^>]*class=\"[^\"]*result__a[^\"]*\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>",
+                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+                )
+                val snippetRegex = Regex(
+                    "<(?:a|div)[^>]*class=\"[^\"]*result__snippet[^\"]*\"[^>]*>(.*?)</(?:a|div)>",
+                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+                )
+                val links = linkRegex.findAll(html).toList()
+                val snippets = snippetRegex.findAll(html).toList()
 
-        // 2. Also query Wikipedia REST summary for encyclopedic / science topics if sparse
-        if (results.size < 2) {
-            runCatching {
-                val wikiQuery = URLEncoder.encode(cleanQuery.replace(" ", "_"), "UTF-8")
-                val req = Request.Builder()
-                    .url("https://en.wikipedia.org/api/rest_v1/page/summary/$wikiQuery")
-                    .header("User-Agent", "JarvisAndroidAgent/1.0")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val json = JSONObject(resp.body?.string().orEmpty())
-                        val title = json.optString("title")
-                        val extract = json.optString("extract")
-                        val pageUrl = json.optJSONObject("content_urls")
-                            ?.optJSONObject("desktop")
-                            ?.optString("page")
-                            .orEmpty()
-                        if (title.isNotBlank() && extract.isNotBlank()) {
-                            results.add(
-                                WebSearchResult(
-                                    title = "$title — Wikipedia",
-                                    url = pageUrl.ifBlank { "https://en.wikipedia.org/wiki/$wikiQuery" },
-                                    snippet = extract.take(400)
-                                )
+                links.take(6).forEachIndexed { idx, match ->
+                    val resolvedUrl = resolveDuckDuckGoRedirect(match.groupValues[1])
+                    val title = stripHtml(match.groupValues[2])
+                    val snippet = snippets.getOrNull(idx)?.let { stripHtml(it.groupValues[1]) }.orEmpty()
+                    if (title.isNotBlank() && resolvedUrl.startsWith("http")) {
+                        val domain = extractDomain(resolvedUrl)
+                        val (tier, _) = classifyAuthorityTier(domain)
+                        out.add(
+                            WebSearchResult(
+                                title = title,
+                                url = resolvedUrl,
+                                snippet = snippet,
+                                domain = domain,
+                                authorityTier = tier
                             )
-                        }
+                        )
                     }
                 }
             }
+        }.onFailure {
+            Log.w(TAG, "DDG search failed", it)
+            errors.add("Web search unreachable (${it.javaClass.simpleName})")
         }
+        return out
+    }
 
-        // 3. Add a direct Google / YouTube link when relevant
-        if (cleanQuery.contains("youtube", true) || cleanQuery.contains("video", true) || cleanQuery.contains("explain", true)) {
-            results.add(
-                WebSearchResult(
-                    title = "YouTube Video Tutorials: $cleanQuery",
-                    url = "https://www.youtube.com/results?search_query=$encoded",
-                    snippet = "Direct YouTube search results for video explanations on $cleanQuery."
-                )
-            )
-        } else if (results.isEmpty()) {
-            results.add(
-                WebSearchResult(
-                    title = "Google Search: $cleanQuery",
-                    url = "https://www.google.com/search?q=$encoded",
-                    snippet = "Direct web search link for $cleanQuery."
-                )
-            )
+    private fun fetchWikipediaSearchResults(encodedQuery: String, errors: MutableList<String>): List<WebSearchResult> {
+        val out = mutableListOf<WebSearchResult>()
+        runCatching {
+            val url = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encodedQuery&srlimit=3&utf8=1&format=json"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "JarvisAndroidAgent/1.0 (AcademicResearch)")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    errors.add("Wikipedia index returned HTTP ${resp.code}")
+                    return out
+                }
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val arr = json.optJSONObject("query")?.optJSONArray("search") ?: return out
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    val snippet = stripHtml(obj.optString("snippet"))
+                    val timestamp = obj.optString("timestamp").take(10)
+                    if (title.isNotBlank()) {
+                        val slug = URLEncoder.encode(title.replace(" ", "_"), "UTF-8")
+                        out.add(
+                            WebSearchResult(
+                                title = "$title — Wikipedia",
+                                url = "https://en.wikipedia.org/wiki/$slug",
+                                snippet = snippet.take(400),
+                                publishedDate = timestamp,
+                                domain = "en.wikipedia.org",
+                                authorityTier = "Official / Reference"
+                            )
+                        )
+                    }
+                }
+            }
+        }.onFailure {
+            Log.w(TAG, "Wikipedia search failed", it)
+            errors.add("Wikipedia lookup failed (${it.javaClass.simpleName})")
         }
+        return out
+    }
 
-        results.distinctBy { it.url }
+    private fun fetchOpenAlexAcademicResults(encodedQuery: String, errors: MutableList<String>): List<WebSearchResult> {
+        val out = mutableListOf<WebSearchResult>()
+        runCatching {
+            val url = "https://api.openalex.org/works?search=$encodedQuery&per-page=3&select=id,title,publication_year,doi,primary_location"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "JarvisAndroidAgent/1.0 (AcademicResearch)")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    errors.add("Academic paper index returned HTTP ${resp.code}")
+                    return out
+                }
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val resultsArr = json.optJSONArray("results") ?: return out
+                for (i in 0 until resultsArr.length()) {
+                    val work = resultsArr.optJSONObject(i) ?: continue
+                    val title = work.optString("title").trim()
+                    val year = work.optInt("publication_year", 0)
+                    val doi = work.optString("doi").trim()
+                    val landingUrl = work.optJSONObject("primary_location")
+                        ?.optString("landing_page_url")
+                        ?.trim()
+                        .orEmpty()
+                    val openAlexId = work.optString("id").trim()
+                    val bestUrl = landingUrl.ifBlank { doi }.ifBlank { openAlexId }
+                    val sourceName = work.optJSONObject("primary_location")
+                        ?.optJSONObject("source")
+                        ?.optString("display_name")
+                        ?.trim()
+                        .orEmpty()
+
+                    if (title.isNotBlank() && bestUrl.startsWith("http")) {
+                        val domain = extractDomain(bestUrl)
+                        val venuePart = if (sourceName.isNotBlank()) "Published in $sourceName. " else ""
+                        val yearPart = if (year > 0) "Year: $year. " else ""
+                        out.add(
+                            WebSearchResult(
+                                title = title,
+                                url = bestUrl,
+                                snippet = "${venuePart}${yearPart}Peer-reviewed / academic work indexed by OpenAlex.",
+                                publishedDate = if (year > 0) year.toString() else "",
+                                domain = domain.ifBlank { "openalex.org" },
+                                authorityTier = "Academic / Scientific"
+                            )
+                        )
+                    }
+                }
+            }
+        }.onFailure {
+            Log.w(TAG, "OpenAlex search failed", it)
+            errors.add("Academic index unreachable (${it.javaClass.simpleName})")
+        }
+        return out
     }
 
     /**
-     * Performs multi-source live internet research: runs web search + fetches full readable text
-     * from up to 2 top non-video/non-search articles so JARVIS can deliver ChatGPT-depth answers.
+     * Performs multi-source live internet research:
+     * 1. Queries search engines (+ Wikipedia & OpenAlex for academic queries)
+     * 2. Ranks and deduplicates authoritative sources across distinct domains
+     * 3. Fetches readable article text & publication dates in parallel
+     * 4. Records any failed/unavailable pages gracefully without fabricating URLs
      */
-    suspend fun deepResearch(query: String): Pair<List<WebSearchResult>, String> = withContext(Dispatchers.IO) {
-        val searchResults = searchWeb(query)
-        val candidates = searchResults.filter { res ->
-            val u = res.url.lowercase()
-            !u.contains("youtube.com") && !u.contains("youtu.be") && !u.contains("google.com/search")
-        }.take(2)
+    suspend fun researchTopic(
+        query: String,
+        isAcademicFocus: Boolean = false
+    ): ResearchBundle = withContext(Dispatchers.IO) {
+        val (searchResults, searchErrors) = searchWebWithErrors(query, isAcademicFocus)
+        val candidates = selectDiverseAuthoritativeCandidates(searchResults, maxCount = 3)
 
-        val compiled = StringBuilder()
-        for ((index, result) in candidates.withIndex()) {
-            val (pageTitle, pageBody) = fetchWebpageText(result.url)
-            if (pageBody.isNotBlank()) {
-                compiled.append("--- SOURCE ${index + 1}: $pageTitle (${result.url}) ---\n")
-                compiled.append(pageBody.take(2800)).append("\n\n")
-            }
+        val fetchedSources = coroutineScope {
+            candidates.map { candidate ->
+                async(Dispatchers.IO) {
+                    fetchWebpageDetails(
+                        rawUrl = candidate.url,
+                        fallbackTitle = candidate.title,
+                        fallbackDate = candidate.publishedDate,
+                        authorityTier = candidate.authorityTier
+                    )
+                }
+            }.awaitAll()
         }
-        searchResults to compiled.toString().trim()
+
+        val unavailable = fetchedSources
+            .filter { !it.fetchSucceeded }
+            .map { "${it.url} (${it.failureReason.ifBlank { "unavailable" }})" }
+
+        ResearchBundle(
+            query = query,
+            searchResults = searchResults,
+            fetchedSources = fetchedSources,
+            unavailableSources = unavailable,
+            isAcademicFocus = isAcademicFocus,
+            searchErrors = searchErrors
+        )
     }
 
-    suspend fun fetchWebpageText(rawUrl: String): Pair<String, String> = withContext(Dispatchers.IO) {
+    /**
+     * Backwards-compatible wrapper used by existing callers.
+     */
+    suspend fun deepResearch(query: String): Pair<List<WebSearchResult>, String> = withContext(Dispatchers.IO) {
+        val bundle = researchTopic(query, isAcademicFocus = false)
+        val compiled = bundle.fetchedSources
+            .filter { it.fetchSucceeded && it.excerpt.isNotBlank() }
+            .mapIndexed { idx, src ->
+                val dateSuffix = if (src.publishedDate.isNotBlank()) " | Published: ${src.publishedDate}" else ""
+                "--- SOURCE ${idx + 1} [${src.authorityTier}$dateSuffix]: ${src.title} (${src.url}) ---\n${src.excerpt.take(2600)}"
+            }
+            .joinToString("\n\n")
+        bundle.searchResults to compiled
+    }
+
+    suspend fun fetchWebpageDetails(
+        rawUrl: String,
+        fallbackTitle: String = "",
+        fallbackDate: String = "",
+        authorityTier: String = ""
+    ): FetchedSourceContent = withContext(Dispatchers.IO) {
         val url = if (rawUrl.startsWith("http")) rawUrl else "https://$rawUrl"
-        runCatching {
+        val domain = extractDomain(url)
+        val tier = authorityTier.ifBlank { classifyAuthorityTier(domain).first }
+
+        try {
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
                 .build()
             client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext FetchedSourceContent(
+                        title = fallbackTitle.ifBlank { url },
+                        url = url,
+                        domain = domain,
+                        publishedDate = fallbackDate,
+                        authorityTier = tier,
+                        excerpt = "",
+                        fetchSucceeded = false,
+                        failureReason = "HTTP ${resp.code}"
+                    )
+                }
+                val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+                if (contentType.isNotBlank() && !contentType.contains("text") && !contentType.contains("json") && !contentType.contains("xml")) {
+                    return@withContext FetchedSourceContent(
+                        title = fallbackTitle.ifBlank { url },
+                        url = url,
+                        domain = domain,
+                        publishedDate = fallbackDate,
+                        authorityTier = tier,
+                        excerpt = "",
+                        fetchSucceeded = false,
+                        failureReason = "Non-text content ($contentType)"
+                    )
+                }
+
                 val html = resp.body?.string().orEmpty()
                 val titleMatch = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(html)
-                val title = titleMatch?.let { stripHtml(it.groupValues[1]) }.orEmpty().ifBlank { url }
-                val cleaned = html
-                    .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-                    .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-                    .let { stripHtml(it) }
-                    .take(6000)
-                title to cleaned
+                val title = titleMatch?.let { stripHtml(it.groupValues[1]) }?.takeIf { it.isNotBlank() }
+                    ?: fallbackTitle.ifBlank { url }
+                val pubDate = extractPublicationDate(html).ifBlank { fallbackDate }
+                val cleaned = extractReadableText(html).take(4500)
+
+                if (cleaned.length < 40) {
+                    FetchedSourceContent(
+                        title = title,
+                        url = url,
+                        domain = domain,
+                        publishedDate = pubDate,
+                        authorityTier = tier,
+                        excerpt = "",
+                        fetchSucceeded = false,
+                        failureReason = "Page returned minimal readable text (possibly JS-gated)"
+                    )
+                } else {
+                    FetchedSourceContent(
+                        title = title,
+                        url = url,
+                        domain = domain,
+                        publishedDate = pubDate,
+                        authorityTier = tier,
+                        excerpt = cleaned,
+                        fetchSucceeded = true
+                    )
+                }
             }
-        }.getOrElse {
-            url to ""
+        } catch (e: Exception) {
+            Log.w(TAG, "Webpage fetch failed for $url", e)
+            FetchedSourceContent(
+                title = fallbackTitle.ifBlank { url },
+                url = url,
+                domain = domain,
+                publishedDate = fallbackDate,
+                authorityTier = tier,
+                excerpt = "",
+                fetchSucceeded = false,
+                failureReason = e.javaClass.simpleName
+            )
         }
+    }
+
+    suspend fun fetchWebpageText(rawUrl: String): Pair<String, String> = withContext(Dispatchers.IO) {
+        val details = fetchWebpageDetails(rawUrl)
+        details.title to details.excerpt
+    }
+
+    private fun selectDiverseAuthoritativeCandidates(
+        results: List<WebSearchResult>,
+        maxCount: Int
+    ): List<WebSearchResult> {
+        val eligible = results.filter { res ->
+            val u = res.url.lowercase(Locale.ROOT)
+            !u.contains("youtube.com") && !u.contains("youtu.be") &&
+                !u.contains("google.com/search") && !u.endsWith(".pdf")
+        }
+        val chosen = mutableListOf<WebSearchResult>()
+        val usedDomains = mutableSetOf<String>()
+        for (item in eligible) {
+            val dom = item.domain.ifBlank { extractDomain(item.url) }
+            if (dom !in usedDomains) {
+                chosen.add(item)
+                usedDomains.add(dom)
+                if (chosen.size >= maxCount) return chosen
+            }
+        }
+        for (item in eligible) {
+            if (chosen.none { it.url == item.url }) {
+                chosen.add(item)
+                if (chosen.size >= maxCount) break
+            }
+        }
+        return chosen
+    }
+
+    private fun extractPublicationDate(html: String): String {
+        val patterns = listOf(
+            Regex("""<meta[^>]+property=["']article:published_time["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+property=["']article:published_time["']""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+name=["'](?:pubdate|publishdate|date|dc\.date\.issued|citation_publication_date)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex(""""datePublished"\s*:\s*"([^"]+)""""),
+            Regex("""<time[^>]+datetime=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        )
+        for (pattern in patterns) {
+            val raw = pattern.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val normalized = Regex("""\d{4}-\d{2}-\d{2}|\d{4}""").find(raw)?.value.orEmpty()
+            if (normalized.isNotBlank()) return normalized
+        }
+        return ""
+    }
+
+    private fun extractReadableText(html: String): String {
+        val stripped = html
+            .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<noscript[^>]*>.*?</noscript>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<nav[^>]*>.*?</nav>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<footer[^>]*>.*?</footer>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<aside[^>]*>.*?</aside>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<svg[^>]*>.*?</svg>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+        return stripHtml(stripped)
+    }
+
+    private fun normalizeUrl(url: String): String {
+        return url.trim().trimEnd('/').lowercase(Locale.ROOT)
     }
 
     private fun resolveDuckDuckGoRedirect(rawHref: String): String {

@@ -218,6 +218,8 @@ fun JarvisScreen(
     val systemConsciousness by viewModel.systemConsciousness.collectAsStateWithLifecycle()
     val autopilotLogs by viewModel.autopilotLogs.collectAsStateWithLifecycle()
     val isGeneratingImage by viewModel.isGeneratingImage.collectAsStateWithLifecycle()
+    val persistentMemories by viewModel.persistentMemories.collectAsStateWithLifecycle()
+    val isAutoMemoryEnabled by viewModel.isAutoMemoryEnabled.collectAsStateWithLifecycle()
 
     val learnRoute by viewModel.learnRouteState.collectAsStateWithLifecycle()
     val activeStudySession by viewModel.activeStudySessionState.collectAsStateWithLifecycle()
@@ -616,6 +618,14 @@ fun JarvisScreen(
                         notes = notes,
                         images = images,
                         supabaseConfig = supabaseConfig,
+                        persistentMemories = persistentMemories,
+                        isAutoMemoryEnabled = isAutoMemoryEnabled,
+                        onSaveMemory = { cat, key, content -> viewModel.saveUserMemory(cat, key, content) },
+                        onUpdateMemory = { id, cat, key, content -> viewModel.updateUserMemory(id, cat, key, content) },
+                        onDeleteMemory = { id -> viewModel.deleteUserMemory(id) },
+                        onClearAllMemories = { viewModel.clearAllUserMemories() },
+                        onResetMemoriesToDefault = { viewModel.resetUserMemoriesToDefault() },
+                        onToggleAutoMemory = { viewModel.setAutoMemoryEnabled(it) },
                         onSaveSupabaseConfig = { url, key -> viewModel.saveSupabaseCredentials(url, key) },
                         onTestSupabaseConnection = { url, key, cb -> viewModel.testSupabaseConnection(url, key, cb) },
                         onSyncNow = { viewModel.triggerSupabaseSync() },

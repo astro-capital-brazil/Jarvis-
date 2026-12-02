@@ -4,8 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import com.example.data.JarvisAiRepository
+import com.example.data.JarvisMemoryManager
 import com.example.data.JarvisPdfManager
+import com.example.data.JarvisPromptEngine
 import com.example.data.JarvisVaultRepository
+import com.example.data.JarvisWebAgent
 import com.example.data.LearnV2Repository
 import com.example.hardware.PhoneControlManager
 import com.example.model.AssessmentType
@@ -40,9 +43,11 @@ class LearnV2Coordinator(
     private val pdfManager: JarvisPdfManager,
     private val aiRepository: JarvisAiRepository,
     private val phoneControlManager: PhoneControlManager,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val webAgent: JarvisWebAgent = JarvisWebAgent()
 ) {
     val repository = LearnV2Repository(appContext)
+    val memoryManager: JarvisMemoryManager = JarvisMemoryManager.getInstance(appContext)
 
     private val _learnRoute = MutableStateFlow(LearnRoute.HOME)
     val learnRoute: StateFlow<LearnRoute> = _learnRoute.asStateFlow()
@@ -269,10 +274,30 @@ class LearnV2Coordinator(
             val isOnline = !vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected()
             if (isOnline) {
                 _isStudyThinking.value = true
-                _studyStreamingReply.value = ""
+                val shouldResearch = JarvisResearchClassifier.needsStudyResearch(text) ||
+                    JarvisResearchClassifier.needsOnlineResearch(text)
+                _studyStreamingReply.value = if (shouldResearch) {
+                    "Researching academic & engineering references..."
+                } else {
+                    ""
+                }
                 val pageBitmaps = attachedPdf?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
                     pdfManager.renderDistributedPdfPages(path, maxPages = 4)
                 }.orEmpty()
+                val relevantMemories = memoryManager.retrieveRelevantMemories(text, maxItems = 4)
+                val relevantMemoriesFormatted = memoryManager.formatMemoriesForPrompt(relevantMemories)
+                val researchContext = if (shouldResearch) {
+                    runCatching {
+                        val bundle = webAgent.researchTopic(text, isAcademicFocus = true)
+                        if (bundle.hasVerifiedData || bundle.unavailableSources.isNotEmpty() || bundle.searchErrors.isNotEmpty()) {
+                            JarvisPromptEngine.formatResearchBundleForPrompt(bundle)
+                        } else {
+                            ""
+                        }
+                    }.getOrDefault("")
+                } else {
+                    ""
+                }
                 val sb = StringBuilder()
                 runCatching {
                     aiRepository.streamStudyV2Reply(
@@ -282,7 +307,9 @@ class LearnV2Coordinator(
                         pageBitmaps = pageBitmaps,
                         history = session.messages,
                         attachedImage = attachedBitmap,
-                        awaitingUnderstandConfirm = session.awaitingUnderstandConfirm
+                        awaitingUnderstandConfirm = session.awaitingUnderstandConfirm,
+                        relevantMemoriesSummary = relevantMemoriesFormatted,
+                        researchContext = researchContext
                     ).collect { partial ->
                         sb.clear()
                         sb.append(partial)
@@ -293,6 +320,7 @@ class LearnV2Coordinator(
                 _isStudyThinking.value = false
                 val aiText = sb.toString().trim()
                 if (aiText.isNotBlank()) {
+                    memoryManager.extractAndSaveMemories(text, aiText)
                     val lower = text.lowercase()
                     val advancedIdx = if (session.awaitingUnderstandConfirm &&
                         (lower == "yes" || lower.contains("understand") || lower.contains("got it") || lower == "ok")

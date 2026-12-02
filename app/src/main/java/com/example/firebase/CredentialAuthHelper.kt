@@ -37,6 +37,21 @@ private const val AUTH_PREFS = "jarvis_auth_session_prefs"
 private const val KEY_LAST_EMAIL = "last_signed_in_email"
 private const val KEY_LAST_UID = "last_signed_in_uid"
 private const val KEY_WAS_SIGNED_IN = "was_explicitly_signed_in"
+const val DEFAULT_FALLBACK_WEB_CLIENT_ID = "197050621612-muje44ejf1s4svevndqp51gsffdge9m4.apps.googleusercontent.com"
+
+/**
+ * Safely resolves the OAuth Web Client ID for Google Sign-In.
+ * Tries the generated R.string resource first; if omitted in headless CI builds,
+ * gracefully falls back to DEFAULT_FALLBACK_WEB_CLIENT_ID.
+ */
+fun resolveWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    if (resId != 0) {
+        val resolved = runCatching { context.getString(resId) }.getOrNull()
+        if (!resolved.isNullOrBlank()) return resolved
+    }
+    return DEFAULT_FALLBACK_WEB_CLIENT_ID
+}
 
 /**
  * Unwraps ContextWrappers (such as Compose Dialog ContextThemeWrappers) to locate the host Activity.
@@ -120,9 +135,7 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveWebClientId(context) ?: run {
         onUnauthenticated()
         return
     }
@@ -224,9 +237,7 @@ fun onGoogleSignInClicked(
         onAuthError("${JarvisApplication.FIREBASE_DISABLED_WARN}. Please continue in Offline Mode.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveWebClientId(context) ?: run {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
     }

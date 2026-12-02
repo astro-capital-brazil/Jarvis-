@@ -16,6 +16,7 @@ import com.example.model.TimetableEntry
 import com.example.model.UserProfileMemory
 import com.example.model.VoiceStyle
 import com.example.model.WebSearchResult
+import com.example.model.ResearchBundle
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.AspectRatio
@@ -157,7 +158,10 @@ class JarvisAiRepository(
         voiceStyle: VoiceStyle = VoiceStyle.ENGLISH,
         recentTimeline: List<TimelineEntry> = emptyList(),
         savedPdfs: List<PdfVaultItem> = emptyList(),
-        generalMemorySummary: String = ""
+        generalMemorySummary: String = "",
+        relevantMemoriesSummary: String = "",
+        earlierConversationRecap: String = "",
+        preferSupabaseBrain: Boolean = false
     ): Flow<String> = flow {
         val systemInstruction = JarvisPromptEngine.buildChatSystemInstruction(
             mode = mode,
@@ -169,10 +173,28 @@ class JarvisAiRepository(
             voiceStyle = voiceStyle,
             recentTimeline = recentTimeline,
             savedPdfs = savedPdfs,
-            generalMemorySummary = generalMemorySummary
+            generalMemorySummary = generalMemorySummary,
+            relevantMemoriesSummary = relevantMemoriesSummary,
+            earlierConversationRecap = earlierConversationRecap
         )
 
         val historyTurns = JarvisPromptEngine.buildChatHistoryTurns(recentMessages, userMessage)
+        if (preferSupabaseBrain && supabaseAiClient?.isConfigured() == true) {
+            val supaReply = runCatching {
+                supabaseAiClient.requestStudyChatCompletion(
+                    systemPrompt = systemInstruction,
+                    history = historyTurns,
+                    userMessage = userMessage,
+                    mode = "chat"
+                )
+            }.getOrNull()
+            if (supaReply != null && supaReply.text.isNotBlank()) {
+                _activeStudyBrainLabel.value = supaReply.providerLabel
+                emit(supaReply.text)
+                return@flow
+            }
+        }
+
         val geminiHistory = toGeminiHistory(historyTurns)
         val chatModel = buildTextModelWithSystem(systemInstruction)
         val chat = chatModel.startChat(history = geminiHistory)
@@ -238,7 +260,11 @@ class JarvisAiRepository(
         webpageText: String?,
         memory: UserProfileMemory?,
         voiceStyle: VoiceStyle,
-        deepResearch: Boolean = false
+        deepResearch: Boolean = false,
+        recentMessages: List<ChatMessageRecord> = emptyList(),
+        relevantMemoriesSummary: String = "",
+        researchBundle: ResearchBundle? = null,
+        preferSupabaseBrain: Boolean = true
     ): Flow<String> = flow {
         val (systemInstruction, userPayload) = JarvisPromptEngine.buildWebGroundedPrompt(
             query = query,
@@ -246,10 +272,37 @@ class JarvisAiRepository(
             webpageTitle = webpageTitle,
             webpageText = webpageText,
             voiceStyle = voiceStyle,
-            deepResearch = deepResearch
+            deepResearch = deepResearch,
+            researchBundle = researchBundle,
+            relevantMemoriesSummary = relevantMemoriesSummary
         )
+        val historyTurns = JarvisPromptEngine.buildChatHistoryTurns(recentMessages, query)
+
+        // Provider-independent execution: share research results, memories, and history across
+        // Supabase-hosted Groq / OpenRouter / OpenAI and fall back seamlessly to Gemini.
+        if (preferSupabaseBrain && supabaseAiClient?.isConfigured() == true) {
+            val supaReply = runCatching {
+                supabaseAiClient.requestStudyChatCompletion(
+                    systemPrompt = systemInstruction,
+                    history = historyTurns,
+                    userMessage = userPayload,
+                    mode = "research"
+                )
+            }.getOrNull()
+            if (supaReply != null && supaReply.text.isNotBlank()) {
+                _activeStudyBrainLabel.value = supaReply.providerLabel
+                emit(supaReply.text)
+                return@flow
+            }
+        }
+
         val groundedModel = buildTextModelWithSystem(systemInstruction)
-        collectStreamText(groundedModel.generateContentStream(userPayload)) { emit(it) }
+        if (historyTurns.isNotEmpty()) {
+            val chat = groundedModel.startChat(history = toGeminiHistory(historyTurns))
+            collectStreamText(chat.sendMessageStream(userPayload)) { emit(it) }
+        } else {
+            collectStreamText(groundedModel.generateContentStream(userPayload)) { emit(it) }
+        }
     }
 
     suspend fun generateAssignmentText(
@@ -377,13 +430,17 @@ class JarvisAiRepository(
         pageBitmaps: List<Pair<Int, Bitmap>>,
         history: List<StudyMessage>,
         attachedImage: Bitmap? = null,
-        awaitingUnderstandConfirm: Boolean = false
+        awaitingUnderstandConfirm: Boolean = false,
+        relevantMemoriesSummary: String = "",
+        researchContext: String = ""
     ): Flow<String> = flow {
         val systemInstruction = JarvisPromptEngine.buildStudySystemPrompt(
             persona = persona,
             pdfItem = pdfItem,
             awaitingUnderstandConfirm = awaitingUnderstandConfirm,
-            voiceStyle = VoiceStyle.ENGLISH
+            voiceStyle = VoiceStyle.ENGLISH,
+            relevantMemoriesSummary = relevantMemoriesSummary,
+            researchContext = researchContext
         )
         val historyTurns = JarvisPromptEngine.buildStudyHistoryTurns(history, userMessage)
 

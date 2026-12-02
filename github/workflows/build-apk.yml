@@ -9,6 +9,60 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+      - name: Setup Google Services Config
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "Creating fallback google-services.json for CI..."
+            cat << 'EOF' > app/google-services.json
+{
+  "project_info": {
+    "project_number": "197050621612",
+    "project_id": "gen-lang-client-0719298172",
+    "storage_bucket": "gen-lang-client-0719298172.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:197050621612:android:bf81ef7249779cf2480909",
+        "android_client_info": {
+          "package_name": "com.aistudio.jarvis.zrkqvx"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "197050621612-2tgckjdaigjotv9rg1md6614u48hldsq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.jarvis.zrkqvx",
+            "certificate_hash": "412ca4c02df1b2da608453ac1635e8145caebf4c"
+          }
+        },
+        {
+          "client_id": "197050621612-muje44ejf1s4svevndqp51gsffdge9m4.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBr2DJxhO1v00dxqOvpnWzbuL8k7MRFmTo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "197050621612-muje44ejf1s4svevndqp51gsffdge9m4.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
+EOF
+          fi
       - run: chmod +x gradlew
       - run: ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4

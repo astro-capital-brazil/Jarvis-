@@ -300,8 +300,34 @@ data class DiagnosticReport(
 data class WebSearchResult(
     val title: String,
     val url: String,
-    val snippet: String
+    val snippet: String,
+    val publishedDate: String = "",
+    val domain: String = "",
+    val authorityTier: String = "General"
 )
+
+data class FetchedSourceContent(
+    val title: String,
+    val url: String,
+    val domain: String,
+    val publishedDate: String,
+    val authorityTier: String,
+    val excerpt: String,
+    val fetchSucceeded: Boolean,
+    val failureReason: String = ""
+)
+
+data class ResearchBundle(
+    val query: String,
+    val searchResults: List<WebSearchResult>,
+    val fetchedSources: List<FetchedSourceContent>,
+    val unavailableSources: List<String> = emptyList(),
+    val isAcademicFocus: Boolean = false,
+    val searchErrors: List<String> = emptyList()
+) {
+    val hasVerifiedData: Boolean
+        get() = searchResults.isNotEmpty() || fetchedSources.any { it.fetchSucceeded }
+}
 
 data class QuizQuestion(
     val id: String = "",
@@ -422,3 +448,38 @@ data class GeneralInteractionRecord(
     val targetName: String = "",
     val timestampMillis: Long = System.currentTimeMillis()
 )
+
+enum class MemoryCategory(val id: String, val displayName: String, val iconName: String) {
+    USER_PREFERENCES("user_preferences", "User Preferences", "Tune"),
+    PERSONAL_CONTEXT("personal_context", "Personal Context", "Person"),
+    EDUCATION_LEARNING("education_learning", "Education & Learning", "School"),
+    PROJECTS("projects", "Projects", "Folder"),
+    RELATIONSHIPS("relationships", "People & Relationships", "Group"),
+    GOALS_PLANS("goals_plans", "Goals & Plans", "Flag"),
+    TECHNICAL_CONFIG("technical_config", "Technical Configurations", "Settings"),
+    ONGOING_TASKS("ongoing_tasks", "Ongoing Tasks", "Assignment");
+
+    companion object {
+        fun fromId(id: String?): MemoryCategory {
+            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: PERSONAL_CONTEXT
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class JarvisMemoryItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val categoryId: String = MemoryCategory.PERSONAL_CONTEXT.id,
+    val key: String = "",
+    val content: String = "",
+    val confidence: Float = 1.0f,
+    val source: String = "conversation",
+    val isAutoCollected: Boolean = true,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+) {
+    val category: MemoryCategory
+        get() = MemoryCategory.fromId(categoryId)
+}

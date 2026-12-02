@@ -876,15 +876,18 @@ class JarvisBackgroundService : Service() {
             val sb = StringBuilder()
             runCatching {
                 if (needsOnline) {
-                    val results = webAgent.searchWeb(commandRaw)
+                    val isAcademic = com.example.viewmodel.JarvisResearchClassifier.needsStudyResearch(commandRaw)
+                    val bundle = webAgent.researchTopic(commandRaw, isAcademicFocus = isAcademic)
                     aiRepository.streamWebGroundedReply(
                         query = commandRaw,
-                        searchResults = results,
-                        webpageTitle = null,
-                        webpageText = null,
+                        searchResults = bundle.searchResults,
+                        webpageTitle = bundle.fetchedSources.firstOrNull { it.fetchSucceeded }?.title,
+                        webpageText = bundle.fetchedSources.firstOrNull { it.fetchSucceeded }?.excerpt,
                         memory = UserProfileMemory(),
                         voiceStyle = settings.voiceStyle,
-                        deepResearch = true
+                        deepResearch = true,
+                        researchBundle = bundle,
+                        preferSupabaseBrain = true
                     ).collect { latest ->
                         sb.clear()
                         sb.append(latest)
