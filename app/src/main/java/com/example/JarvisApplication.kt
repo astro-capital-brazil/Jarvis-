@@ -69,13 +69,13 @@ class JarvisApplication : Application() {
                 }
                 val options = runCatching {
                     com.google.firebase.FirebaseOptions.fromResource(appContext)
-                }.getOrNull()
-                if (options == null) {
-                    isFirebaseInitialized = false
-                    firebaseInitError = FIREBASE_DISABLED_WARN
-                    Log.w(TAG, FIREBASE_DISABLED_WARN)
-                    return false
-                }
+                }.getOrNull() ?: com.google.firebase.FirebaseOptions.Builder()
+                    .setProjectId("gen-lang-client-0719298172")
+                    .setApplicationId("1:197050621612:android:bf81ef7249779cf2480909")
+                    .setApiKey("AIzaSyBr2DJxhO1v00dxqOvpnWzbuL8k7MRFmTo")
+                    .setStorageBucket("gen-lang-client-0719298172.firebaseapp.com")
+                    .build()
+
                 val app = FirebaseApp.initializeApp(appContext, options)
                 val ready = app != null && FirebaseApp.getApps(appContext).isNotEmpty()
                 isFirebaseInitialized = ready
