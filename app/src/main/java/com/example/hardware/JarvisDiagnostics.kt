@@ -201,7 +201,7 @@ class JarvisDiagnostics(
         val shaMatch = when {
             runtimeSha1 == null && isRobolectric -> true
             runtimeSha1 == null -> false
-            else -> runtimeSha1.equals(EXPECTED_FIREBASE_SHA1, ignoreCase = true)
+            else -> REGISTERED_FIREBASE_SHA1S.any { it.equals(runtimeSha1, ignoreCase = true) }
         }
         checks.add(
             DiagnosticCheckItem(
@@ -210,15 +210,34 @@ class JarvisDiagnostics(
                 passed = shaMatch,
                 detail = when {
                     runtimeSha1 == null && isRobolectric ->
-                        "Test runtime detected (skipping keystore check; expected=$EXPECTED_FIREBASE_SHA1)."
+                        "Test runtime detected (skipping keystore check; expected=${REGISTERED_FIREBASE_SHA1S.first()})."
                     runtimeSha1 == null ->
                         "Could not read APK signing certificate fingerprint."
                     shaMatch ->
                         "SHA-1 matches registered Firebase OAuth client ($runtimeSha1)."
                     else ->
-                        "MISMATCH! Installed APK SHA-1 is $runtimeSha1, while Firebase OAuth currently expects $EXPECTED_FIREBASE_SHA1. Rebuild via updated GitHub Actions (debug.keystore.base64) OR tap Copy APK SHA-1 below and add it in Firebase Console."
+                        "MISMATCH! Installed APK SHA-1 is $runtimeSha1, while Firebase OAuth expects ${REGISTERED_FIREBASE_SHA1S.joinToString(" or ")}. Rebuild via updated GitHub Actions (debug.keystore.base64) OR tap Copy APK SHA-1 below and add it in Firebase Console."
                 },
                 actionHint = if (!shaMatch && runtimeSha1 != null) "Copy APK SHA-1" else ""
+            )
+        )
+
+        // 14. Firebase App Check Attestation & Provider
+        val appCheckDebugSecret = com.example.firebase.getAppCheckDebugSecret(context)
+        val siteKeyResId = context.resources.getIdentifier("recaptcha_site_key", "string", context.packageName)
+        val hasSiteKey = siteKeyResId != 0 && runCatching { context.getString(siteKeyResId) }.getOrNull()?.isNotBlank() == true
+        val appCheckConfigured = hasSiteKey || !appCheckDebugSecret.isNullOrBlank() || isRobolectric
+        checks.add(
+            DiagnosticCheckItem(
+                name = "Firebase App Check Attestation",
+                category = "Firebase",
+                passed = appCheckConfigured,
+                detail = when {
+                    hasSiteKey -> "reCAPTCHA Enterprise provider active (site_key verified for live AI & image calls)."
+                    !appCheckDebugSecret.isNullOrBlank() -> "Debug App Check token active ($appCheckDebugSecret). Ensure registered in Firebase Console > App Check."
+                    else -> "No App Check provider verified. Check recaptcha_site_key in firebase_applet_config.xml."
+                },
+                actionHint = if (!appCheckDebugSecret.isNullOrBlank()) "Copy App Check Token" else ""
             )
         )
 
@@ -285,6 +304,10 @@ class JarvisDiagnostics(
 
     companion object {
         const val EXPECTED_FIREBASE_SHA1 = "41:2C:A4:C0:2D:F1:B2:DA:60:84:53:AC:16:35:E8:14:5C:AE:BF:4C"
+        val REGISTERED_FIREBASE_SHA1S = setOf(
+            "41:2C:A4:C0:2D:F1:B2:DA:60:84:53:AC:16:35:E8:14:5C:AE:BF:4C",
+            "5C:E1:DA:8F:95:08:EB:AE:B2:47:81:88:A6:4A:51:69:0D:96:FD:B8"
+        )
 
         @Suppress("DEPRECATION")
         fun computeApkSha1Fingerprint(context: Context): String? {

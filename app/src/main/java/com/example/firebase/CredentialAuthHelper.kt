@@ -338,9 +338,10 @@ private fun handleCredentialCancellation(
 ) {
     Log.w(TAG, "Google Sign-In cancelled or rejected by Play Services: ${e.message}", e)
     val runtimeSha1 = com.example.hardware.JarvisDiagnostics.computeApkSha1Fingerprint(context)
-    val expectedSha1 = com.example.hardware.JarvisDiagnostics.EXPECTED_FIREBASE_SHA1
-    if (runtimeSha1 != null && !runtimeSha1.equals(expectedSha1, ignoreCase = true)) {
-        val shaErr = "Play Services cancelled sign-in because this APK's SHA-1 ($runtimeSha1) does not match Firebase ($expectedSha1). Copy APK SHA-1 in Live Diagnostics to add it in Firebase Console, or rebuild with debug.keystore.base64."
+    val matchesRegistered = runtimeSha1 != null &&
+        com.example.hardware.JarvisDiagnostics.REGISTERED_FIREBASE_SHA1S.any { it.equals(runtimeSha1, ignoreCase = true) }
+    if (runtimeSha1 != null && !matchesRegistered) {
+        val shaErr = "Play Services cancelled sign-in because this APK's SHA-1 ($runtimeSha1) does not match Firebase (${com.example.hardware.JarvisDiagnostics.REGISTERED_FIREBASE_SHA1S.joinToString(" or ")}). Copy APK SHA-1 in Live Diagnostics to add it in Firebase Console, or rebuild with debug.keystore.base64."
         JarvisStepNotifier.recordWarn("Firebase Auth", "APK SHA-1 Mismatch", shaErr)
         onAuthError(shaErr)
     } else {

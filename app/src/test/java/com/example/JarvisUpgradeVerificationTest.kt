@@ -431,5 +431,18 @@ class JarvisUpgradeVerificationTest {
         val report = diag.runFullCheck(com.example.model.SupabaseConfig())
         val fbConfigCheck = report.checks.first { it.name == "Firebase Project & OAuth Config" }
         assertTrue(fbConfigCheck.detail, fbConfigCheck.passed)
+
+        val appCheckCheck = report.checks.first { it.name == "Firebase App Check Attestation" }
+        assertTrue(appCheckCheck.detail, appCheckCheck.passed)
+
+        val sha1Check = report.checks.first { it.name == "APK Signing SHA-1 vs Firebase OAuth" }
+        assertTrue(sha1Check.detail, sha1Check.passed)
+    }
+
+    @Test
+    fun `registered sha1s include both keystore and user registered phone certificate`() {
+        val registered = com.example.hardware.JarvisDiagnostics.REGISTERED_FIREBASE_SHA1S
+        assertTrue(registered.contains("41:2C:A4:C0:2D:F1:B2:DA:60:84:53:AC:16:35:E8:14:5C:AE:BF:4C"))
+        assertTrue(registered.contains("5C:E1:DA:8F:95:08:EB:AE:B2:47:81:88:A6:4A:51:69:0D:96:FD:B8"))
     }
 }

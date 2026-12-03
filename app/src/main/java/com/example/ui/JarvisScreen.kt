@@ -1606,6 +1606,18 @@ fun JarvisScreen(
                             ).show()
                         }
                     }
+                    "Copy App Check Token" -> {
+                        val token = com.example.firebase.getAppCheckDebugSecret(context)
+                        if (!token.isNullOrBlank()) {
+                            val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cb?.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS App Check Debug Secret", token))
+                            android.widget.Toast.makeText(
+                                context,
+                                "Copied App Check Debug Token: $token. Add it in Firebase Console > App Check > Apps > Manage debug tokens.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
                 }
             }
         )
