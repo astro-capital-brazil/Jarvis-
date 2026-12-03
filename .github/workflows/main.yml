@@ -10,22 +10,29 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
       - name: Setup Google Services Config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             echo "Writing GOOGLE_SERVICES_JSON secret to app/google-services.json..."
-            echo '${{ secrets.GOOGLE_SERVICES_JSON }}' > app/google-services.json
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ -f app/google-services.json ]; then
+            echo "Using repository app/google-services.json."
           elif [ -f app/src/main/res/values/firebase_applet_config.xml ]; then
             echo "Google services JSON secret not set; fallback firebase_applet_config.xml present."
           else
-            echo "Warning: No google-services.json secret provided and no fallback XML found."
+            echo "Warning: No google-services.json and no fallback XML found."
           fi
       - name: Setup Android Debug Keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
             mkdir -p ~/.android
-            base64 -d debug.keystore.base64 > ~/.android/debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > ~/.android/debug.keystore
             cp ~/.android/debug.keystore debug.keystore
-            echo "Decoded debug.keystore from debug.keystore.base64 for consistent Firebase OAuth SHA-1."
+            echo "Decoded debug.keystore from debug.keystore.base64 for consistent Firebase OAuth SHA-1:"
+            keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|SHA256" || true
+          else
+            echo "Warning: debug.keystore.base64 not found; APK SHA-1 will differ from Firebase OAuth!"
           fi
       - name: Build with Gradle
         run: |

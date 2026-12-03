@@ -280,13 +280,7 @@ fun onGoogleSignInClicked(
             JarvisStepNotifier.recordWarn("Firebase Auth", "Credential Type", unexpectedMsg)
             onAuthError(unexpectedMsg)
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Google Sign-In cancelled or rejected by Play Services: ${e.message}", e)
-            JarvisStepNotifier.recordWarn(
-                "Firebase Auth",
-                "Sign-In Cancelled / OAuth",
-                e.localizedMessage ?: "Account selection cancelled or APK SHA-1 does not match OAuth client"
-            )
-            onAuthCancelled()
+            handleCredentialCancellation(context, e, onAuthError, onAuthCancelled)
         } catch (e: NoCredentialException) {
             // Single non-filtered GetGoogleIdOption fallback if SignInWithGoogle sheet finds no credential
             Log.w(TAG, "Primary SignInWithGoogle returned NoCredentialException; trying GetGoogleIdOption fallback", e)
@@ -318,7 +312,7 @@ fun onGoogleSignInClicked(
             } else {
                 val err = fallbackResult.exceptionOrNull() ?: e
                 if (err is GetCredentialCancellationException) {
-                    onAuthCancelled()
+                    handleCredentialCancellation(context, err, onAuthError, onAuthCancelled)
                 } else {
                     val mapped = mapGoogleSignInFailure(err)
                     JarvisStepNotifier.recordWarn("Firebase Auth", "Sign-In Failed", mapped)
@@ -333,6 +327,29 @@ fun onGoogleSignInClicked(
             JarvisStepNotifier.recordWarn("Firebase Auth", "Sign-In Failed", mapped)
             onAuthError(mapped)
         }
+    }
+}
+
+private fun handleCredentialCancellation(
+    context: Context,
+    e: GetCredentialCancellationException,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit
+) {
+    Log.w(TAG, "Google Sign-In cancelled or rejected by Play Services: ${e.message}", e)
+    val runtimeSha1 = com.example.hardware.JarvisDiagnostics.computeApkSha1Fingerprint(context)
+    val expectedSha1 = com.example.hardware.JarvisDiagnostics.EXPECTED_FIREBASE_SHA1
+    if (runtimeSha1 != null && !runtimeSha1.equals(expectedSha1, ignoreCase = true)) {
+        val shaErr = "Play Services cancelled sign-in because this APK's SHA-1 ($runtimeSha1) does not match Firebase ($expectedSha1). Copy APK SHA-1 in Live Diagnostics to add it in Firebase Console, or rebuild with debug.keystore.base64."
+        JarvisStepNotifier.recordWarn("Firebase Auth", "APK SHA-1 Mismatch", shaErr)
+        onAuthError(shaErr)
+    } else {
+        JarvisStepNotifier.recordWarn(
+            "Firebase Auth",
+            "Sign-In Cancelled / OAuth",
+            e.localizedMessage ?: "Account selection cancelled or APK SHA-1 does not match OAuth client"
+        )
+        onAuthCancelled()
     }
 }
 

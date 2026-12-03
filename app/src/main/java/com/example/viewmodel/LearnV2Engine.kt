@@ -190,12 +190,108 @@ object LearnV2Engine {
         userText: String,
         attachedPdf: PdfVaultItem?
     ): SocraticStepResponse {
-        val lower = userText.lowercase().trim()
+        val clean = userText.trim()
+        val lower = clean.lowercase()
+
+        // 1. Socratic YES / NO continuation MUST run first when awaiting confirmation
+        val isYes = session.awaitingUnderstandConfirm && (
+            lower == "yes" || lower == "yeah" || lower == "yep" || lower == "ok" ||
+                lower == "okay" || lower.contains("understood") || lower.contains("i understand") ||
+                lower.contains("got it") || lower.contains("next") || lower.contains("clear")
+            )
+        val isNo = session.awaitingUnderstandConfirm && (
+            lower == "no" || lower == "nope" || lower.contains("don't understand") ||
+                lower.contains("do not understand") || lower.contains("confused") ||
+                lower.contains("again") || lower.contains("not clear") || lower.contains("no sir")
+            )
+
+        // 2. Greetings & casual gist in Study Mode should converse naturally instead of "Core Idea of hi"
+        if (!isYes && !isNo && JarvisOfflineBrain.isGreeting(clean)) {
+            val greetingMsg = if (attachedPdf != null) {
+                "Hey Boss! Ready to study \"${attachedPdf.title}\" with you. Ask me any question from it, tell me which page/topic to explain step by step, or let's gist!"
+            } else {
+                "Hey Boss! Study with J is ready — drop any topic you want us to break down step by step, ask a question, upload a PDF (+), or just gist with me."
+            }
+            return SocraticStepResponse(
+                replyText = greetingMsg,
+                nextConceptIndex = 0,
+                awaitingUnderstandConfirm = false,
+                activeConceptTitle = session.activeConceptTitle
+            )
+        }
+
+        if (!isYes && !isNo && JarvisOfflineBrain.isGistOrCasualChat(clean)) {
+            val gistReply = JarvisOfflineBrain.buildReply(
+                userText = clean,
+                mode = com.example.model.JarvisMode.JIST,
+                pdfs = listOfNotNull(attachedPdf)
+            )
+            return SocraticStepResponse(
+                replyText = gistReply,
+                nextConceptIndex = session.currentConceptIndex,
+                awaitingUnderstandConfirm = false,
+                activeConceptTitle = session.activeConceptTitle
+            )
+        }
+
+        // 3. Direct Math/Unit computation or direct PDF/Domain question (unless explicitly asking to teach/explain step-by-step)
+        val explicitLessonRequest = lower.startsWith("teach me") || lower.startsWith("break down") ||
+            lower.startsWith("step by step") || lower.contains("teach me ") ||
+            (session.persona == StudyPersona.JARVIS_1_0 && lower.startsWith("explain "))
+        if (!isYes && !isNo && !explicitLessonRequest) {
+            val mathReply = JarvisOfflineBrain.evaluateArithmeticExpression(clean)
+                ?: com.example.data.JarvisMathEngine.evaluateQuery(clean)?.let { mathResult ->
+                    buildString {
+                        append("${mathResult.title}\n")
+                        append("Formula: ${mathResult.formulaUsed}\n")
+                        append("Inputs: ${mathResult.inputSummary}\n\n")
+                        mathResult.stepByStepExplanation.forEach { append("• $it\n") }
+                        append("\nFinal Result: ${mathResult.outputValue}")
+                    }
+                }
+            if (mathReply != null) {
+                return SocraticStepResponse(
+                    replyText = mathReply,
+                    nextConceptIndex = session.currentConceptIndex,
+                    awaitingUnderstandConfirm = false,
+                    activeConceptTitle = clean.take(40)
+                )
+            }
+
+            if (attachedPdf != null && JarvisOfflineBrain.isInformationalQuestion(clean)) {
+                val pdfReply = JarvisOfflineBrain.buildReply(
+                    userText = clean,
+                    mode = com.example.model.JarvisMode.STUDY,
+                    pdfs = listOf(attachedPdf)
+                )
+                return SocraticStepResponse(
+                    replyText = pdfReply,
+                    nextConceptIndex = session.currentConceptIndex,
+                    awaitingUnderstandConfirm = false,
+                    activeConceptTitle = attachedPdf.title
+                )
+            }
+
+            if (JarvisOfflineBrain.isInformationalQuestion(clean) && !lower.startsWith("explain ")) {
+                val directAnswer = JarvisOfflineBrain.buildReply(
+                    userText = clean,
+                    mode = com.example.model.JarvisMode.STUDY,
+                    pdfs = listOfNotNull(attachedPdf)
+                )
+                return SocraticStepResponse(
+                    replyText = directAnswer,
+                    nextConceptIndex = session.currentConceptIndex,
+                    awaitingUnderstandConfirm = false,
+                    activeConceptTitle = clean.take(40)
+                )
+            }
+        }
+
         val topicLabel = attachedPdf?.title
             ?: session.pdfTitle
-            ?: userText.take(40).ifBlank { "Engineering Concept" }
+            ?: clean.take(40).ifBlank { "Engineering Concept" }
 
-        val bits = extractConceptBits(topicLabel, attachedPdf, userText)
+        val bits = extractConceptBits(topicLabel, attachedPdf, clean)
 
         if (session.persona == StudyPersona.JARVIS_1_0) {
             val fullSummary = buildString {
@@ -217,16 +313,6 @@ object LearnV2Engine {
 
         // Jarvis 2.1 — Teach bit-by-bit with real-life example + "Do you understand this part?"
         val currentIdx = session.currentConceptIndex.coerceIn(0, (bits.size - 1).coerceAtLeast(0))
-        val isYes = session.awaitingUnderstandConfirm && (
-            lower == "yes" || lower == "yeah" || lower == "yep" || lower == "ok" ||
-                lower == "okay" || lower.contains("understood") || lower.contains("i understand") ||
-                lower.contains("got it") || lower.contains("next") || lower.contains("clear")
-            )
-        val isNo = session.awaitingUnderstandConfirm && (
-            lower == "no" || lower == "nope" || lower.contains("don't understand") ||
-                lower.contains("do not understand") || lower.contains("confused") ||
-                lower.contains("again") || lower.contains("not clear") || lower.contains("no sir")
-            )
 
         if (isNo) {
             val currentBit = bits[currentIdx]
@@ -265,7 +351,7 @@ object LearnV2Engine {
             )
         }
 
-        // Start Part 1 cleanly
+        // Start Part 1 cleanly when studying an actual topic or PDF
         val firstBit = bits.first()
         val introText = "Alright, let's break \"$topicLabel\" down step by step 🔥\n\n" +
             "Part 1 — ${firstBit.title}:\n" +

@@ -1594,6 +1594,18 @@ fun JarvisScreen(
                         viewModel.dismissDiagnostics()
                         showVoiceSettingsDialog = true
                     }
+                    "Copy APK SHA-1" -> {
+                        val sha1 = viewModel.getRuntimeApkSha1()
+                        if (!sha1.isNullOrBlank()) {
+                            val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cb?.setPrimaryClip(android.content.ClipData.newPlainText("JARVIS APK SHA-1", sha1))
+                            android.widget.Toast.makeText(
+                                context,
+                                "Copied APK SHA-1: $sha1. Add it in Firebase Console or rebuild with debug.keystore.base64.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
                 }
             }
         )

@@ -195,14 +195,38 @@ class JarvisBackgroundService : Service() {
         const val ACTION_STOP_LISTENING = "com.example.action.STOP_BACKGROUND_LISTENING"
         const val ACTION_STOP_ACTIVE_LISTEN = "com.example.action.STOP_ACTIVE_COMMAND_LISTEN"
         const val ACTION_RESTART_BACKGROUND_SERVICE = "com.example.action.RESTART_BACKGROUND_SERVICE"
+        const val ACTION_APP_FOREGROUND = "com.example.action.APP_FOREGROUND"
+        const val ACTION_APP_BACKGROUND = "com.example.action.APP_BACKGROUND"
 
         @Volatile
         var isServiceRunning: Boolean = false
             private set
 
         @Volatile
+        var isAppInForeground: Boolean = false
+            private set
+
+        @Volatile
         var lastErrorNote: String? = null
             private set
+
+        fun notifyAppForegroundState(context: Context, isForeground: Boolean) {
+            isAppInForeground = isForeground
+            val intent = Intent(context, JarvisBackgroundService::class.java).apply {
+                action = if (isForeground) ACTION_APP_FOREGROUND else ACTION_APP_BACKGROUND
+            }
+            runCatching {
+                if (isForeground) {
+                    context.startService(intent)
+                } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(intent)
+                    } else {
+                        context.startService(intent)
+                    }
+                }
+            }
+        }
     }
 
     override fun onCreate() {
@@ -241,6 +265,19 @@ class JarvisBackgroundService : Service() {
             return START_NOT_STICKY
         }
         isExplicitStop = false
+
+        if (action == ACTION_APP_FOREGROUND) {
+            isAppInForeground = true
+            pauseListeningForForegroundApp()
+            return START_STICKY
+        }
+
+        if (action == ACTION_APP_BACKGROUND) {
+            isAppInForeground = false
+            resumeListeningForBackground()
+            return START_STICKY
+        }
+
         if (action == ACTION_STOP_ACTIVE_LISTEN) {
             isCommandMode = false
             mainHandler.removeCallbacks(commandTimeoutRunnable)
@@ -251,7 +288,7 @@ class JarvisBackgroundService : Service() {
                 speechRecognizer = null
             }
             updateNotification("JARVIS active • Say 'Jarvis'")
-            if (isListeningLoopActive) {
+            if (isListeningLoopActive && !isAppInForeground) {
                 restartListeningDelay(1200L)
             }
             return START_STICKY
@@ -597,14 +634,35 @@ class JarvisBackgroundService : Service() {
         manager?.notify(NOTIF_ID, createPersistentNotification(text))
     }
 
+    private fun pauseListeningForForegroundApp() {
+        mainHandler.removeCallbacks(restartRunnable)
+        mainHandler.removeCallbacks(commandTimeoutRunnable)
+        restoreStandbyAudioStreams()
+        dismissSiriWakeHud()
+        runCatching {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+        }
+        updateNotification("JARVIS active in app • Background mic paused")
+    }
+
+    private fun resumeListeningForBackground() {
+        if (!isListeningLoopActive || isExplicitStop) return
+        updateNotification("JARVIS standby • Say 'Jarvis'")
+        restartListeningDelay(1200L)
+    }
+
     private fun startContinuousListening() {
         if (isListeningLoopActive) return
         isListeningLoopActive = true
-        mainHandler.post { triggerSpeechRecognizer() }
+        if (!isAppInForeground) {
+            mainHandler.post { triggerSpeechRecognizer() }
+        }
     }
 
     private fun triggerSpeechRecognizer() {
-        if (!isListeningLoopActive || isPausedForSpeech || tts?.isSpeaking == true) return
+        if (isAppInForeground || !isListeningLoopActive || isPausedForSpeech || tts?.isSpeaking == true) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             lastErrorNote = "RECORD_AUDIO revoked"
             stopBackgroundGracefully()

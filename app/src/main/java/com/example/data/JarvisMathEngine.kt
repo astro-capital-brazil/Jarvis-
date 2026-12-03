@@ -18,6 +18,9 @@ object JarvisMathEngine {
     fun evaluateQuery(query: String): CalculationResult? {
         val lower = query.lowercase().trim()
         return when {
+            lower.contains("cylinder") && lower.contains("volume") -> solveCylinderVolume(lower)
+            lower.contains("sphere") && lower.contains("volume") -> solveSphereVolume(lower)
+            lower.contains("circle") && lower.contains("area") -> solveCircleArea(lower)
             lower.contains("carnot") || lower.contains("efficiency") -> solveCarnotCycle(lower)
             lower.contains("reynolds") || lower.contains("pipe") || lower.contains("fluid") -> solveReynoldsNumber(lower)
             lower.contains("quadratic") || lower.contains("roots") || lower.contains("solve x^2") || lower.contains("ax^2") -> solveQuadraticEquation(lower)
@@ -238,8 +241,75 @@ object JarvisMathEngine {
         )
     }
 
+    private fun solveCylinderVolume(query: String): CalculationResult {
+        val r = extractAnyNumber(query, listOf("radius", "rad", "r"), 3.0)
+        val h = extractAnyNumber(query, listOf("height", "ht", "h"), 5.0)
+        val volume = PI * r * r * h
+        val surfaceArea = 2.0 * PI * r * (r + h)
+
+        val steps = listOf(
+            "Step 1: Identify cylinder dimensions: radius r = $r, height h = $h.",
+            "Step 2: Apply the cylinder volume formula: V = π · r² · h.",
+            "Step 3: Substitute values: V = π · ($r)² · $h = ${String.format(Locale.US, "%.4f", r * r * h)}π.",
+            "Step 4: Compute volume: V ≈ ${String.format(Locale.US, "%.2f", volume)} cubic units (Total surface area ≈ ${String.format(Locale.US, "%.2f", surfaceArea)} sq units)."
+        )
+
+        return CalculationResult(
+            title = "Cylinder Volume & Surface Area",
+            formulaUsed = "V = π · r² · h",
+            inputSummary = "r = $r, h = $h",
+            outputValue = "${String.format(Locale.US, "%.2f", volume)} cubic units",
+            stepByStepExplanation = steps
+        )
+    }
+
+    private fun solveSphereVolume(query: String): CalculationResult {
+        val r = extractAnyNumber(query, listOf("radius", "rad", "r"), 3.0)
+        val volume = (4.0 / 3.0) * PI * r * r * r
+        val steps = listOf(
+            "Step 1: Identify sphere radius r = $r.",
+            "Step 2: Apply the sphere volume formula: V = (4/3) · π · r³.",
+            "Step 3: Compute volume: V ≈ ${String.format(Locale.US, "%.2f", volume)} cubic units."
+        )
+        return CalculationResult(
+            title = "Sphere Volume",
+            formulaUsed = "V = (4/3) · π · r³",
+            inputSummary = "r = $r",
+            outputValue = "${String.format(Locale.US, "%.2f", volume)} cubic units",
+            stepByStepExplanation = steps
+        )
+    }
+
+    private fun solveCircleArea(query: String): CalculationResult {
+        val r = extractAnyNumber(query, listOf("radius", "rad", "r"), 3.0)
+        val area = PI * r * r
+        val circumference = 2.0 * PI * r
+        val steps = listOf(
+            "Step 1: Identify circle radius r = $r.",
+            "Step 2: Apply circle area formula: A = π · r².",
+            "Step 3: Compute area: A ≈ ${String.format(Locale.US, "%.2f", area)} sq units (Circumference C ≈ ${String.format(Locale.US, "%.2f", circumference)})."
+        )
+        return CalculationResult(
+            title = "Circle Area & Circumference",
+            formulaUsed = "A = π · r²",
+            inputSummary = "r = $r",
+            outputValue = "${String.format(Locale.US, "%.2f", area)} sq units",
+            stepByStepExplanation = steps
+        )
+    }
+
+    private fun extractAnyNumber(query: String, keys: List<String>, defaultVal: Double): Double {
+        for (key in keys) {
+            val regex = Regex("\\b${Regex.escape(key)}\\s*(?:[=:]|\\s)\\s*([+-]?\\d*\\.?\\d+)", RegexOption.IGNORE_CASE)
+            val match = regex.find(query)
+            val parsed = match?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            if (parsed != null) return parsed
+        }
+        return defaultVal
+    }
+
     private fun extractNumber(query: String, key: String, defaultVal: Double): Double {
-        val regex = Regex("$key\\s*[=:]\\s*([+-]?\\d*\\.?\\d+)", RegexOption.IGNORE_CASE)
+        val regex = Regex("\\b${Regex.escape(key)}\\s*(?:[=:]|\\s)\\s*([+-]?\\d*\\.?\\d+)", RegexOption.IGNORE_CASE)
         val match = regex.find(query)
         if (match != null) {
             match.groupValues.getOrNull(1)?.toDoubleOrNull()?.let { return it }

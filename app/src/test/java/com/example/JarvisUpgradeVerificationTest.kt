@@ -375,4 +375,61 @@ class JarvisUpgradeVerificationTest {
             )
         )
     }
+
+    @Test
+    fun `study mode responds naturally to greetings gist and questions without core idea of hi bug`() {
+        val studySession = com.example.model.StudySession(
+            id = "study_hi",
+            title = "New Study",
+            persona = StudyPersona.JARVIS_2_1
+        )
+        val hiReply = com.example.viewmodel.LearnV2Engine.buildOfflineStudyReply(studySession, "hi", null)
+        assertTrue(!hiReply.awaitingUnderstandConfirm)
+        assertTrue(!hiReply.replyText.contains("Core Idea of hi", ignoreCase = true))
+        assertTrue(!hiReply.replyText.contains("ceiling fan", ignoreCase = true))
+        assertTrue(hiReply.replyText.contains("Study with J", ignoreCase = true) || hiReply.replyText.contains("Hey", ignoreCase = true))
+
+        val gistReply = com.example.viewmodel.LearnV2Engine.buildOfflineStudyReply(studySession, "let's gist", null)
+        assertTrue(!gistReply.awaitingUnderstandConfirm)
+        assertTrue(!gistReply.replyText.contains("Core Idea", ignoreCase = true))
+
+        val questionReply = com.example.viewmodel.LearnV2Engine.buildOfflineStudyReply(studySession, "why is the sky blue?", null)
+        assertTrue(!questionReply.awaitingUnderstandConfirm)
+        assertTrue(!questionReply.replyText.contains("ceiling fan", ignoreCase = true))
+        assertTrue(questionReply.replyText.contains("why is the sky blue", ignoreCase = true))
+    }
+
+    @Test
+    fun `offline brain handles greetings gist wifi question and math without misrouting`() {
+        val hi = com.example.viewmodel.JarvisOfflineBrain.buildReply("hi")
+        assertTrue(hi.contains("Hey", ignoreCase = true))
+        assertTrue(!hi.contains("clarify", ignoreCase = true))
+
+        val howFar = com.example.viewmodel.JarvisOfflineBrain.buildReply("how far")
+        assertTrue(howFar.contains("How far", ignoreCase = true))
+
+        val gist = com.example.viewmodel.JarvisOfflineBrain.buildReply("let's gist", mode = JarvisMode.JIST)
+        assertTrue(gist.contains("gist", ignoreCase = true) || gist.contains("day", ignoreCase = true))
+
+        val wifiQ = com.example.viewmodel.JarvisOfflineBrain.buildReply("what is wifi?")
+        assertTrue(wifiQ.contains("Wi-Fi", ignoreCase = true))
+        assertTrue(com.example.viewmodel.JarvisOfflineBrain.isInformationalQuestion("what is wifi?"))
+        assertTrue(!com.example.viewmodel.JarvisOfflineBrain.isImperativeDeviceCommand("what is wifi?"))
+
+        val cylVol = com.example.viewmodel.JarvisOfflineBrain.buildReply("calculate volume of cylinder radius 3 height 5")
+        assertTrue(cylVol.contains("Cylinder") || cylVol.contains("141"))
+    }
+
+    @Test
+    fun `diagnostics verifies firebase config check passes with fallback or google services`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val diag = com.example.hardware.JarvisDiagnostics(
+            context = context,
+            permissionManager = com.example.hardware.JarvisPermissionManager(context),
+            speechManager = JarvisSpeechManager(context)
+        )
+        val report = diag.runFullCheck(com.example.model.SupabaseConfig())
+        val fbConfigCheck = report.checks.first { it.name == "Firebase Project & OAuth Config" }
+        assertTrue(fbConfigCheck.detail, fbConfigCheck.passed)
+    }
 }

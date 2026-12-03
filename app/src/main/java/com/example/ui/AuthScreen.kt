@@ -301,19 +301,52 @@ fun AuthScreen(
                     )
 
                     if (errorMessage != null) {
+                        val currentSha1 = remember(context) {
+                            com.example.hardware.JarvisDiagnostics.computeApkSha1Fingerprint(context)
+                        }
                         Surface(
                             color = AlertCrimson.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.65f)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = errorMessage ?: "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AlertCrimson,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(10.dp)
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = errorMessage ?: "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AlertCrimson,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (currentSha1 != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                            clipboard?.setPrimaryClip(
+                                                android.content.ClipData.newPlainText("JARVIS APK SHA-1", currentSha1)
+                                            )
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Copied APK SHA-1 to clipboard: $currentSha1",
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.7f))
+                                    ) {
+                                        Text(
+                                            text = "Copy APK SHA-1 (${currentSha1.take(11)}...)",
+                                            fontSize = 12.sp,
+                                            color = ArcCyan
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -339,7 +372,10 @@ fun AuthScreen(
                                     errorMessage = msg
                                 },
                                 scope = scope,
-                                onAuthCancelled = { isLoading = false }
+                                onAuthCancelled = {
+                                    isLoading = false
+                                    errorMessage = "Sign-in was cancelled. If the Google picker closed right after selecting Gmail, install the debug.keystore build or check Live Diagnostics."
+                                }
                             )
                         },
                         enabled = !isLoading && !isCheckingAuto,

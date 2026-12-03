@@ -44,6 +44,7 @@ import com.example.firebase.getRememberedGoogleEmail
 import com.example.firebase.getRememberedUserId
 import com.example.firebase.signOut
 import com.example.firebase.wasUserPreviouslySignedIn
+import com.example.hardware.JarvisBackgroundService
 import com.example.hardware.JarvisFloatingService
 import com.example.hardware.JarvisSpeechManager
 import com.example.hardware.PhoneControlManager
@@ -126,6 +127,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        JarvisBackgroundService.notifyAppForegroundState(this, isForeground = true)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        JarvisBackgroundService.notifyAppForegroundState(this, isForeground = false)
     }
 
     override fun onNewIntent(intent: Intent) {

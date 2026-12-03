@@ -246,7 +246,8 @@ class LearnV2Coordinator(
         scope.launch {
             vaultRepository.logGeneralInteraction("Study", "Study: ${text.take(70)}", "Learn", text.take(40))
             var session = ensureActiveStudySession()
-            val updatedTitle = if (session.title == "New Study" || session.title == "Study Session") {
+            val isCasualTurn = JarvisOfflineBrain.isGreeting(text) || JarvisOfflineBrain.isGistOrCasualChat(text)
+            val updatedTitle = if ((session.title == "New Study" || session.title == "Study Session") && !isCasualTurn) {
                 session.pdfTitle ?: text.take(40)
             } else {
                 session.title

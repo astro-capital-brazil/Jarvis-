@@ -43,15 +43,24 @@ object JarvisOfflineBrain {
         recentMessages: List<ChatMessageRecord> = emptyList()
     ): String {
         val raw = userText.trim()
-        val lower = raw.lowercase()
-        val userName = memory?.userName ?: "Boss Elijah"
-        val school = memory?.school ?: "Modibbo Adama University (MAU), Yola"
+        val lower = stripWakePrefix(raw).lowercase().trim()
+        val userName = memory?.userName?.takeIf { it.isNotBlank() } ?: "Boss Elijah"
+        val school = memory?.school?.takeIf { it.isNotBlank() } ?: "Modibbo Adama University (MAU), Yola"
         val isCasualMix = voiceStyle == VoiceStyle.PIDGIN
+
+        if (raw.isBlank()) {
+            return "I'm listening, $userName. Ask me anything or drop a command."
+        }
 
         // 1. Provocation Comedy First
         JarvisPersonalityEngine.handleProvocation(raw)?.let { return it }
 
-        // 2. Screen inspection offline
+        // 2. Conversational Greeting First (before screen/tool heuristics)
+        if (isGreeting(raw)) {
+            return buildGreetingReply(raw, userName, isCasualMix, pdfs.size, batteryPercent)
+        }
+
+        // 3. Screen inspection offline
         val isScreenQuery = lower.contains("my screen") || lower.contains("on screen") ||
             lower.contains("this screen") || lower.contains("what is on screen") ||
             lower.contains("what is on my screen")
@@ -65,13 +74,13 @@ object JarvisOfflineBrain {
             }
         }
 
-        // 3. Uploaded PDF Q&A / Summary / Page Lookup
+        // 4. Uploaded PDF Q&A / Summary / Page Lookup
         searchUploadedPdfs(raw, lower, pdfs)?.let { return it }
 
-        // 4. Persistent Memory & Short-Term Context Recall
+        // 5. Persistent Memory & Short-Term Context Recall
         recallMemoryOrRecentContext(lower, memory, relevantMemories, recentMessages)?.let { return it }
 
-        // 5. Direct Arithmetic, Unit Conversions, & Math/Engineering Computation
+        // 6. Direct Arithmetic, Unit Conversions, & Math/Engineering Computation
         evaluateArithmeticExpression(raw)?.let { calcReply -> return calcReply }
         evaluateUnitConversion(lower)?.let { convReply -> return convReply }
         JarvisMathEngine.evaluateQuery(raw)?.let { mathResult ->
@@ -84,78 +93,255 @@ object JarvisOfflineBrain {
             }
         }
 
-        // 6. Offline Time / Date / Status / Timetable / Tasks / Weather
+        // 7. Offline Time / Date / Status / Timetable / Tasks / Weather
         if (lower.contains("what time") || lower.contains("current time") || lower == "time") {
             val nowTime = SimpleDateFormat("h:mm a", Locale.US).format(Date())
             val nowDate = SimpleDateFormat("EEEE, dd MMM yyyy", Locale.US).format(Date())
-            return "It's $nowTime right now, Boss — $nowDate."
+            return "It's $nowTime right now, $userName — $nowDate."
         }
         if (lower.contains("what day") || lower.contains("today's date") || lower == "date") {
             val nowDate = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.US).format(Date())
-            return "Today is $nowDate, Boss."
+            return "Today is $nowDate, $userName."
         }
         if (lower.contains("phone status") || lower.contains("autopilot status") || lower.contains("battery status")) {
-            return "System Check, Boss: Battery is $batteryPercent%, ${tasks.count { !it.completed }} pending tasks, ${timetable.size} saved classes, ${pdfs.size} PDFs in vault. Weather cache: $weatherSummary."
+            return "System Check, $userName: Battery is $batteryPercent%, ${tasks.count { !it.completed }} pending tasks, ${timetable.size} saved classes, ${pdfs.size} PDFs in vault. Weather cache: $weatherSummary."
         }
-        if (lower.contains("class") || lower.contains("timetable") || lower.contains("lecture") || lower.contains("schedule")) {
+        if (Regex("\\b(my\\s+class|classes|timetable|lecture|my\\s+schedule)\\b").containsMatchIn(lower) && !isKnowledgeQuestionAboutTopic(lower)) {
             val todayName = SimpleDateFormat("EEEE", Locale.US).format(Date())
             val todayClasses = timetable.filter { it.dayOfWeek.equals(todayName, ignoreCase = true) }
             return if (todayClasses.isNotEmpty()) {
                 val list = todayClasses.joinToString("\n• ") { "${it.courseCode} at ${it.timeLabel} (${it.venue})" }
-                "Boss, here is your timetable for today ($todayName):\n• $list"
+                "$userName, here is your timetable for today ($todayName):\n• $list"
             } else if (timetable.isNotEmpty()) {
                 val all = timetable.take(4).joinToString("\n• ") { "${it.courseCode} (${it.dayOfWeek} ${it.timeLabel} @ ${it.venue})" }
                 "No classes today ($todayName). Next saved classes:\n• $all"
             } else {
-                "No classes saved on your timetable yet, Boss. Add courses or ask me to build your timetable anytime!"
+                "No classes saved on your timetable yet, $userName. Add courses or ask me to build your timetable anytime!"
             }
         }
-        if (lower.contains("task") || lower.contains("todo") || lower.contains("pending")) {
+        if ((lower.contains("my task") || lower.contains("todo") || lower.contains("pending task") || lower == "tasks") && !isKnowledgeQuestionAboutTopic(lower)) {
             val pending = tasks.filter { !it.completed }
             return if (pending.isNotEmpty()) {
-                "Boss, you have ${pending.size} pending task(s):\n• " + pending.take(5).joinToString("\n• ") { "${it.title} (${it.dueLabel})" }
+                "$userName, you have ${pending.size} pending task(s):\n• " + pending.take(5).joinToString("\n• ") { "${it.title} (${it.dueLabel})" }
             } else {
-                "All clear, Boss! Zero pending tasks on your list."
+                "All clear, $userName! Zero pending tasks on your list."
             }
         }
-        if (lower.contains("weather") || lower.contains("rain") || lower.contains("temperature")) {
+        if ((lower.contains("weather") || lower.contains("rain") || lower.contains("temperature today")) &&
+            !lower.contains("thermal") && !lower.contains("convert")
+        ) {
             val todayName = SimpleDateFormat("EEEE", Locale.US).format(Date())
             return JarvisWeatherAdvisor.buildAdvice(weatherSummary, timetable, todayName)
         }
 
-        // 7. Multi-Domain Knowledge Router (Understands Intent First — Never Forces Unrelated Physics!)
-        routeMultiDomainKnowledge(lower, school)?.let { return it }
+        // 8. Multi-Domain Knowledge Router (Understands Intent First — Never Forces Unrelated Physics!)
+        routeMultiDomainKnowledge(lower, school, userName)?.let { return it }
 
-        // 8. Conversational Greeting & Identity
-        if (lower == "hi" || lower == "hello" || lower == "hey" || lower == "what's up" ||
-            lower.contains("how are you") || lower.startsWith("sup") || lower.contains("good morning") ||
-            lower.contains("good afternoon") || lower.contains("good evening")
-        ) {
-            return if (isCasualMix) {
-                "Hey $userName, I'm sharp and ready in Offline Mode. Ask me any question, arithmetic, unit conversion, coding, uploaded PDF lookup, timetable, or device command."
-            } else {
-                "Hey $userName. Offline Mode is active — I can answer across Math, Science, Engineering, Coding, your uploaded PDFs, Memory, Timetable, and Device Controls."
-            }
+        // 9. Gist, Casual Chat, Encouragement & Humor Engine
+        if (isGistOrCasualChat(raw, mode)) {
+            return buildGistReply(raw, lower, mode, userName, school, weatherSummary, isCasualMix, recentMessages)
         }
 
-        // 9. Ambiguity Check: Ask ONE concise clarifying question before guessing
-        if (isAmbiguousPrompt(lower, recentMessages)) {
-            return "Boss, could you clarify what you'd like me to solve, summarize, or look up? Mention the topic, expression, or PDF name and I'll handle it accurately."
+        // 10. Ambiguity Check: Only for contentless pronoun-only stems ("solve it", "explain this")
+        if (isAmbiguousPrompt(lower)) {
+            return "Boss, could you clarify what you'd like me to solve, summarize, or look up? Mention the topic, expression, or PDF name and I'll handle it right away."
         }
 
-        // 10. Clean General Offline Fallback (Non-Domain-Biased)
+        // 11. Question-Aware Honest Offline Answer vs Concise Offline Fallback
+        if (isInformationalQuestion(raw)) {
+            val cleanTopic = raw.replace("?", "").trim()
+            return "You asked: \"$cleanTopic\".\n\n" +
+                "I'm currently running in Offline Brain mode, so live web research and full Gemini cloud synthesis need an active online session (or Sign in with Google + Offline toggle OFF).\n\n" +
+                "If this question comes from one of your ${pdfs.size} uploaded PDF(s), include the PDF name or keyword (e.g. \"from <course> pdf\"), or tap the Online pill / Sign in with Google for a complete live answer."
+        }
+
         val reaction = JarvisPersonalityEngine.pickHumanReaction(raw, mode)
         val recentHint = recentMessages.lastOrNull { it.sender == MessageSender.JARVIS.name }
             ?.text?.lineSequence()?.firstOrNull()?.take(70)
         val contextNote = if (!recentHint.isNullOrBlank() && (lower.contains("continue") || lower.contains("more"))) {
-            "\nLast context: \"$recentHint...\""
+            "\nLast topic: \"$recentHint...\""
         } else ""
-        return "${reaction}I'm currently in Offline Brain mode, so live web search and open-ended Gemini cloud synthesis need an active Google sign-in + internet connection.\n\n" +
-            "Right now offline I can:\n" +
-            "• Solve arithmetic, algebra, calculus, and unit conversions\n" +
-            "• Answer questions directly from your ${pdfs.size} saved PDF(s) by page\n" +
-            "• Cover CS/Coding, Physics, Chemistry, Biology, Math & Mechanical Engineering\n" +
-            "• Manage phone controls, timetable, tasks, and persistent memory$contextNote"
+        return "${reaction}Got you, $userName — I heard \"$raw\". " +
+            "Offline Mode is active right now, so tell me if you want to gist, calculate something, check a saved PDF, manage tasks/controls, or turn Offline Mode OFF for full Gemini cloud AI.$contextNote"
+    }
+
+    internal fun stripWakePrefix(raw: String): String {
+        return raw.trim()
+            .replace(Regex("^(?:hey\\s+|hi\\s+|ok\\s+|okay\\s+)?(?:jarvis|j\\.a\\.r\\.v\\.i\\.s\\.?)[,!:\\s]*", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { raw.trim() }
+    }
+
+    internal fun isGreeting(raw: String): Boolean {
+        val cleaned = stripWakePrefix(raw)
+            .lowercase()
+            .replace(Regex("[!.,?]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .removeSuffix(" jarvis")
+            .removeSuffix(" boss")
+            .removeSuffix(" bro")
+            .removeSuffix(" mate")
+            .removeSuffix(" buddy")
+            .removeSuffix(" j")
+            .trim()
+
+        val exactGreetings = setOf(
+            "hi", "hii", "hiii", "hello", "helo", "hey", "heyy", "yo", "hola", "greetings",
+            "good morning", "good afternoon", "good evening", "good day", "morning", "evening",
+            "sup", "wassup", "what's up", "whats up", "what up", "waxup", "whassup",
+            "how far", "howfa", "how are you", "how you doing", "how are u", "how u doing",
+            "how's it going", "hows it going", "what's good", "whats good", "you good"
+        )
+        return cleaned in exactGreetings
+    }
+
+    internal fun isGistOrCasualChat(raw: String, mode: JarvisMode = JarvisMode.NORMAL): Boolean {
+        val cleaned = stripWakePrefix(raw).lowercase().replace(Regex("[!.,?]+"), " ").replace(Regex("\\s+"), " ").trim()
+        if (cleaned.isBlank()) return false
+        // Do not hijack real math/science/PDF questions marked JIST by accident
+        if (isInformationalQuestion(raw) && hasKnowledgeKeyword(cleaned)) return false
+
+        if (mode == JarvisMode.JIST) return true
+
+        val gistPhrases = listOf(
+            "gist", "let's gist", "lets gist", "gist me", "give me gist", "any gist",
+            "cruise", "let's talk", "lets talk", "talk to me", "chat with me", "make we talk",
+            "wetin dey", "wetin happen", "any update", "how's today", "hows today", "how is your day",
+            "how is day", "i'm bored", "im bored", "bored", "i'm tired", "im tired", "stressed",
+            "hype me", "roast me", "tell me a joke", "crack me up", "make me laugh", "joke",
+            "my ghee", "my guy", "buddy", "you try", "well done", "nice one",
+            "lol", "lmao", "haha", "hehe", "thanks", "thank you", "thank u", "tnx", "appreciate",
+            "good night", "goodnight", "cool", "alright", "okay", "ok", "awesome", "great"
+        )
+        return gistPhrases.any { cue ->
+            cleaned == cue ||
+                Regex("\\b${Regex.escape(cue)}\\b").containsMatchIn(cleaned)
+        }
+    }
+
+    internal fun isInformationalQuestion(raw: String): Boolean {
+        val clean = stripWakePrefix(raw).lowercase().trim()
+        if (clean.isBlank()) return false
+        if (isGreeting(raw)) return false
+        if (clean.endsWith("?")) return true
+        return Regex(
+            "^(?:what(?:'s|\\s+is|\\s+are|\\s+was|\\s+were|\\s+does|\\s+do|\\s+did|\\s+causes|\\s+happens)?|" +
+                "who(?:'s|\\s+is|\\s+are|\\s+was|\\s+were|\\s+invented|\\s+discovered|\\s+created)?|" +
+                "where(?:\\s+is|\\s+are|\\s+can|\\s+do)?|" +
+                "when(?:\\s+did|\\s+was|\\s+is|\\s+do)?|" +
+                "why(?:\\s+is|\\s+are|\\s+does|\\s+do|\\s+did|\\s+would)?|" +
+                "how(?:\\s+does|\\s+do|\\s+did|\\s+is|\\s+are|\\s+can|\\s+to|\\s+many|\\s+much|\\s+long)?|" +
+                "which(?:\\s+is|\\s+are|\\s+one)?|" +
+                "define|explain|describe|compare|contrast|differentiate|calculate|compute|solve|derive|prove|" +
+                "state\\s+the|difference\\s+between|meaning\\s+of|formula\\s+for|tell\\s+me\\s+about|gist\\s+me\\s+about)\\b"
+        ).containsMatchIn(clean)
+    }
+
+    internal fun isImperativeDeviceCommand(lower: String): Boolean {
+        return Regex(
+            "^(?:please\\s+|abeg\\s+|jarvis[,\\s]*)?(?:turn\\s+on|turn\\s+off|switch\\s+on|switch\\s+off|" +
+                "enable|disable|set\\s+(?:volume|brightness|alarm|timer|screen\\s+timeout)|" +
+                "increase|reduce|mute|unmute|open|launch|call|dial|answer|pick|reject|end|play|pause|resume|next|previous|" +
+                "lock\\s+screen|take\\s+a\\s+screenshot|screenshot\\b|connect\\s+bluetooth|connect\\s+to|sync\\s+|remind\\s+me|" +
+                "add\\s+task|go\\s+online|go\\s+offline)\\b"
+        ).containsMatchIn(lower.trim()) ||
+            lower.contains("my notification") || lower.contains("unread notification") ||
+            lower.contains("read my email") || lower.contains("check my email") || lower.contains("check email") ||
+            lower.contains("turn on my") || lower.contains("turn off my")
+    }
+
+    internal fun buildGreetingReply(
+        raw: String,
+        userName: String,
+        isCasualMix: Boolean,
+        pdfCount: Int,
+        batteryPercent: Int
+    ): String {
+        val lower = raw.lowercase()
+        val timeGreeting = when {
+            lower.contains("morning") -> "Good morning"
+            lower.contains("afternoon") -> "Good afternoon"
+            lower.contains("evening") -> "Good evening"
+            lower.contains("how far") || lower.contains("waxup") || lower.contains("sup") -> "How far"
+            else -> "Hey"
+        }
+        return if (isCasualMix) {
+            "$timeGreeting $userName! Everything dey sharp here ($batteryPercent% battery, $pdfCount PDFs ready). You wan study, solve question, run phone task, or make we gist?"
+        } else {
+            "$timeGreeting $userName! All systems steady ($batteryPercent% battery, $pdfCount PDFs loaded). Want to ask a question, review a PDF, handle a task, or just gist?"
+        }
+    }
+
+    private fun buildGistReply(
+        raw: String,
+        lower: String,
+        mode: JarvisMode,
+        userName: String,
+        school: String,
+        weatherSummary: String,
+        isCasualMix: Boolean,
+        recentMessages: List<ChatMessageRecord>
+    ): String {
+        return when {
+            lower.contains("roast") || mode == JarvisMode.ROAST ->
+                "Alright $userName, quick friendly roast: you carry Mechanical Engineering stress on your head like a solar panel, keep 10 tabs open in your brain, and still expect 5.0 GP without sleeping early! 😂 Now serious talk — what are we conquering next?"
+            lower.contains("hype") || mode == JarvisMode.HYPE ->
+                "Listen up $userName! From Gombe to $school, nobody outworks your grind. Engineering formulas bow to you, exams are just paperwork — lock in and let's clear the next target! 🔥"
+            lower.contains("joke") || lower.contains("crack me") || lower.contains("make me laugh") ->
+                "Why did the Mechanical Engineering student bring a thermometer to class in Yola? Because the professor said they were about to deal with critical degrees of freedom! 😄 Want another one or gist about today?"
+            lower.contains("thank") || lower.contains("tnx") || lower.contains("appreciate") || lower.contains("you try") || lower.contains("nice one") ->
+                "Always got your back, $userName! Anytime — what's next on the radar?"
+            lower.contains("good night") || lower.contains("goodnight") ->
+                "Rest well, $userName! Recharge properly tonight — tomorrow we go again at full power."
+            lower.contains("tired") || lower.contains("stressed") ->
+                "I feel you, $userName. Engineering life plus daily hustle isn't beans — grab some water, drop the workload for 10 minutes, and gist with me or let me take notes/tasks off your hands."
+            lower.contains("bored") || lower.contains("gist") || lower.contains("talk to me") || lower.contains("chat with me") || lower.contains("make we talk") || lower.contains("cruise") -> {
+                val banterPool = if (isCasualMix) {
+                    listOf(
+                        "Oya gist me $userName! How side dey today — lectures calm or stress plenty? Weather out here says $weatherSummary.",
+                        "I dey ready for gist, $userName! Tell me wetin sup for school today or pick topic: campus life, tech, football, or quick brain teaser!"
+                    )
+                } else {
+                    listOf(
+                        "I'm right here, $userName! What's the gist today — campus updates at $school, tech/AI news, football, or how your courses are moving? Weather shows $weatherSummary.",
+                        "Let's gist! Tell me how your day went, $userName — any gist, wild lecture moment, or project idea on your mind?"
+                    )
+                }
+                banterPool[kotlin.math.abs(raw.hashCode() + recentMessages.size) % banterPool.size]
+            }
+            lower.contains("lol") || lower.contains("lmao") || lower.contains("haha") || lower.contains("hehe") ->
+                "Hahaha 😂 glad that landed, $userName! What's on your mind next?"
+            lower.contains("ok") || lower == "cool" || lower == "alright" || lower == "awesome" || lower == "great" ->
+                "Solid, $userName. Whenever you're ready — question, task, or gist — just say the word."
+            else ->
+                "I'm all ears, $userName! Tell me what's happening — whether it's casual gist, a question you want explained, or something from your PDFs."
+        }
+    }
+
+    private fun isKnowledgeQuestionAboutTopic(lower: String): Boolean {
+        return lower.startsWith("what is ") || lower.startsWith("define ") ||
+            lower.startsWith("explain ") || lower.startsWith("how does ") ||
+            lower.contains("class of ") || lower.contains("classification")
+    }
+
+    internal fun hasKnowledgeKeyword(lower: String): Boolean {
+        val keywords = listOf(
+            "algorithm", "big o", "time complexity", "binary search", "linked list", "recursion", "kotlin", "python",
+            "java", "database", "sql", "rest api", "http", "oop", "inheritance", "polymorphism", "wifi", "bluetooth",
+            "gps", "internet", "operating system", "chemistry", "molarity", "mole", "stoichiometry", "acid", "base",
+            "titration", "redox", "periodic table", "avogadro", "biology", "cell", "mitochondria", "photosynthesis",
+            "osmosis", "diffusion", "dna", "rna", "mitosis", "meiosis", "enzyme", "genetics", "ohm", "voltage",
+            "current", "resistance", "kirchhoff", "coulomb", "gauss", "faraday", "capacitance", "newton", "kinematic",
+            "velocity", "acceleration", "momentum", "kinetic energy", "potential energy", "optics", "calculus",
+            "differential", "integral", "laplace", "matrix", "determinant", "trigonometry", "derivative",
+            "eigenvalue", "mth 201", "thermodynamic", "first law", "second law", "carnot", "enthalpy", "entropy",
+            "mee 201", "fluid mechanic", "bernoulli", "continuity equation", "reynolds", "viscosity", "mee 202",
+            "strength of material", "young's modulus", "young modulus", "hooke", "tensile stress", "direct strain",
+            "mee 203", "bending moment", "probability", "mean", "median", "standard deviation", "variance",
+            "quadratic", "who are you", "what can you do", "what is jarvis"
+        )
+        return keywords.any { lower.contains(it) }
     }
 
     private fun searchUploadedPdfs(
@@ -261,8 +447,9 @@ object JarvisOfflineBrain {
     ): String? {
         val isExplicitMemoryQuery = lower.contains("remember") || lower.contains("what did we") ||
             lower.contains("last time") || lower.contains("yesterday") || lower.contains("my profile") ||
-            lower.contains("who am i") || lower.contains("what are my courses") || lower.contains("my goal") ||
-            lower.contains("my project") || lower.contains("you recall")
+            lower.contains("who am i") || lower.contains("what is my name") || lower.contains("what are my courses") ||
+            lower.contains("my goal") || lower.contains("my project") || lower.contains("you recall") ||
+            lower.contains("my school") || lower.contains("who are my friends")
 
         if (!isExplicitMemoryQuery) return null
 
@@ -276,6 +463,7 @@ object JarvisOfflineBrain {
             parts.add("• Name: ${profile.userName}")
             parts.add("• Institution: ${profile.school}")
             parts.add("• Courses: ${profile.courses}")
+            if (profile.friends.isNotBlank()) parts.add("• Circle: ${profile.friends}")
             if (profile.yesterdayNote.isNotBlank()) parts.add("• Recent Note: ${profile.yesterdayNote}")
         }
         val lastUserTopic = recentMessages.asReversed().firstOrNull {
@@ -292,8 +480,24 @@ object JarvisOfflineBrain {
         }
     }
 
-    private fun routeMultiDomainKnowledge(lower: String, school: String): String? {
+    private fun routeMultiDomainKnowledge(lower: String, school: String, userName: String): String? {
         return when {
+            // Identity & Assistant Capabilities
+            listOf("who are you", "what are you", "what is jarvis", "who made you", "what can you do").any { lower.contains(it) } ->
+                "I'm J.A.R.V.I.S., your personal AI assistant and study partner for $userName ($school).\n" +
+                    "• Online: Full Gemini AI, deep multi-source internet research, Firebase cloud sync, and vision.\n" +
+                    "• Offline: Step-by-step calculations, unit conversions, uploaded PDF Q&A, quizzes/CBT/tests, timetable & tasks, phone controls, and casual gist!"
+
+            // Networking, Connectivity & Everyday Tech Questions
+            (lower.contains("wifi") || lower.contains("wi-fi")) && isKnowledgeQuestionAboutTopic(lower) ->
+                "How Wi-Fi Works:\n• Wi-Fi transmits data using radio waves (mainly 2.4 GHz for wider range and 5 GHz for faster speeds).\n• Your router converts internet packets from fiber/cellular lines into IEEE 802.11 radio signals picked up by your phone's Wi-Fi antenna."
+            lower.contains("bluetooth") && isKnowledgeQuestionAboutTopic(lower) ->
+                "How Bluetooth Works:\n• Bluetooth is a short-range wireless standard (~2.4 GHz ISM band) using frequency-hopping spread spectrum.\n• It pairs devices cleanly at low power for audio, file transfers, and accessories within ~10 meters."
+            (lower.contains("gps") || lower.contains("location")) && isKnowledgeQuestionAboutTopic(lower) ->
+                "How GPS Works:\n• Your phone receives timing signals from at least 4 satellites orbiting Earth.\n• Using trilateration (measuring signal travel time × speed of light), it computes latitude, longitude, and altitude."
+            lower.contains("operating system") || lower.contains("how does android work") ->
+                "Operating System (OS) Role:\n• Manages CPU scheduling, RAM allocation, storage, hardware drivers, and app sandboxing.\n• Android runs an optimized Linux kernel underneath ART (Android Runtime) and Jetpack app layers."
+
             // Computer Science & Software Engineering
             listOf("algorithm", "big o", "time complexity", "binary search", "linked list", "recursion", "kotlin", "python", "java", "database", "sql", "rest api", "http", "oop", "inheritance", "polymorphism").any { lower.contains(it) } -> {
                 when {
@@ -305,17 +509,23 @@ object JarvisOfflineBrain {
                         "Database & SQL Reference:\n• SELECT columns FROM table WHERE condition ORDER BY col;\n• ACID Properties: Atomicity, Consistency, Isolation, Durability.\n• Normalization (1NF -> 2NF -> 3NF) removes transitive redundancy."
                     lower.contains("oop") || lower.contains("inheritance") || lower.contains("polymorphism") ->
                         "Object-Oriented Programming (4 Pillars):\n1. Encapsulation — hiding internal state behind methods.\n2. Abstraction — exposing essential interfaces only.\n3. Inheritance — reusing and extending base classes.\n4. Polymorphism — same interface, different runtime behavior."
+                    lower.contains("rest api") || lower.contains("http") ->
+                        "HTTP & REST API Basics:\n• GET retrieves data, POST creates resources, PUT/PATCH updates, DELETE removes.\n• Common status codes: 200 OK, 201 Created, 400 Bad Request, 401 Unauthorized, 404 Not Found, 500 Server Error."
                     else ->
                         "Software & Computing Reference:\n• Clean modular functions separate UI, state, and data layers.\n• State your exact language or bug (Kotlin, Python, SQL, HTTP) and I'll walk through the solution step by step."
                 }
             }
+
+            // Statistics & Probability
+            listOf("standard deviation", "variance", "probability", "quadratic formula", "mean median").any { lower.contains(it) } ->
+                "Statistics & Algebra Reference:\n• Mean: x̄ = (Σx) / n • Median: middle sorted value\n• Sample Variance: s² = Σ(x - x̄)² / (n - 1); Std Dev: s = √s²\n• Probability: P(A∪B) = P(A) + P(B) - P(A∩B)\n• Quadratic Formula: x = (-b ± √(b² - 4ac)) / (2a)"
 
             // Chemistry
             listOf("chemistry", "molarity", "mole", "stoichiometry", "acid", "base", "ph ", "titration", "redox", "oxidation", "reduction", "periodic table", "avogadro").any { lower.contains(it) } ->
                 "Chemistry Quick Reference:\n• Moles: n = mass (g) / Molar Mass (g/mol)\n• Molarity: M = moles of solute / Volume (L); Dilution: M₁V₁ = M₂V₂\n• pH = -log₁₀[H⁺] (pH + pOH = 14 at 25°C)\n• Ideal Gas: PV = nRT (R = 8.314 J/mol·K)\n• OIL RIG: Oxidation Is Loss, Reduction Is Gain of electrons."
 
             // Biology
-            listOf("biology", "cell", "mitochondria", "photosynthesis", "osmosis", "diffusion", "dna", "rna", "mitosis", "meiosis", "enzyme", "genetics").any { lower.contains(it) } ->
+            listOf("biology", "cell", "mitochondria", "photosynthesis", "osmosis", "diffusion", "dna", "rna", "mitosis", "meiosis", "enzyme", "genetics", "sickle").any { lower.contains(it) } ->
                 "Biology Quick Reference:\n• Cell Respiration: C₆H₁₂O₆ + 6O₂ -> 6CO₂ + 6H₂O + ATP (Mitochondria)\n• Photosynthesis: 6CO₂ + 6H₂O + Light -> C₆H₁₂O₆ + 6O₂ (Chloroplast)\n• Osmosis: Net water movement through a semi-permeable membrane from high water potential to low water potential.\n• Mitosis yields 2 identical diploid cells; Meiosis yields 4 haploid gametes."
 
             // Physics (Mechanics, Electricity, Magnetism, Optics)
@@ -344,14 +554,12 @@ object JarvisOfflineBrain {
         }
     }
 
-    private fun isAmbiguousPrompt(lower: String, recentMessages: List<ChatMessageRecord>): Boolean {
+    private fun isAmbiguousPrompt(lower: String): Boolean {
         val ambiguousStems = setOf(
             "solve it", "explain it", "explain this", "help me", "do it", "check it",
-            "what about that", "what is this", "calculate this", "answer it", "help", "why"
+            "what about that", "what is this", "calculate this", "answer it", "help", "why", "why?"
         )
-        if (lower in ambiguousStems) return true
-        val tokens = lower.split(Regex("\\s+")).filter { it.isNotBlank() }
-        return tokens.size <= 2 && recentMessages.isEmpty() && !Regex("\\d").containsMatchIn(lower)
+        return lower.trim() in ambiguousStems
     }
 
     /**

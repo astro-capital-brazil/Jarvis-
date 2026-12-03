@@ -25,9 +25,6 @@ class JarvisDiagnostics(
     private val permissionManager: JarvisPermissionManager,
     private val speechManager: JarvisSpeechManager
 ) {
-    companion object {
-        const val EXPECTED_FIREBASE_SHA1 = "41:2C:A4:C0:2D:F1:B2:DA:60:84:53:AC:16:35:E8:14:5C:AE:BF:4C"
-    }
 
     fun runFullCheck(supabaseConfig: SupabaseConfig): DiagnosticReport {
         val checks = mutableListOf<DiagnosticCheckItem>()
@@ -177,24 +174,29 @@ class JarvisDiagnostics(
         val firebaseApps = runCatching { FirebaseApp.getApps(context) }.getOrDefault(emptyList())
         val fbEnsureOk = JarvisApplication.tryEnsureFirebase(context) || firebaseApps.isNotEmpty()
         val projectId = firebaseApps.firstOrNull()?.options?.projectId ?: resolveStringResource("project_id")
-        val webClientId = resolveStringResource("default_web_client_id")
+        val gsWebClientId = resolveStringResource("default_web_client_id")
+        val effectiveWebClientId = com.example.firebase.resolveWebClientId(context)
         val dbId = resolveStringResource("firestore_database_id")
-        val fbConfigOk = fbEnsureOk && !projectId.isNullOrBlank() && !webClientId.isNullOrBlank() && !dbId.isNullOrBlank()
+            ?: "ai-studio-android-jarvisgh-8627f0f4-ad4c-4cdd-9992-cb972823dcf1"
+        val fbConfigOk = fbEnsureOk && !projectId.isNullOrBlank() && !effectiveWebClientId.isNullOrBlank() && dbId.isNotBlank()
         checks.add(
             DiagnosticCheckItem(
                 name = "Firebase Project & OAuth Config",
                 category = "Firebase",
                 passed = fbConfigOk,
-                detail = if (fbConfigOk) {
-                    "Active (project=$projectId, db=${dbId?.take(22)}…, OAuth Web Client present)."
-                } else {
-                    "Incomplete Firebase config (ensure google-services.json & firebase_applet_config.xml match)."
+                detail = when {
+                    fbConfigOk && !gsWebClientId.isNullOrBlank() ->
+                        "Active from google-services.json (project=$projectId, db=${dbId.take(22)}…, OAuth Web Client present)."
+                    fbConfigOk ->
+                        "Active via built-in Firebase & OAuth fallback config (project=$projectId, db=${dbId.take(22)}…)."
+                    else ->
+                        "Incomplete Firebase config (ensure=$fbEnsureOk, project=$projectId, db=${dbId.isNotBlank()})."
                 }
             )
         )
 
         // 13. APK Signing SHA-1 vs Registered Firebase Certificate
-        val runtimeSha1 = computeApkSha1Fingerprint()
+        val runtimeSha1 = getApkSha1Fingerprint()
         val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
         val shaMatch = when {
             runtimeSha1 == null && isRobolectric -> true
@@ -207,11 +209,16 @@ class JarvisDiagnostics(
                 category = "Firebase",
                 passed = shaMatch,
                 detail = when {
-                    runtimeSha1 == null && isRobolectric -> "Test runtime detected (skipping keystore check; expected=$EXPECTED_FIREBASE_SHA1)."
-                    runtimeSha1 == null -> "Could not read APK signing certificate fingerprint."
-                    shaMatch -> "SHA-1 matches registered Firebase OAuth client ($runtimeSha1)."
-                    else -> "MISMATCH! APK SHA-1=$runtimeSha1 but Firebase expects $EXPECTED_FIREBASE_SHA1. Rebuild with debug.keystore!"
-                }
+                    runtimeSha1 == null && isRobolectric ->
+                        "Test runtime detected (skipping keystore check; expected=$EXPECTED_FIREBASE_SHA1)."
+                    runtimeSha1 == null ->
+                        "Could not read APK signing certificate fingerprint."
+                    shaMatch ->
+                        "SHA-1 matches registered Firebase OAuth client ($runtimeSha1)."
+                    else ->
+                        "MISMATCH! Installed APK SHA-1 is $runtimeSha1, while Firebase OAuth currently expects $EXPECTED_FIREBASE_SHA1. Rebuild via updated GitHub Actions (debug.keystore.base64) OR tap Copy APK SHA-1 below and add it in Firebase Console."
+                },
+                actionHint = if (!shaMatch && runtimeSha1 != null) "Copy APK SHA-1" else ""
             )
         )
 
@@ -256,27 +263,12 @@ class JarvisDiagnostics(
         return DiagnosticReport(generatedAtLabel = stamp, checks = checks)
     }
 
+    fun getApkSha1Fingerprint(): String? = computeApkSha1Fingerprint(context)
+
     private fun resolveStringResource(name: String): String? {
         return runCatching {
             val resId = context.resources.getIdentifier(name, "string", context.packageName)
             if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
-        }.getOrNull()
-    }
-
-    @Suppress("DEPRECATION")
-    private fun computeApkSha1Fingerprint(): String? {
-        return runCatching {
-            val pm = context.packageManager
-            val rawCerts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-                val signingInfo = info.signingInfo ?: return null
-                if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
-            } else {
-                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
-            }
-            val certBytes = rawCerts?.firstOrNull()?.toByteArray() ?: return null
-            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
-            digest.joinToString(":") { b -> String.format(Locale.US, "%02X", b) }
         }.getOrNull()
     }
 
@@ -288,6 +280,27 @@ class JarvisDiagnostics(
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         } catch (_: Exception) {
             false
+        }
+    }
+
+    companion object {
+        const val EXPECTED_FIREBASE_SHA1 = "41:2C:A4:C0:2D:F1:B2:DA:60:84:53:AC:16:35:E8:14:5C:AE:BF:4C"
+
+        @Suppress("DEPRECATION")
+        fun computeApkSha1Fingerprint(context: Context): String? {
+            return runCatching {
+                val pm = context.packageManager
+                val rawCerts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                    val signingInfo = info.signingInfo ?: return null
+                    if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+                } else {
+                    pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+                }
+                val certBytes = rawCerts?.firstOrNull()?.toByteArray() ?: return null
+                val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+                digest.joinToString(":") { b -> String.format(Locale.US, "%02X", b) }
+            }.getOrNull()
         }
     }
 }

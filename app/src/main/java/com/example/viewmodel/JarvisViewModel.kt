@@ -1707,6 +1707,8 @@ class JarvisViewModel(
         _diagnosticReport.value = diagnosticsEngine.runFullCheck(supabaseConfig.value)
     }
 
+    fun getRuntimeApkSha1(): String? = diagnosticsEngine.getApkSha1Fingerprint()
+
     fun dismissDiagnostics() {
         _diagnosticReport.value = null
     }
@@ -2713,9 +2715,10 @@ class JarvisViewModel(
         if (hasUrl) return true
         val cues = listOf(
             "search ", "google ", "check mau", "exam timetable", "check my result",
-            "latest news", "news for nigeria", "score", "man u", "fuel", "price of",
-            "weather", "find past questions", "find youtube", "youtube video",
-            "summarize this link", "online", "today's rate", "dollar rate"
+            "latest news", "news for nigeria", "match score", "live score", "score yesterday",
+            "man u", "fuel price", "petrol price", "price of", "weather", "find past questions",
+            "find youtube", "youtube video", "summarize this link", "search online",
+            "check online", "find online", "today's rate", "dollar rate"
         )
         return cues.any { lower.contains(it) }
     }
@@ -2842,16 +2845,24 @@ class JarvisViewModel(
     }
 
     private fun isScreenQuestionPrompt(text: String): Boolean {
-        val lower = text.lowercase()
+        val lower = text.lowercase().trim()
         if (isExplicitScreenMention(lower)) return true
-        val cues = listOf(
-            "what do you understand", "understand here", "explain this", "solve this",
-            "translate this", "summarize this", "what is this", "help me with this",
-            "read this", "wetin be this", "break this down", "solve this question",
-            "look at this", "tell me what is here", "what is on my screen", "whats on my screen",
-            "what is here", "what do you see"
+        // Never hijack academic theory questions ("What do you understand by Gauss's Law?")
+        if (lower.contains("what do you understand by")) return false
+
+        val explicitScreenCues = listOf(
+            "understand here", "tell me what is here", "what is on my screen",
+            "whats on my screen", "what do you see", "look at my screen"
         )
-        return cues.any { lower.contains(it) }
+        if (explicitScreenCues.any { lower.contains(it) }) return true
+
+        val shortDeicticCues = listOf(
+            "what do you understand", "explain this", "solve this", "translate this",
+            "summarize this", "what is this", "help me with this", "read this",
+            "wetin be this", "break this down", "solve this question", "look at this", "what is here"
+        )
+        val wordCount = lower.split(Regex("\\s+")).filter { it.isNotBlank() }.size
+        return isScreenSharing.value && wordCount <= 6 && shortDeicticCues.any { lower.contains(it) }
     }
 
     private suspend fun runAiChatStream(userText: String, mode: JarvisMode) {
@@ -3076,7 +3087,9 @@ class JarvisViewModel(
     }
 
     private fun detectMood(text: String): JarvisMode {
-        val lower = text.lowercase()
+        val lower = text.lowercase().trim()
+        val isPureQuestion = JarvisOfflineBrain.isInformationalQuestion(lower) &&
+            !JarvisOfflineBrain.isImperativeDeviceCommand(lower)
         return when {
             lower.contains("roast me") || lower.contains("roast") -> JarvisMode.ROAST
             lower.contains("hype me") || lower.contains("hype") -> JarvisMode.HYPE
@@ -3084,14 +3097,15 @@ class JarvisViewModel(
             lower.contains("night review") || lower.contains("review my day") -> JarvisMode.NIGHT_REVIEW
             lower.contains("briefing") -> JarvisMode.BRIEFING
             isStudyPrompt(lower) -> JarvisMode.STUDY
-            lower.contains("waxup") || lower.contains("lol") || lower.contains("haha") ||
-                lower.contains("lmao") || lower.contains("gist") || lower.contains("sup") ||
-                lower.contains("how far") || lower.contains("my ghee") || lower.contains("buddy") ||
-                lower.contains("girl") || lower.contains("joke") -> JarvisMode.JIST
-            lower.contains("brightness") || lower.contains("volume") || lower.contains("bluetooth") ||
-                lower.contains("flashlight") || lower.contains("torch") || lower.contains("wifi") ||
-                lower.contains("data") || lower.contains("open ") || lower.contains("remind me") ||
-                lower.contains("voice") || lower.contains("notification") || lower.startsWith("add task") -> JarvisMode.TASK
+            JarvisOfflineBrain.isGistOrCasualChat(lower, JarvisMode.NORMAL) ||
+                lower.contains("waxup") || lower.contains("sup") || lower.contains("how far") ||
+                lower.contains("my ghee") || lower.contains("buddy") || lower.contains("girl") -> JarvisMode.JIST
+            !isPureQuestion && (
+                lower.contains("brightness") || lower.contains("volume") || lower.contains("bluetooth") ||
+                    lower.contains("flashlight") || lower.contains("torch") || lower.contains("wifi") ||
+                    lower.contains("turn on") || lower.contains("turn off") || lower.contains("open ") ||
+                    lower.contains("remind me") || lower.startsWith("add task")
+                ) -> JarvisMode.TASK
             else -> JarvisMode.NORMAL
         }
     }
@@ -3108,7 +3122,13 @@ class JarvisViewModel(
     }
 
     private suspend fun tryHandleLocalCommand(text: String, activity: Activity?): String? {
-        val lower = text.lowercase().trim()
+        val lower = JarvisOfflineBrain.stripWakePrefix(text).lowercase().trim()
+        // Never hijack informational/academic questions ("what is wifi", "calculate volume", "how does gps work", "sickle cell")
+        // unless the user explicitly issued an imperative hardware/personal-inbox command.
+        val isPureKnowledgeOrMathQuestion =
+            (JarvisOfflineBrain.isInformationalQuestion(lower) && !JarvisOfflineBrain.isImperativeDeviceCommand(lower)) ||
+                JarvisMathEngine.evaluateQuery(text) != null ||
+                JarvisOfflineBrain.evaluateArithmeticExpression(text) != null
 
         // 0a. System Navigation & Deep In-App Accessibility Actions (works offline & hands-free)
         JarvisAutopilotEngine.isSystemNavigationCommand(lower)?.let { navAction ->
@@ -3160,13 +3180,26 @@ class JarvisViewModel(
             return "System Consciousness Report, Boss: Mode=${if (sc.offlineModeForced) "OFFLINE" else if (sc.isOnline) "ONLINE" else "IDLE"}, Foreground=${sc.activeForegroundApp}, Data=${if (sc.mobileDataOn) "ON" else "OFF"}, Wi-Fi=${if (sc.wifiOn) "ON" else "OFF"}, BT=${if (sc.bluetoothOn) "ON" else "OFF"}, Last Autopilot: ${sc.lastAutopilotAction}."
         }
 
-        // 0c. Diagnostics Shortcut
-        if (lower.contains("diagnostic") || lower.contains("system check") || lower.contains("test all")) {
+        // 0c. Diagnostics Shortcut (only when explicitly requested, never "what is diagnostic testing")
+        if (!isPureKnowledgeOrMathQuestion && (lower.contains("diagnostic") || lower.contains("system check") || lower.contains("test all"))) {
             runDiagnostics()
             val rep = _diagnosticReport.value
             return if (rep != null) {
                 "Diagnostic finished: ${rep.passedCount}/${rep.totalCount} checks passed. Check the diagnostic report screen for details."
             } else "Diagnostic report opened, Boss."
+        }
+
+        // Bail early from device hardware toggles/shortcuts if user asked an informational question or math problem
+        if (isPureKnowledgeOrMathQuestion) {
+            // Still allow explicit personal inbox / time queries ("what are my notifications", "read my email")
+            if (lower.contains("read my email") || lower.contains("check my email") || lower.contains("check email") ||
+                lower.contains("my notification") || lower.contains("unread notification") ||
+                lower.contains("wetin e talk") || lower.contains("what did he say") || lower.contains("what did she say")
+            ) {
+                // Allow fallthrough to section 11 below
+            } else {
+                return null
+            }
         }
 
         // 0b. Upgrade 10 Smart Talk Standby Dismissal
@@ -3445,7 +3478,7 @@ class JarvisViewModel(
             _deviceControls.update { it.copy(bluetoothOn = true) }
             return phoneControlManager.setBluetoothEnabled(true)
         }
-        if (lower.contains("connect")) {
+        if (lower.startsWith("connect") || lower.contains("connect bluetooth") || lower.contains("connect to")) {
             val matched = _deviceControls.value.discoveredDevices.firstOrNull { lower.contains(it.name.lowercase()) }
             val devName = matched?.name ?: "Bluetooth Device"
             connectBluetoothDevice(devName)
@@ -3625,7 +3658,7 @@ class JarvisViewModel(
             return "✅ Rendered 1080x1350 PNG Poster \"$title\" in Dashboard > Studio, Boss!"
         }
         // Upgrades 21, 24, 25, 27: SOS, Voice Reader, Torch/Connect, File Share, Download, Portal, App Update
-        if (lower.contains("i no well") || lower.contains("not feeling well") || lower.contains("sick") || lower.contains("headache")) {
+        if (!lower.contains("sickle") && Regex("\\b(?:i\\s+no\\s+well|not\\s+feeling\\s+well|i\\s+am\\s+sick|i'm\\s+sick|feeling\\s+sick|sick|headache)\\b").containsMatchIn(lower)) {
             return "Boss, what symptoms are you feeling? Would you like me to send an SOS alert to your emergency contact, find the nearest pharmacy in Yola, or set a medication reminder?"
         }
         if (lower == "sos" || lower.contains("send sos") || lower.contains("emergency help")) {
