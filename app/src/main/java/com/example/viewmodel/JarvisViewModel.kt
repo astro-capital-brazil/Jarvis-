@@ -23,6 +23,7 @@ import com.example.data.JarvisCredentialVault
 import com.example.data.JarvisFirestoreRepository
 import com.example.data.JarvisMemoryManager
 import com.example.data.JarvisPdfManager
+import com.example.data.JarvisPdfTextExtractor
 import com.example.data.JarvisMathEngine
 import com.example.model.JarvisMemoryItem
 import com.example.model.MemoryCategory
@@ -917,13 +918,28 @@ class JarvisViewModel(
                 _errorBanner.value = "Could not open selected PDF file, Boss."
                 return@launch
             }
-            val pageBitmaps = pdfManager.renderPdfPagesToBitmaps(imported.filePath, maxPages = 2)
-            val quickMeta = aiRepository.extractPdfQuickSummary(imported.title, pageBitmaps)
-            val subjectLine = Regex("SUBJECT:\\s*(.+)", RegexOption.IGNORE_CASE).find(quickMeta)?.groupValues?.get(1)?.trim()
-                ?: "Mechanical Eng"
-            val summaryLine = Regex("SUMMARY:\\s*(.+)", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-                .find(quickMeta)?.groupValues?.get(1)?.trim()
-                ?: quickMeta
+            val extractedFull = pdfManager.extractFullPdfContent(imported.filePath)
+            val inferredSubject = JarvisPdfTextExtractor.inferSubjectFromContent(imported.title, extractedFull)
+            val needsVisionScan = phoneControlManager.isNetworkConnected() &&
+                !settingsState.value.offlineModeForced &&
+                extractedFull.length < 180
+            val pageBitmaps = if (needsVisionScan) {
+                pdfManager.renderPdfPagesToBitmaps(imported.filePath, maxPages = 2)
+            } else emptyList()
+
+            val quickMeta = if (pageBitmaps.isNotEmpty() || (phoneControlManager.isNetworkConnected() && !settingsState.value.offlineModeForced)) {
+                runCatching { aiRepository.extractPdfQuickSummary(imported.title, pageBitmaps) }.getOrNull()
+            } else null
+
+            val subjectLine = quickMeta?.let {
+                Regex("SUBJECT:\\s*(.+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.trim()
+            }?.takeIf { it.isNotBlank() } ?: inferredSubject
+
+            val summaryLine = quickMeta?.let {
+                Regex("SUMMARY:\\s*(.+)", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                    .find(it)?.groupValues?.get(1)?.trim()
+            }?.takeIf { it.isNotBlank() }
+                ?: extractedFull.take(480).ifBlank { "${imported.title} (${imported.pageCount} pages, $subjectLine)" }
 
             val pdfItem = PdfVaultItem(
                 id = imported.id,
@@ -931,7 +947,7 @@ class JarvisViewModel(
                 subject = subjectLine.take(40),
                 filePath = imported.filePath,
                 summaryText = summaryLine,
-                extractedContent = summaryLine,
+                extractedContent = extractedFull.ifBlank { summaryLine },
                 pageCount = imported.pageCount,
                 progressPercent = 10
             )
@@ -940,10 +956,10 @@ class JarvisViewModel(
             vaultRepository.logTimeline(
                 topic = pdfItem.title,
                 category = "PDF Uploaded",
-                summary = "Saved ${pdfItem.pageCount}-page PDF (${pdfItem.subject})"
+                summary = "Scanned ${pdfItem.pageCount}-page PDF (${pdfItem.subject}, ${extractedFull.length} chars)"
             )
             _isThinking.value = false
-            val msg = "PDF saved to My PDFs, Boss: \"${pdfItem.title}\" (${pdfItem.pageCount} pages, ${pdfItem.subject}). Ask me to summarize, explain any page, set quiz questions, or remind you later!"
+            val msg = "PDF scanned and saved to My PDFs, Boss: \"${pdfItem.title}\" (${pdfItem.pageCount} pages, ${pdfItem.subject}). Ask me to summarize, explain any page, or generate quiz/test/exam questions from it!"
             repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.STUDY)
             speakIfUnmuted(msg)
         }
@@ -952,19 +968,56 @@ class JarvisViewModel(
     fun askAboutPdf(pdf: PdfVaultItem, userPrompt: String) {
         activePdfContextId = pdf.id
         viewModelScope.launch {
-            repository.addMessage(MessageSender.USER, "📄 [${pdf.title}] $userPrompt", JarvisMode.STUDY)
+            val workingPdf = if (!pdf.extractedContent.contains("[Page ", ignoreCase = true) && pdf.filePath.isNotBlank()) {
+                val scanned = pdfManager.extractFullPdfContent(pdf.filePath)
+                if (scanned.isNotBlank()) {
+                    val upgraded = pdf.copy(
+                        extractedContent = scanned,
+                        subject = if (pdf.subject == "Mechanical Eng" || pdf.subject.isBlank()) {
+                            JarvisPdfTextExtractor.inferSubjectFromContent(pdf.title, scanned)
+                        } else pdf.subject
+                    )
+                    vaultRepository.upsertPdf(upgraded)
+                    upgraded
+                } else pdf
+            } else pdf
+
+            repository.addMessage(MessageSender.USER, "📄 [${workingPdf.title}] $userPrompt", JarvisMode.STUDY)
             val pageMatch = Regex("page\\s+(\\d+)", RegexOption.IGNORE_CASE).find(userPrompt)
             val targetPage = pageMatch?.groupValues?.get(1)?.toIntOrNull()
-            val bitmaps = if (pdf.filePath.isNotBlank()) {
-                pdfManager.renderPdfPagesToBitmaps(pdf.filePath, targetPageOneIndexed = targetPage, maxPages = 3)
+            val bitmaps = if (workingPdf.filePath.isNotBlank() &&
+                phoneControlManager.isNetworkConnected() &&
+                !settingsState.value.offlineModeForced
+            ) {
+                pdfManager.renderPdfPagesToBitmaps(workingPdf.filePath, targetPageOneIndexed = targetPage, maxPages = 3)
             } else emptyList()
 
             _isThinking.value = true
             _streamingReply.value = ""
             try {
+                if (settingsState.value.offlineModeForced || !phoneControlManager.isNetworkConnected()) {
+                    val history = (messagesState.value as? UiState.Success)?.data.orEmpty()
+                    val offlinePdfReply = JarvisOfflineBrain.buildReply(
+                        userText = "In PDF ${workingPdf.title}: $userPrompt",
+                        mode = JarvisMode.STUDY,
+                        memory = (profileState.value as? UiState.Success)?.data,
+                        weatherSummary = _gombeYolaWeather.value,
+                        voiceStyle = settingsState.value.voiceStyle,
+                        batteryPercent = phoneControlManager.getBatteryPercent(),
+                        pdfs = listOf(workingPdf) + pdfsState.value.filterNot { it.id == workingPdf.id },
+                        relevantMemories = memoryManager.retrieveRelevantMemories(userPrompt, maxItems = 4),
+                        recentMessages = history
+                    )
+                    _streamingReply.value = null
+                    _isThinking.value = false
+                    repository.addMessage(MessageSender.JARVIS, offlinePdfReply, JarvisMode.STUDY)
+                    speakIfUnmuted(offlinePdfReply)
+                    return@launch
+                }
+
                 var latest = ""
                 aiRepository.streamPdfAnalysis(
-                    pdfItem = pdf,
+                    pdfItem = workingPdf,
                     pageBitmaps = bitmaps,
                     userPrompt = userPrompt,
                     memory = (profileState.value as? UiState.Success)?.data,
@@ -976,10 +1029,10 @@ class JarvisViewModel(
                 _streamingReply.value = null
                 _isThinking.value = false
                 if (latest.isNotBlank()) {
-                    val newProgress = (pdf.progressPercent + 20).coerceAtMost(100)
-                    vaultRepository.updatePdfProgress(pdf.id, newProgress)
+                    val newProgress = (workingPdf.progressPercent + 20).coerceAtMost(100)
+                    vaultRepository.updatePdfProgress(workingPdf.id, newProgress)
                     vaultRepository.logTimeline(
-                        topic = pdf.title,
+                        topic = workingPdf.title,
                         category = "PDF Study",
                         summary = "${userPrompt.take(70)} ($newProgress% progress)"
                     )
@@ -2287,7 +2340,13 @@ class JarvisViewModel(
     fun sendUserMessage(rawInput: String, activity: Activity? = null) {
         vaultRepository.touchInteraction()
         val pendingImg = _pendingImage.value
-        val text = rawInput.trim().ifBlank {
+        val normalized = JarvisSpeechManager.normalizeSpokenTranscript(rawInput)
+        if (pendingImg == null && normalized.isNotBlank() &&
+            (speechManager.isSpeaking.value && speechManager.isRecentTtsEcho(normalized))
+        ) {
+            return
+        }
+        val text = normalized.ifBlank {
             if (pendingImg != null) "What is this? Identify or solve it." else ""
         }
         if (text.isEmpty() && pendingImg == null) return
@@ -2818,7 +2877,10 @@ class JarvisViewModel(
                 timetable = timetable,
                 weatherSummary = _gombeYolaWeather.value,
                 voiceStyle = settingsState.value.voiceStyle,
-                batteryPercent = phoneControlManager.getBatteryPercent()
+                batteryPercent = phoneControlManager.getBatteryPercent(),
+                pdfs = pdfsState.value,
+                relevantMemories = memoryManager.retrieveRelevantMemories(userText, maxItems = 5),
+                recentMessages = history
             )
             repository.addMessage(MessageSender.JARVIS, offlineReply, mode)
             speakIfUnmuted(offlineReply)
@@ -2966,7 +3028,10 @@ class JarvisViewModel(
         timetable = timetable,
         weatherSummary = _gombeYolaWeather.value,
         voiceStyle = settingsState.value.voiceStyle,
-        batteryPercent = phoneControlManager.getBatteryPercent()
+        batteryPercent = phoneControlManager.getBatteryPercent(),
+        pdfs = pdfsState.value,
+        relevantMemories = memoryManager.retrieveRelevantMemories(userText, maxItems = 5),
+        recentMessages = (messagesState.value as? UiState.Success)?.data.orEmpty()
     )
 
     private fun generateIntelligentScreenFallback(prompt: String, isScreenCapture: Boolean): String {
@@ -3748,13 +3813,13 @@ class JarvisViewModel(
     private fun resolveCourseFromText(lower: String): String = when {
         lower.contains("mee 202") || lower.contains("fluid") -> "MEE 202"
         lower.contains("mee 203") || lower.contains("strength") -> "MEE 203"
-        lower.contains("mee") || lower.contains("thermo") -> "MEE 201"
+        lower.contains("mee 201") || lower.contains("thermo") -> "MEE 201"
         lower.contains("mth") || lower.contains("math") || lower.contains("calc") -> "MTH"
         lower.contains("phy") -> "PHY 202"
         lower.contains("chm") || lower.contains("chem") -> "CHM"
         lower.contains("bio") -> "BIO"
         lower.contains("gst") -> "GST"
-        else -> "MEE 201"
+        else -> "GENERAL"
     }
 
     private fun speakIfUnmuted(text: String) {

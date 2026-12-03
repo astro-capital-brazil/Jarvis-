@@ -36,6 +36,14 @@ class JarvisSpeechManager(private val context: Context) {
     private var manuallyStopped = false
     private var activeLocaleTag: String = resolveInitialLocaleTag()
 
+    @Volatile
+    private var activeUtteranceId: String? = null
+    @Volatile
+    private var lastSpokenNormalized: String = ""
+    @Volatile
+    private var lastSpokenEndedAtMillis: Long = 0L
+    private var pendingResumeRunnable: Runnable? = null
+
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
@@ -68,25 +76,23 @@ class JarvisSpeechManager(private val context: Context) {
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             _isSpeaking.value = true
+                            pendingResumeRunnable?.let { mainHandler.removeCallbacks(it) }
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            _isSpeaking.value = false
-                            mainHandler.post {
-                                pendingOneShotDoneCallback?.invoke()
-                                pendingOneShotDoneCallback = null
-                                onSpeechDoneCallback?.invoke()
+                            if (activeUtteranceId != null && utteranceId != null && utteranceId != activeUtteranceId) {
+                                return
                             }
+                            lastSpokenEndedAtMillis = System.currentTimeMillis()
+                            _isSpeaking.value = false
+                            schedulePostSpeechResume()
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
+                            lastSpokenEndedAtMillis = System.currentTimeMillis()
                             _isSpeaking.value = false
-                            mainHandler.post {
-                                pendingOneShotDoneCallback?.invoke()
-                                pendingOneShotDoneCallback = null
-                                onSpeechDoneCallback?.invoke()
-                            }
+                            schedulePostSpeechResume()
                         }
                     })
                 } else {
@@ -102,6 +108,21 @@ class JarvisSpeechManager(private val context: Context) {
             _lastDiagnosticError.value = "TTS unavailable on device: ${err.localizedMessage}"
             Log.w(TAG, "TextToSpeech constructor failed safely", err)
         }
+    }
+
+    private fun schedulePostSpeechResume() {
+        pendingResumeRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            pendingResumeRunnable = null
+            if (!_isSpeaking.value && !manuallyStopped) {
+                pendingOneShotDoneCallback?.invoke()
+                pendingOneShotDoneCallback = null
+                onSpeechDoneCallback?.invoke()
+            }
+        }
+        pendingResumeRunnable = r
+        // 1050ms acoustic tail cooldown prevents device microphone from picking up Jarvis speaker echo
+        mainHandler.postDelayed(r, 1050L)
     }
 
     private fun resolveInitialLocaleTag(): String {
@@ -125,7 +146,66 @@ class JarvisSpeechManager(private val context: Context) {
         }
     }
 
+    fun isRecentTtsEcho(candidate: String): Boolean {
+        val elapsed = System.currentTimeMillis() - lastSpokenEndedAtMillis
+        return isLikelyEchoTranscript(candidate, lastSpokenNormalized, elapsed, maxWindowMs = 6000L)
+    }
+
     companion object {
+        private val ACADEMIC_CODE_MAP = listOf(
+            Regex("\\b(?:me|emmy|mi|mee)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "MEE $1",
+            Regex("\\b(?:math|mat|mth)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "MTH $1",
+            Regex("\\b(?:pi|pie|fi|phy)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "PHY $1",
+            Regex("\\b(?:chem|chm)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "CHM $1",
+            Regex("\\b(?:bio)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "BIO $1",
+            Regex("\\b(?:gst)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "GST $1",
+            Regex("^(?:hey|ok|yo)?\\s*(?:javis|jarviz|gervis|jervis|charvis)\\b", RegexOption.IGNORE_CASE) to "Jarvis"
+        )
+
+        fun normalizeSpokenTranscript(raw: String): String {
+            var out = raw.trim().replace(Regex("\\s+"), " ")
+            if (out.isBlank()) return ""
+            ACADEMIC_CODE_MAP.forEach { (pattern, replacement) ->
+                out = out.replace(pattern, replacement)
+            }
+            return out.trim()
+        }
+
+        fun selectBestRecognitionCandidate(matches: List<String>?): String {
+            if (matches.isNullOrEmpty()) return ""
+            val cleaned = matches.map { normalizeSpokenTranscript(it) }.filter { it.isNotBlank() }
+            if (cleaned.isEmpty()) return ""
+            return cleaned.maxByOrNull { candidate ->
+                val l = candidate.lowercase()
+                var score = candidate.length.coerceAtMost(60)
+                if (l.contains("jarvis")) score += 50
+                if (Regex("\\b(MEE|MTH|PHY|CHM|BIO|GST)\\s*\\d{3}\\b", RegexOption.IGNORE_CASE).containsMatchIn(candidate)) {
+                    score += 35
+                }
+                if (Regex("\\d").containsMatchIn(candidate)) score += 10
+                score
+            } ?: cleaned.first()
+        }
+
+        fun isLikelyEchoTranscript(
+            heardRaw: String,
+            lastSpokenNormalized: String,
+            msSinceSpeechEnded: Long,
+            maxWindowMs: Long = 6000L
+        ): Boolean {
+            if (lastSpokenNormalized.isBlank() || msSinceSpeechEnded > maxWindowMs) return false
+            val heardNorm = heardRaw.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+            if (heardNorm.length < 4) return false
+            if (lastSpokenNormalized.contains(heardNorm) || heardNorm.contains(lastSpokenNormalized.take(30))) {
+                return true
+            }
+            val heardTokens = heardNorm.split(" ").filter { it.length >= 3 }.toSet()
+            val spokenTokens = lastSpokenNormalized.split(" ").filter { it.length >= 3 }.toSet()
+            if (heardTokens.isEmpty() || spokenTokens.isEmpty()) return false
+            val overlap = heardTokens.count { it in spokenTokens }.toFloat() / heardTokens.size.toFloat()
+            return overlap >= 0.45f
+        }
+
         fun sanitizeForSpeech(raw: String): String {
             return raw
                 .replace(Regex("\\[STUDIO_IMG:[^\\]]+\\]"), " ")
@@ -153,7 +233,6 @@ class JarvisSpeechManager(private val context: Context) {
 
                 val preferred = when (gender) {
                     VoiceGender.MALE -> {
-                        // Calm, charismatic British accent delivering natural conversational American-English phrasing
                         engine.setPitch(0.91f)
                         engine.setSpeechRate(0.98f * cleanRate)
                         ukVoices.firstOrNull { v ->
@@ -216,23 +295,38 @@ class JarvisSpeechManager(private val context: Context) {
             onComplete?.invoke()
             return
         }
+        pendingResumeRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingResumeRunnable = null
         pendingOneShotDoneCallback = onComplete
+        lastSpokenNormalized = cleanForSpeech.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val uttId = UUID.randomUUID().toString()
+        activeUtteranceId = uttId
         try {
-            tts?.speak(cleanForSpeech, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+            // Stop active mic before speaking so mic cannot capture TTS output
+            if (_isListening.value) {
+                runCatching { speechRecognizer?.cancel() }
+                _isListening.value = false
+            }
+            tts?.speak(cleanForSpeech, TextToSpeech.QUEUE_FLUSH, null, uttId)
         } catch (e: Exception) {
             Log.w(TAG, "TTS speak failed", e)
             pendingOneShotDoneCallback = null
+            _isSpeaking.value = false
             onComplete?.invoke()
         }
     }
 
     fun stopSpeaking() {
+        pendingResumeRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingResumeRunnable = null
         pendingOneShotDoneCallback = null
+        activeUtteranceId = null
         try {
             tts?.stop()
         } catch (_: Exception) {
         }
         _isSpeaking.value = false
+        lastSpokenEndedAtMillis = System.currentTimeMillis()
     }
 
     fun startListening(
@@ -293,7 +387,6 @@ class JarvisSpeechManager(private val context: Context) {
                         _partialTranscript.value = ""
                         if (manuallyStopped) return
 
-                        // Automatic fallback if locale is unsupported or recognizer was briefly busy
                         if ((error == 12 || error == 13) && activeLocaleTag != "en-US" && retryAttempt == 0) {
                             activeLocaleTag = "en-US"
                             startListeningInternal(onResult, onError, retryAttempt = 1)
@@ -328,8 +421,12 @@ class JarvisSpeechManager(private val context: Context) {
                         _rmsLevel.value = 0f
                         _partialTranscript.value = ""
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val spoken = matches?.firstOrNull()?.trim().orEmpty()
+                        val spoken = selectBestRecognitionCandidate(matches)
                         if (spoken.isNotEmpty()) {
+                            if (_isSpeaking.value || isRecentTtsEcho(spoken)) {
+                                Log.d(TAG, "Ignored TTS self-echo in foreground speech: $spoken")
+                                return
+                            }
                             _lastDiagnosticError.value = null
                             onResult(spoken)
                         } else {
@@ -343,7 +440,7 @@ class JarvisSpeechManager(private val context: Context) {
                             ?.firstOrNull()
                             .orEmpty()
                         if (partial.isNotBlank()) {
-                            _partialTranscript.value = partial
+                            _partialTranscript.value = normalizeSpokenTranscript(partial)
                         }
                     }
 
@@ -357,8 +454,8 @@ class JarvisSpeechManager(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, activeLocaleTag)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
             }
@@ -388,6 +485,8 @@ class JarvisSpeechManager(private val context: Context) {
     fun release() {
         mainHandler.post {
             manuallyStopped = true
+            pendingResumeRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingResumeRunnable = null
             pendingOneShotDoneCallback = null
             try {
                 speechRecognizer?.cancel()

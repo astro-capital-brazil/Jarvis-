@@ -784,108 +784,125 @@ fun JarvisScreen(
                             onToggleHandsFree = { viewModel.toggleHandsFreeMode(!settings.handsFreeModeEnabled) }
                         )
 
-                        // Share My Screen With Jarvis Bar in CHAT Tab
+                        // Organized Chat Quick-Workspace Bar (Screen Share + PDFs + Notes)
                         Surface(
-                            onClick = { if (isScreenSharing) viewModel.stopScreenSharing() else startScreenShareFlow() },
-                            color = if (isScreenSharing) EmeraldOnline.copy(alpha = 0.16f) else ArcCyan.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, if (isScreenSharing) EmeraldOnline else ArcCyan.copy(alpha = 0.6f)),
-                            shape = RoundedCornerShape(12.dp),
+                            color = if (isScreenSharing) EmeraldOnline.copy(alpha = 0.14f) else HudSurface.copy(alpha = 0.90f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isScreenSharing) EmeraldOnline else ArcCyan.copy(alpha = 0.40f)
+                            ),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
-                                .testTag("chat_screen_share_button")
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            if (isScreenSharing) viewModel.stopScreenSharing() else startScreenShareFlow()
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .testTag("chat_screen_share_button"),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(
-                                        imageVector = if (isScreenSharing) Icons.Filled.StopScreenShare else Icons.Filled.PresentToAll,
-                                        contentDescription = "Share Screen",
-                                        tint = if (isScreenSharing) EmeraldOnline else ArcCyan,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = if (isScreenSharing) "JARVIS CAN SEE YOUR SCREEN" else "Share My Screen With Jarvis",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isScreenSharing) EmeraldOnline else ArcCyan
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isScreenSharing) Icons.Filled.StopScreenShare else Icons.Filled.PresentToAll,
+                                            contentDescription = "Share Screen",
+                                            tint = if (isScreenSharing) EmeraldOnline else ArcCyan,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = if (isScreenSharing) "Ask 'What do you understand here?' or 'Solve this'" else "Tap once to let Jarvis read pages, PDFs, & chats",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary
+                                            text = if (isScreenSharing) {
+                                                "JARVIS LIVE SCREEN ACTIVE — Ask 'Solve this'"
+                                            } else {
+                                                "Share Screen With Jarvis"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isScreenSharing) EmeraldOnline else ArcCyan,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Surface(
+                                        color = if (isScreenSharing) AlertCrimson.copy(alpha = 0.16f) else StarkGold.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isScreenSharing) "STOP" else "SHARE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isScreenSharing) AlertCrimson else StarkGold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
                                 }
-                                Text(
-                                    text = if (isScreenSharing) "STOP" else "SHARE",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isScreenSharing) AlertCrimson else StarkGold
-                                )
-                            }
-                        }
 
-                        // PDF Vault & Handwritten Note Quick Bar in CHAT Tab
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { runCatching { pdfPickerLauncher.launch(arrayOf("application/pdf")) } },
-                                border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.65f)),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("chat_upload_pdf_button")
-                            ) {
-                                Icon(Icons.Filled.UploadFile, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Upload PDF", style = MaterialTheme.typography.labelSmall, color = ArcCyan, maxLines = 1, softWrap = false)
-                            }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { runCatching { pdfPickerLauncher.launch(arrayOf("application/pdf")) } },
+                                        border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.55f)),
+                                        shape = RoundedCornerShape(9.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .testTag("chat_upload_pdf_button")
+                                    ) {
+                                        Icon(Icons.Filled.UploadFile, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Upload PDF", style = MaterialTheme.typography.labelSmall, color = ArcCyan, maxLines = 1, softWrap = false)
+                                    }
 
-                            OutlinedButton(
-                                onClick = {
-                                    dashboardInitialSection = DashboardSection.PDFS
-                                    selectedNavTab = MainNavTab.DASHBOARD
-                                },
-                                border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.65f)),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("chat_my_pdfs_button")
-                            ) {
-                                Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = StarkGold, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("My PDFs (${pdfs.size})", style = MaterialTheme.typography.labelSmall, color = StarkGold, maxLines = 1, softWrap = false)
-                            }
+                                    OutlinedButton(
+                                        onClick = {
+                                            dashboardInitialSection = DashboardSection.PDFS
+                                            selectedNavTab = MainNavTab.DASHBOARD
+                                        },
+                                        border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.55f)),
+                                        shape = RoundedCornerShape(9.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .testTag("chat_my_pdfs_button")
+                                    ) {
+                                        Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = StarkGold, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("My PDFs (${pdfs.size})", style = MaterialTheme.typography.labelSmall, color = StarkGold, maxLines = 1, softWrap = false)
+                                    }
 
-                            OutlinedButton(
-                                onClick = { runCatching { snapNoteCameraLauncher.launch(null) } },
-                                border = BorderStroke(1.dp, EmeraldOnline.copy(alpha = 0.65f)),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("chat_snap_note_button")
-                            ) {
-                                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = EmeraldOnline, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Snap Note", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline, maxLines = 1, softWrap = false)
+                                    OutlinedButton(
+                                        onClick = { runCatching { snapNoteCameraLauncher.launch(null) } },
+                                        border = BorderStroke(1.dp, EmeraldOnline.copy(alpha = 0.55f)),
+                                        shape = RoundedCornerShape(9.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .testTag("chat_snap_note_button")
+                                    ) {
+                                        Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = EmeraldOnline, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Snap Note", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline, maxLines = 1, softWrap = false)
+                                    }
+                                }
                             }
                         }
 
@@ -1523,7 +1540,11 @@ fun JarvisScreen(
                 viewModel.updateMorningGreetingSettings(enabled, hour, minute)
             },
             onAuthSuccess = onAuthSuccess,
-            onSignOut = onSignOut
+            onSignOut = onSignOut,
+            onOpenDiagnostics = {
+                showVoiceSettingsDialog = false
+                viewModel.runDiagnostics()
+            }
         )
     }
 
@@ -1568,6 +1589,10 @@ fun JarvisScreen(
                     }
                     "Grant Camera" -> {
                         multiplePermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                    }
+                    "Sign in with Google" -> {
+                        viewModel.dismissDiagnostics()
+                        showVoiceSettingsDialog = true
                     }
                 }
             }

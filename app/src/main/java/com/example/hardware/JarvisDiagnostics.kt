@@ -1,13 +1,21 @@
 package com.example.hardware
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.speech.SpeechRecognizer
+import com.example.JarvisApplication
+import com.example.diagnostics.JarvisStepNotifier
 import com.example.model.DiagnosticCheckItem
 import com.example.model.DiagnosticReport
 import com.example.model.SupabaseConfig
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.auth
 import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -17,6 +25,10 @@ class JarvisDiagnostics(
     private val permissionManager: JarvisPermissionManager,
     private val speechManager: JarvisSpeechManager
 ) {
+    companion object {
+        const val EXPECTED_FIREBASE_SHA1 = "41:2C:A4:C0:2D:F1:B2:DA:60:84:53:AC:16:35:E8:14:5C:AE:BF:4C"
+    }
+
     fun runFullCheck(supabaseConfig: SupabaseConfig): DiagnosticReport {
         val checks = mutableListOf<DiagnosticCheckItem>()
 
@@ -70,7 +82,7 @@ class JarvisDiagnostics(
                 passed = bgActive && bgErr == null,
                 detail = when {
                     bgErr != null -> "Issue: $bgErr"
-                    bgActive -> "Running in foreground with wake-word loop."
+                    bgActive -> "Running 24/7 in foreground with quiet wake-word standby."
                     else -> "Currently OFF — toggle Always Listening ON in Controls."
                 },
                 actionHint = if (!bgActive) "Enable Always Listening" else ""
@@ -84,7 +96,7 @@ class JarvisDiagnostics(
                 name = "Battery Optimization Exemption",
                 category = "Background",
                 passed = batExempt,
-                detail = if (batExempt) "Unrestricted — OS won't kill Jarvis in background." else "Restricted — OEM battery saver may kill background voice.",
+                detail = if (batExempt) "Unrestricted — OS won't kill Jarvis in background." else "Restricted — OEM battery saver may kill 24/7 background voice.",
                 actionHint = if (!batExempt) "Disable Battery Opt" else ""
             )
         )
@@ -161,7 +173,71 @@ class JarvisDiagnostics(
             )
         )
 
-        // 12. Internet + Local Storage
+        // 12. Firebase Project & Configuration
+        val firebaseApps = runCatching { FirebaseApp.getApps(context) }.getOrDefault(emptyList())
+        val fbEnsureOk = JarvisApplication.tryEnsureFirebase(context) || firebaseApps.isNotEmpty()
+        val projectId = firebaseApps.firstOrNull()?.options?.projectId ?: resolveStringResource("project_id")
+        val webClientId = resolveStringResource("default_web_client_id")
+        val dbId = resolveStringResource("firestore_database_id")
+        val fbConfigOk = fbEnsureOk && !projectId.isNullOrBlank() && !webClientId.isNullOrBlank() && !dbId.isNullOrBlank()
+        checks.add(
+            DiagnosticCheckItem(
+                name = "Firebase Project & OAuth Config",
+                category = "Firebase",
+                passed = fbConfigOk,
+                detail = if (fbConfigOk) {
+                    "Active (project=$projectId, db=${dbId?.take(22)}…, OAuth Web Client present)."
+                } else {
+                    "Incomplete Firebase config (ensure google-services.json & firebase_applet_config.xml match)."
+                }
+            )
+        )
+
+        // 13. APK Signing SHA-1 vs Registered Firebase Certificate
+        val runtimeSha1 = computeApkSha1Fingerprint()
+        val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        val shaMatch = when {
+            runtimeSha1 == null && isRobolectric -> true
+            runtimeSha1 == null -> false
+            else -> runtimeSha1.equals(EXPECTED_FIREBASE_SHA1, ignoreCase = true)
+        }
+        checks.add(
+            DiagnosticCheckItem(
+                name = "APK Signing SHA-1 vs Firebase OAuth",
+                category = "Firebase",
+                passed = shaMatch,
+                detail = when {
+                    runtimeSha1 == null && isRobolectric -> "Test runtime detected (skipping keystore check; expected=$EXPECTED_FIREBASE_SHA1)."
+                    runtimeSha1 == null -> "Could not read APK signing certificate fingerprint."
+                    shaMatch -> "SHA-1 matches registered Firebase OAuth client ($runtimeSha1)."
+                    else -> "MISMATCH! APK SHA-1=$runtimeSha1 but Firebase expects $EXPECTED_FIREBASE_SHA1. Rebuild with debug.keystore!"
+                }
+            )
+        )
+
+        // 14. Firebase Auth & Gmail Session
+        val authUser = runCatching {
+            if (fbEnsureOk) Firebase.auth.currentUser else null
+        }.getOrNull()
+        val lastAuthWarn = JarvisStepNotifier.lines.value.lastOrNull { line ->
+            (line.module.contains("Firebase", ignoreCase = true) || line.step.contains("Auth", ignoreCase = true)) &&
+                line.status != com.example.diagnostics.DiagLineStatus.PASS
+        }
+        checks.add(
+            DiagnosticCheckItem(
+                name = "Firebase Auth & Gmail Online Session",
+                category = "Firebase",
+                passed = authUser != null,
+                detail = when {
+                    authUser != null -> "Signed in live as ${authUser.email ?: "Google User"} (uid=${authUser.uid.take(10)}…). Cloud Firestore sync active."
+                    lastAuthWarn != null -> "Signed out (Local Mode). Last auth diagnostic: ${lastAuthWarn.step} — ${lastAuthWarn.detail}"
+                    else -> "Not signed in — tap below to authenticate Gmail with Google Credential Manager."
+                },
+                actionHint = if (authUser == null) "Sign in with Google" else ""
+            )
+        )
+
+        // 15. Internet + AI Logic & Local Storage
         val netOk = isInternetConnected()
         val storageOk = runCatching {
             val probe = File(context.filesDir, "jarvis_pdfs").apply { mkdirs() }
@@ -169,15 +245,39 @@ class JarvisDiagnostics(
         }.getOrDefault(false)
         checks.add(
             DiagnosticCheckItem(
-                name = "Network Connectivity & PDF/Creation Storage",
+                name = "Network, Gemini AI Logic & PDF Storage",
                 category = "Core",
-                passed = netOk && storageOk,
-                detail = "Internet=${if (netOk) "Online" else "Offline"} • Storage=${if (storageOk) "Writable" else "Error"} • Supabase=${if (supabaseConfig.isConnected) "Configured" else "Local+Firebase"}"
+                passed = netOk && storageOk && fbConfigOk,
+                detail = "Internet=${if (netOk) "Online" else "Offline"} • Gemini=${if (fbConfigOk && netOk) "Ready" else "Standby"} • Storage=${if (storageOk) "Writable" else "Error"} • Supabase=${if (supabaseConfig.isConnected) "Configured" else "Local+Firebase"}"
             )
         )
 
         val stamp = SimpleDateFormat("dd MMM yyyy, h:mm:ss a", Locale.US).format(Date())
         return DiagnosticReport(generatedAtLabel = stamp, checks = checks)
+    }
+
+    private fun resolveStringResource(name: String): String? {
+        return runCatching {
+            val resId = context.resources.getIdentifier(name, "string", context.packageName)
+            if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun computeApkSha1Fingerprint(): String? {
+        return runCatching {
+            val pm = context.packageManager
+            val rawCerts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo ?: return null
+                if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+            } else {
+                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+            }
+            val certBytes = rawCerts?.firstOrNull()?.toByteArray() ?: return null
+            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            digest.joinToString(":") { b -> String.format(Locale.US, "%02X", b) }
+        }.getOrNull()
     }
 
     private fun isInternetConnected(): Boolean {

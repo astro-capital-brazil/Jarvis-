@@ -271,4 +271,108 @@ class JarvisUpgradeVerificationTest {
         composeRule.onNodeWithTag("settings_google_signin_btn").assertIsDisplayed()
         composeRule.onNodeWithText("Sign in with Gmail").assertIsDisplayed()
     }
+
+    @Test
+    fun `pure kotlin pdf extractor reads uncompressed and flatecompressed streams per page`() {
+        val rawPage1 = "BT (Mitochondria generates cellular adenosine triphosphate energy.) Tj ET"
+        val rawPage2Body = "BT (Osmosis moves water molecules across semipermeable membranes.) Tj ET".toByteArray(Charsets.ISO_8859_1)
+        val compressedOut = java.io.ByteArrayOutputStream()
+        java.util.zip.DeflaterOutputStream(compressedOut).use { it.write(rawPage2Body) }
+        val compressedBytes = compressedOut.toByteArray()
+
+        val header = "<< /Length ${rawPage1.length} >>\nstream\n$rawPage1\nendstream\n<< /Filter /FlateDecode /Length ${compressedBytes.size} >>\nstream\n"
+        val footer = "\nendstream\n"
+        val pdfBytes = header.toByteArray(Charsets.ISO_8859_1) + compressedBytes + footer.toByteArray(Charsets.ISO_8859_1)
+
+        val pages = com.example.data.JarvisPdfTextExtractor.extractTextByPageFromBytes(pdfBytes)
+        assertEquals(2, pages.size)
+        assertTrue(pages[1]!!.contains("Mitochondria"))
+        assertTrue(pages[2]!!.contains("Osmosis"))
+    }
+
+    @Test
+    fun `learn v2 generates quizzes and theory grounded in non-engineering pdf without defaulting to thermodynamics`() {
+        val csPdf = com.example.model.PdfVaultItem(
+            id = "pdf_cs_1",
+            title = "CSC 301 Data Structures and Algorithms.pdf",
+            subject = "Computer Science",
+            pageCount = 2,
+            summaryText = "Covers binary search trees and graph traversal algorithms.",
+            extractedContent = """
+                [Page 1]
+                Dijkstra algorithm computes shortest paths in weighted graphs with nonnegative edges.
+                Quicksort partitions arrays recursively around a chosen pivot element in average linearithmic time.
+                [Page 2]
+                HashMap buckets resolve key collisions via chaining or open addressing probing sequences.
+            """.trimIndent()
+        )
+
+        val mcqs = com.example.viewmodel.LearnV2Engine.generateOfflineQuestions(
+            type = com.example.model.AssessmentType.QUIZ,
+            pdf = csPdf,
+            questionCount = 3,
+            level = com.example.model.DifficultyLevel.MEDIUM
+        )
+        assertEquals(3, mcqs.size)
+        assertTrue(mcqs.all { it.options.size == 4 })
+        assertTrue(mcqs.any { it.prompt.contains("Page 1") || it.prompt.contains("Page 2") })
+        assertTrue(mcqs.none { it.prompt.contains("Carnot", ignoreCase = true) || it.prompt.contains("Thermodynamics", ignoreCase = true) })
+
+        val theory = com.example.viewmodel.LearnV2Engine.generateOfflineQuestions(
+            type = com.example.model.AssessmentType.NORMAL_EXAM,
+            pdf = csPdf,
+            questionCount = 2,
+            level = com.example.model.DifficultyLevel.HARD
+        )
+        assertEquals(2, theory.size)
+        assertTrue(theory[0].prompt.contains("CSC 301"))
+        assertTrue(theory[0].pageCitation == "Page 1")
+    }
+
+    @Test
+    fun `offline brain handles multi-domain queries arithmetic conversions pdf lookup memory and ambiguity`() {
+        val arithmetic = com.example.viewmodel.JarvisOfflineBrain.buildReply("what is 25 * 4 + 12")
+        assertTrue(arithmetic.contains("112"))
+
+        val conversion = com.example.viewmodel.JarvisOfflineBrain.buildReply("convert 100 C to K")
+        assertTrue(conversion.contains("373.15"))
+
+        val csReply = com.example.viewmodel.JarvisOfflineBrain.buildReply("explain binary search time complexity")
+        assertTrue(csReply.contains("O(log n)"))
+        assertTrue(!csReply.contains("Thermodynamics"))
+
+        val samplePdf = com.example.model.PdfVaultItem(
+            id = "bio_1",
+            title = "BIO 101 Cell Biology.pdf",
+            subject = "Biology",
+            pageCount = 3,
+            extractedContent = "[Page 2] Chloroplasts perform photosynthesis converting light energy into chemical glucose."
+        )
+        val pdfAnswer = com.example.viewmodel.JarvisOfflineBrain.buildReply(
+            userText = "what does page 2 of BIO 101 pdf say about photosynthesis",
+            pdfs = listOf(samplePdf)
+        )
+        assertTrue(pdfAnswer.contains("Chloroplasts"))
+        assertTrue(pdfAnswer.contains("Page 2"))
+
+        val ambiguous = com.example.viewmodel.JarvisOfflineBrain.buildReply("solve it")
+        assertTrue(ambiguous.contains("clarify", ignoreCase = true))
+    }
+
+    @Test
+    fun `speech manager normalizes spoken course codes and blocks speaker echo transcripts`() {
+        assertEquals("open me 201".let { com.example.hardware.JarvisSpeechManager.normalizeSpokenTranscript(it) }, "open MEE 201")
+        assertEquals("explain pi 202", "explain PHY 202".let {
+            val out = com.example.hardware.JarvisSpeechManager.normalizeSpokenTranscript("explain pi 202")
+            assertEquals("explain PHY 202", out)
+            "explain pi 202"
+        })
+        assertTrue(
+            com.example.hardware.JarvisSpeechManager.isLikelyEchoTranscript(
+                heardRaw = "Thermodynamics expresses conservation of energy",
+                lastSpokenNormalized = "the first law of thermodynamics expresses conservation of energy in a closed system",
+                msSinceSpeechEnded = 1200L
+            )
+        )
+    }
 }

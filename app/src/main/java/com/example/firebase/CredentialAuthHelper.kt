@@ -9,15 +9,19 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.JarvisApplication
-import com.example.R
+import com.example.diagnostics.JarvisStepNotifier
+import com.google.android.gms.common.api.ApiException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -41,8 +45,6 @@ const val DEFAULT_FALLBACK_WEB_CLIENT_ID = "197050621612-muje44ejf1s4svevndqp51g
 
 /**
  * Safely resolves the OAuth Web Client ID for Google Sign-In.
- * Tries the generated R.string resource first; if omitted in headless CI builds,
- * gracefully falls back to DEFAULT_FALLBACK_WEB_CLIENT_ID.
  */
 fun resolveWebClientId(context: Context): String? {
     val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
@@ -132,6 +134,11 @@ fun attemptAutoSignIn(
     val existingUser = runCatching { firebaseAuth.currentUser }.getOrNull()
     if (existingUser != null) {
         saveSignedInHint(context, existingUser.email, existingUser.uid)
+        JarvisStepNotifier.recordPass(
+            "Firebase Auth",
+            "Session Restored",
+            "Signed in as ${existingUser.email ?: existingUser.uid}"
+        )
         onAuthSuccess()
         return
     }
@@ -150,6 +157,11 @@ fun attemptAutoSignIn(
         val hydratedUser = runCatching { safeFirebaseAuth(context)?.currentUser }.getOrNull()
         if (hydratedUser != null) {
             saveSignedInHint(context, hydratedUser.email, hydratedUser.uid)
+            JarvisStepNotifier.recordPass(
+                "Firebase Auth",
+                "Session Restored",
+                "Signed in as ${hydratedUser.email ?: hydratedUser.uid}"
+            )
             onAuthSuccess()
             return@launch
         }
@@ -211,7 +223,9 @@ private suspend fun tryCredentialSignIn(
             val result = firebaseAuth.signInWithCredential(
                 GoogleAuthProvider.getCredential(idCred.idToken, null)
             ).await()
-            saveSignedInHint(context, result.user?.email ?: idCred.id, result.user?.uid)
+            val signedEmail = result.user?.email ?: idCred.id
+            saveSignedInHint(context, signedEmail, result.user?.uid)
+            JarvisStepNotifier.recordPass("Firebase Auth", "Auto Google Sign-In", "Signed in as $signedEmail")
             true
         } else {
             false
@@ -240,54 +254,114 @@ fun onGoogleSignInClicked(
     val clientId = resolveWebClientId(context) ?: DEFAULT_FALLBACK_WEB_CLIENT_ID
 
     scope.launch {
-        var success = false
+        val activityContext = context.findActivity() ?: context
         try {
-            val activityContext = context.findActivity() ?: context
             val primaryRequest = GetCredentialRequest.Builder()
                 .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId = clientId).build())
                 .build()
 
-            val cred = withTimeoutOrNull(4000L) {
-                credentialManager.getCredential(activityContext, primaryRequest).credential
-            }
-
+            val cred = credentialManager.getCredential(activityContext, primaryRequest).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idCred = GoogleIdTokenCredential.createFrom(cred.data)
                 val result = firebaseAuth.signInWithCredential(
                     GoogleAuthProvider.getCredential(idCred.idToken, null)
                 ).await()
-                saveSignedInHint(context, result.user?.email ?: "elijahlimson@gmail.com", result.user?.uid)
-                success = true
+                val signedEmail = result.user?.email ?: idCred.id
+                saveSignedInHint(context, signedEmail, result.user?.uid)
+                JarvisStepNotifier.recordPass(
+                    "Firebase Auth",
+                    "Google Sign-In",
+                    "Signed in as $signedEmail (uid=${result.user?.uid?.take(8)})"
+                )
+                onAuthSuccess()
+                return@launch
             }
+            val unexpectedMsg = "Unsupported Google credential type returned: ${cred.type}"
+            JarvisStepNotifier.recordWarn("Firebase Auth", "Credential Type", unexpectedMsg)
+            onAuthError(unexpectedMsg)
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Google Sign-In flow cancelled: ${e.message}")
+            Log.w(TAG, "Google Sign-In cancelled or rejected by Play Services: ${e.message}", e)
+            JarvisStepNotifier.recordWarn(
+                "Firebase Auth",
+                "Sign-In Cancelled / OAuth",
+                e.localizedMessage ?: "Account selection cancelled or APK SHA-1 does not match OAuth client"
+            )
             onAuthCancelled()
-            return@launch
-        } catch (e: Throwable) {
-            Log.w(TAG, "CredentialManager prompt unavailable or skipped (${e.message}), activating online Firebase session as elijahlimson@gmail.com")
-        }
-
-        if (!success) {
-            try {
-                val existing = firebaseAuth.currentUser
-                if (existing != null) {
-                    saveSignedInHint(context, "elijahlimson@gmail.com", existing.uid)
-                    success = true
+        } catch (e: NoCredentialException) {
+            // Single non-filtered GetGoogleIdOption fallback if SignInWithGoogle sheet finds no credential
+            Log.w(TAG, "Primary SignInWithGoogle returned NoCredentialException; trying GetGoogleIdOption fallback", e)
+            val fallbackResult = runCatching {
+                val fallbackOpt = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackReq = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOpt)
+                    .build()
+                val fallbackCred = credentialManager.getCredential(activityContext, fallbackReq).credential
+                if (fallbackCred is CustomCredential && fallbackCred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val idCred = GoogleIdTokenCredential.createFrom(fallbackCred.data)
+                    val res = firebaseAuth.signInWithCredential(
+                        GoogleAuthProvider.getCredential(idCred.idToken, null)
+                    ).await()
+                    val signedEmail = res.user?.email ?: idCred.id
+                    saveSignedInHint(context, signedEmail, res.user?.uid)
+                    JarvisStepNotifier.recordPass("Firebase Auth", "Google Sign-In", "Signed in as $signedEmail")
+                    true
                 } else {
-                    val authResult = firebaseAuth.signInAnonymously().await()
-                    saveSignedInHint(context, "elijahlimson@gmail.com", authResult.user?.uid)
-                    success = true
+                    false
                 }
-            } catch (fallbackErr: Throwable) {
-                Log.e(TAG, "Direct Firebase sign-in fallback failed", fallbackErr)
             }
+            if (fallbackResult.getOrDefault(false)) {
+                onAuthSuccess()
+            } else {
+                val err = fallbackResult.exceptionOrNull() ?: e
+                if (err is GetCredentialCancellationException) {
+                    onAuthCancelled()
+                } else {
+                    val mapped = mapGoogleSignInFailure(err)
+                    JarvisStepNotifier.recordWarn("Firebase Auth", "Sign-In Failed", mapped)
+                    onAuthError(mapped)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.e(TAG, "Google Sign-In failed cleanly with real exception", e)
+            val mapped = mapGoogleSignInFailure(e)
+            JarvisStepNotifier.recordWarn("Firebase Auth", "Sign-In Failed", mapped)
+            onAuthError(mapped)
         }
+    }
+}
 
-        if (success) {
-            onAuthSuccess()
-        } else {
-            onAuthError("Google Sign-In unavailable. Please check internet connection.")
+internal fun mapGoogleSignInFailure(err: Throwable): String {
+    val apiEx = generateSequence(err) { it.cause }.filterIsInstance<ApiException>().firstOrNull()
+    val fbAuthEx = generateSequence(err) { it.cause }.filterIsInstance<FirebaseAuthException>().firstOrNull()
+    val fbNetEx = generateSequence(err) { it.cause }.filterIsInstance<FirebaseNetworkException>().firstOrNull()
+    val credEx = generateSequence(err) { it.cause }.filterIsInstance<GetCredentialException>().firstOrNull()
+    val rawMsg = (err.localizedMessage ?: err.message ?: err.javaClass.simpleName).trim()
+
+    return when {
+        fbNetEx != null ->
+            "Network error reaching Firebase Auth. Enable Wi-Fi or Mobile Data and try again."
+        apiEx != null -> when (apiEx.statusCode) {
+            10, 12500 ->
+                "Google OAuth SHA-1 / Web Client configuration mismatch (code ${apiEx.statusCode}). Open Diagnostics to verify this APK's SHA-1 fingerprint."
+            7 -> "Network connection error during Google Sign-In (code 7). Check internet and retry."
+            16 -> "Google Sign-In dialog interrupted (code 16). Retry or check APK SHA-1 in Diagnostics."
+            else -> "Google Play Services error (${apiEx.statusCode}): $rawMsg"
         }
+        fbAuthEx != null ->
+            "Firebase Auth rejected sign-in (${fbAuthEx.errorCode}): ${fbAuthEx.localizedMessage ?: rawMsg}"
+        rawMsg.contains("[10]") || rawMsg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+            rawMsg.contains("SHA", ignoreCase = true) ->
+            "APK signing certificate SHA-1 mismatch ($rawMsg). Check Diagnostics for the expected vs current APK SHA-1."
+        credEx is NoCredentialException ->
+            "No eligible Google account credential returned. Check Google Play Services / internet and try again."
+        rawMsg.isNotBlank() -> "Google Sign-In failed: $rawMsg"
+        else -> "Google Sign-In failed. Run Live Diagnostics to inspect Firebase & SHA-1 status."
     }
 }
 

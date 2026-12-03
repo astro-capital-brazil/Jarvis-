@@ -204,15 +204,18 @@ private fun JarvisAppRoot(
 
     var lastCrashReport by remember { mutableStateOf(initialCrashReport) }
     var userExplicitOffline by remember { mutableStateOf(false) }
-    var isOfflineMode by remember(firebaseAvailable, currentFirebaseUser) {
-        mutableStateOf(
-            if (currentFirebaseUser != null) false
-            else !firebaseAvailable || firebaseAuth == null || userExplicitOffline
-        )
-    }
     var isSignedInSession by remember(currentFirebaseUser, previouslySignedIn) {
         mutableStateOf(currentFirebaseUser != null || previouslySignedIn)
     }
+
+    LaunchedEffect(currentFirebaseUser) {
+        if (currentFirebaseUser != null) {
+            userExplicitOffline = false
+            isSignedInSession = true
+        }
+    }
+
+    val isOfflineMode = userExplicitOffline || !firebaseAvailable || firebaseAuth == null || currentFirebaseUser == null
 
     val credentialManager = remember(appContext) {
         runCatching { CredentialManager.create(appContext) }.getOrNull()
@@ -226,7 +229,6 @@ private fun JarvisAppRoot(
                 credentialManager = credentialManager,
                 onAuthSuccess = {
                     userExplicitOffline = false
-                    isOfflineMode = false
                     isSignedInSession = true
                 },
                 onUnauthenticated = {
@@ -237,22 +239,26 @@ private fun JarvisAppRoot(
         }
     }
 
-    val showMainSession = isOfflineMode || (firebaseAuth != null && (isSignedInSession || currentFirebaseUser != null))
-    val effectiveEmail = currentFirebaseUser?.email ?: rememberedEmail
+    val showMainSession = userExplicitOffline ||
+        !firebaseAvailable ||
+        firebaseAuth == null ||
+        isSignedInSession ||
+        currentFirebaseUser != null
+    val liveUserEmail = currentFirebaseUser?.email
+    val effectiveEmail = liveUserEmail ?: rememberedEmail
     val effectiveUserId = currentFirebaseUser?.uid ?: rememberedUid ?: "offline_boss"
 
     if (showMainSession) {
-        if (isOfflineMode && firebaseAvailable && firebaseAuth != null) {
+        if (userExplicitOffline && firebaseAvailable && firebaseAuth != null) {
             BackHandler {
                 userExplicitOffline = false
-                isOfflineMode = false
             }
         }
         JarvisSessionHost(
-            isOfflineMode = isOfflineMode || firebaseAuth == null || currentFirebaseUser == null,
+            isOfflineMode = isOfflineMode,
             userId = effectiveUserId,
             userDisplayName = currentFirebaseUser?.displayName ?: effectiveEmail?.substringBefore("@") ?: "Elijah Limson (Boss)",
-            userEmail = effectiveEmail,
+            userEmail = liveUserEmail,
             lastCrashReport = lastCrashReport,
             incomingShare = incomingShare,
             onConsumeShare = onConsumeShare,
@@ -260,12 +266,10 @@ private fun JarvisAppRoot(
             onConsumeBubbleAction = onConsumeBubbleAction,
             onAuthStateChanged = {
                 userExplicitOffline = false
-                isOfflineMode = false
                 isSignedInSession = true
             },
             onSignOut = {
                 userExplicitOffline = false
-                isOfflineMode = false
                 isSignedInSession = false
                 if (credentialManager != null) {
                     signOut(
@@ -283,14 +287,12 @@ private fun JarvisAppRoot(
         AuthScreen(
             onAuthSuccess = {
                 userExplicitOffline = false
-                isOfflineMode = false
                 isSignedInSession = true
             },
             lastCrashReport = lastCrashReport,
             onDismissCrashReport = { lastCrashReport = null },
             onContinueOffline = {
                 userExplicitOffline = true
-                isOfflineMode = true
             }
         )
     }

@@ -19,6 +19,14 @@ jobs:
           else
             echo "Warning: No google-services.json secret provided and no fallback XML found."
           fi
+      - name: Setup Android Debug Keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            mkdir -p ~/.android
+            base64 -d debug.keystore.base64 > ~/.android/debug.keystore
+            cp ~/.android/debug.keystore debug.keystore
+            echo "Decoded debug.keystore from debug.keystore.base64 for consistent Firebase OAuth SHA-1."
+          fi
       - name: Build with Gradle
         run: |
           chmod +x gradlew

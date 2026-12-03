@@ -15,9 +15,13 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.zip.InflaterInputStream
 
 private const val TAG = "JarvisPdfManager"
 
@@ -28,10 +32,231 @@ data class ImportedPdfResult(
     val pageCount: Int
 )
 
+/**
+ * Pure Kotlin PDF stream & text extractor (zero external binary dependency).
+ * Extracts readable text per page from both uncompressed and /FlateDecode PDF content streams
+ * so offline Study, Quiz, CBT Exam, Subjective, and Test engines strictly read real uploaded PDFs.
+ */
+object JarvisPdfTextExtractor {
+
+    fun extractTextByPageFromBytes(pdfBytes: ByteArray, maxPages: Int = 30): Map<Int, String> {
+        if (pdfBytes.isEmpty()) return emptyMap()
+        val latin = String(pdfBytes, StandardCharsets.ISO_8859_1)
+
+        // Decode all content streams in document order
+        val streamTexts = mutableListOf<String>()
+        val streamRegex = Regex("<<(.*?)>>\\s*stream\\r?\\n", setOf(RegexOption.DOT_MATCHES_ALL))
+        var match = streamRegex.find(latin)
+        while (match != null) {
+            val dict = match.groupValues[1]
+            val streamStart = match.range.last + 1
+            val endIdx = latin.indexOf("endstream", streamStart)
+            if (endIdx <= streamStart) break
+
+            var streamEnd = endIdx
+            if (streamEnd > streamStart && latin[streamEnd - 1] == '\n') streamEnd--
+            if (streamEnd > streamStart && latin[streamEnd - 1] == '\r') streamEnd--
+
+            val rawSlice = pdfBytes.copyOfRange(streamStart, streamEnd)
+            val decodedBytes = if (dict.contains("/FlateDecode", ignoreCase = true) || dict.contains("/Fl")) {
+                inflateSafely(rawSlice)
+            } else {
+                rawSlice
+            }
+
+            if (decodedBytes != null && decodedBytes.isNotEmpty()) {
+                val streamAscii = String(decodedBytes, StandardCharsets.ISO_8859_1)
+                if (streamAscii.contains("BT") && (streamAscii.contains("Tj") || streamAscii.contains("TJ"))) {
+                    val extracted = parseTextOperators(streamAscii)
+                    if (extracted.isNotBlank()) {
+                        streamTexts.add(extracted)
+                    }
+                }
+            }
+            match = streamRegex.find(latin, endIdx + 9)
+        }
+
+        if (streamTexts.isEmpty()) return emptyMap()
+        val result = linkedMapOf<Int, String>()
+        streamTexts.take(maxPages).forEachIndexed { idx, txt ->
+            val clean = txt.replace(Regex("[ \\t]+"), " ")
+                .replace(Regex("\\n{3,}"), "\n\n")
+                .trim()
+            if (clean.length >= 12) {
+                result[idx + 1] = clean
+            }
+        }
+        return result
+    }
+
+    fun formatPagesAsTaggedContent(pages: Map<Int, String>, maxChars: Int = 16000): String {
+        if (pages.isEmpty()) return ""
+        val sb = StringBuilder()
+        for ((pageNum, body) in pages.entries.sortedBy { it.key }) {
+            val block = "[Page $pageNum]\n$body\n\n"
+            if (sb.length + block.length > maxChars) {
+                val remaining = (maxChars - sb.length).coerceAtLeast(0)
+                if (remaining > 40) sb.append(block.take(remaining))
+                break
+            }
+            sb.append(block)
+        }
+        return sb.toString().trim()
+    }
+
+    fun inferSubjectFromContent(title: String, extractedText: String): String {
+        val sample = "$title ${extractedText.take(1500)}"
+        val codeMatch = Regex("\\b([A-Za-z]{2,4}\\s?\\d{3})\\b").find(sample)
+        if (codeMatch != null) return codeMatch.groupValues[1].uppercase().replace(Regex("\\s+"), " ")
+        val lower = sample.lowercase()
+        return when {
+            lower.contains("thermodynamic") || lower.contains("carnot") || lower.contains("enthalpy") -> "Thermodynamics"
+            lower.contains("fluid") || lower.contains("bernoulli") || lower.contains("viscosity") -> "Fluid Mechanics"
+            lower.contains("calculus") || lower.contains("differential") || lower.contains("matrix") -> "Mathematics"
+            lower.contains("algorithm") || lower.contains("database") || lower.contains("python") || lower.contains("java") -> "Computer Science"
+            lower.contains("organic") || lower.contains("molecule") || lower.contains("stoichiometry") -> "Chemistry"
+            lower.contains("cell") || lower.contains("dna") || lower.contains("photosynthesis") -> "Biology"
+            lower.contains("electrostatic") || lower.contains("gauss") || lower.contains("quantum") -> "Physics"
+            lower.contains("contract") || lower.contains("history") || lower.contains("economics") -> "General Studies"
+            else -> title.replace(Regex("[_-]+"), " ").trim().take(28).ifBlank { "Uploaded Document" }
+        }
+    }
+
+    private fun inflateSafely(compressed: ByteArray): ByteArray? {
+        return runCatching {
+            InflaterInputStream(ByteArrayInputStream(compressed)).use { inf ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                var total = 0
+                while (true) {
+                    val read = inf.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > 2_000_000) break
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull()
+    }
+
+    private fun parseTextOperators(stream: String): String {
+        val out = StringBuilder()
+        var i = 0
+        val n = stream.length
+        while (i < n) {
+            val ch = stream[i]
+            when {
+                ch == '(' -> {
+                    val (decoded, nextIdx) = readLiteralString(stream, i)
+                    if (decoded.isNotEmpty()) out.append(decoded)
+                    i = nextIdx
+                }
+                ch == '<' && (i + 1 < n && stream[i + 1] != '<') -> {
+                    val end = stream.indexOf('>', i + 1)
+                    if (end > i) {
+                        val hex = stream.substring(i + 1, end).replace(Regex("\\s"), "")
+                        out.append(decodeHexString(hex))
+                        i = end + 1
+                    } else {
+                        i++
+                    }
+                }
+                stream.startsWith("TD", i) || stream.startsWith("Td", i) ||
+                    stream.startsWith("T*", i) || stream.startsWith("ET", i) -> {
+                    if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+                    i += 2
+                }
+                stream.startsWith("TJ", i) || stream.startsWith("Tj", i) -> {
+                    if (out.isNotEmpty() && !out.last().isWhitespace()) out.append(' ')
+                    i += 2
+                }
+                else -> i++
+            }
+        }
+        return out.toString()
+            .replace(Regex(" +\\n"), "\n")
+            .replace(Regex(" {2,}"), " ")
+            .trim()
+    }
+
+    private fun readLiteralString(src: String, openParenIndex: Int): Pair<String, Int> {
+        val sb = StringBuilder()
+        var depth = 1
+        var i = openParenIndex + 1
+        val n = src.length
+        while (i < n && depth > 0) {
+            val c = src[i]
+            if (c == '\\' && i + 1 < n) {
+                val next = src[i + 1]
+                when (next) {
+                    'n' -> { sb.append('\n'); i += 2 }
+                    'r' -> { sb.append(' '); i += 2 }
+                    't' -> { sb.append(' '); i += 2 }
+                    'b' -> { i += 2 }
+                    'f' -> { sb.append('\n'); i += 2 }
+                    '(', ')', '\\' -> { sb.append(next); i += 2 }
+                    in '0'..'7' -> {
+                        var octEnd = i + 1
+                        while (octEnd < n && octEnd < i + 4 && src[octEnd] in '0'..'7') octEnd++
+                        val code = src.substring(i + 1, octEnd).toIntOrNull(8) ?: 32
+                        if (code in 32..126 || code in 160..255) sb.append(code.toChar())
+                        i = octEnd
+                    }
+                    else -> { sb.append(next); i += 2 }
+                }
+            } else if (c == '(') {
+                depth++
+                sb.append(c)
+                i++
+            } else if (c == ')') {
+                depth--
+                if (depth > 0) sb.append(c)
+                i++
+            } else {
+                if (c.code in 32..126 || c == '\n' || c.code >= 160) sb.append(c)
+                i++
+            }
+        }
+        return sb.toString() to i
+    }
+
+    private fun decodeHexString(hex: String): String {
+        if (hex.length < 2) return ""
+        val padded = if (hex.length % 2 != 0) "${hex}0" else hex
+        val bytes = ByteArray(padded.length / 2) { idx ->
+            padded.substring(idx * 2, idx * 2 + 2).toIntOrNull(16)?.toByte() ?: 32
+        }
+        return if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE)
+        } else {
+            buildString {
+                bytes.forEach { b ->
+                    val u = b.toInt() and 0xFF
+                    if (u in 32..126 || u == 10 || u >= 160) append(u.toChar())
+                }
+            }
+        }
+    }
+}
+
 class JarvisPdfManager(private val context: Context) {
 
     private val pdfDir: File by lazy {
         File(context.filesDir, "jarvis_pdfs").apply { if (!exists()) mkdirs() }
+    }
+
+    fun extractTextByPage(filePath: String, maxPages: Int = 30): Map<Int, String> {
+        val file = File(filePath)
+        if (!file.exists()) return emptyMap()
+        return runCatching {
+            JarvisPdfTextExtractor.extractTextByPageFromBytes(file.readBytes(), maxPages = maxPages)
+        }.getOrDefault(emptyMap())
+    }
+
+    fun extractFullPdfContent(filePath: String, maxChars: Int = 16000): String {
+        val pages = extractTextByPage(filePath, maxPages = 30)
+        return JarvisPdfTextExtractor.formatPagesAsTaggedContent(pages, maxChars = maxChars)
     }
 
     fun importPdfFromUri(uri: Uri): ImportedPdfResult? {

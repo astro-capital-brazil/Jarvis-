@@ -382,7 +382,18 @@ class LearnV2Coordinator(
                     statusNote = "Preparing ${current.type.label}..."
                 )
             }
-            val pdf = current.selectedPdf ?: vaultRepository.pdfs.value.firstOrNull()
+            var pdf = current.selectedPdf ?: vaultRepository.pdfs.value.firstOrNull()
+            if (pdf != null && !pdf.extractedContent.contains("[Page ") && pdf.filePath.isNotBlank()) {
+                val scannedText = pdfManager.extractFullPdfContent(pdf.filePath)
+                if (scannedText.isNotBlank()) {
+                    val inferredSubject = com.example.data.JarvisPdfTextExtractor.inferSubjectFromContent(pdf.title, scannedText)
+                    pdf = pdf.copy(
+                        extractedContent = scannedText,
+                        subject = if (pdf.subject.isBlank() || pdf.subject == "Uploaded PDF") inferredSubject else pdf.subject
+                    )
+                    vaultRepository.upsertPdf(pdf)
+                }
+            }
             val qCount = current.questionCount.coerceIn(1, 30)
             val totalSecs = current.timeMinutes.coerceIn(1, 180) * 60
             val isOnline = !vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected()
@@ -656,24 +667,33 @@ class LearnV2Coordinator(
 
     private suspend fun importPdfUriIntoVault(uri: Uri): PdfVaultItem? {
         val imported = pdfManager.importPdfFromUri(uri) ?: return null
-        val pageBitmaps = pdfManager.renderDistributedPdfPages(imported.filePath, maxPages = 3)
+        val fullText = pdfManager.extractFullPdfContent(imported.filePath)
+        val inferredSubject = com.example.data.JarvisPdfTextExtractor.inferSubjectFromContent(imported.title, fullText)
+        val pageBitmaps = if (fullText.length < 100 ||
+            (!vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected())
+        ) {
+            pdfManager.renderDistributedPdfPages(imported.filePath, maxPages = 3)
+        } else {
+            emptyList()
+        }
         val meta = runCatching {
-            if (!vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected()) {
+            if (pageBitmaps.isNotEmpty() && !vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected()) {
                 aiRepository.extractPdfQuickSummary(imported.title, pageBitmaps)
             } else ""
         }.getOrDefault("")
         val subject = Regex("SUBJECT:\\s*(.+)", RegexOption.IGNORE_CASE).find(meta)?.groupValues?.get(1)?.trim()
-            ?: imported.title.take(24)
+            ?: inferredSubject
+        val cleanPreview = fullText.replace(Regex("\\[Page \\d+]"), "").trim().take(360)
         val summary = Regex("SUMMARY:\\s*(.+)", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
             .find(meta)?.groupValues?.get(1)?.trim()
-            ?: "Uploaded PDF: ${imported.title} (${imported.pageCount} pages)"
+            ?: if (cleanPreview.isNotBlank()) cleanPreview else "Uploaded PDF: ${imported.title} (${imported.pageCount} pages)"
         val item = PdfVaultItem(
             id = imported.id,
             title = imported.title,
             subject = subject.take(40),
             filePath = imported.filePath,
             summaryText = summary,
-            extractedContent = summary,
+            extractedContent = fullText.ifBlank { summary },
             pageCount = imported.pageCount,
             progressPercent = 10
         )
@@ -685,13 +705,16 @@ class LearnV2Coordinator(
         if (hint.isBlank()) return null
         LearnV2Engine.findBestMatchingPdf(hint, vaultRepository.pdfs.value)?.let { return it }
         val diskMatch = pdfManager.findDeviceDownloadPdfByHint(hint) ?: return null
+        val fullText = pdfManager.extractFullPdfContent(diskMatch.filePath)
+        val inferredSubject = com.example.data.JarvisPdfTextExtractor.inferSubjectFromContent(diskMatch.title, fullText)
+        val cleanPreview = fullText.replace(Regex("\\[Page \\d+]"), "").trim().take(320)
         val item = PdfVaultItem(
             id = diskMatch.id,
             title = diskMatch.title,
-            subject = hint.take(25).uppercase(),
+            subject = inferredSubject.take(36),
             filePath = diskMatch.filePath,
-            summaryText = "Loaded from device storage: ${diskMatch.title} (${diskMatch.pageCount} pages)",
-            extractedContent = "${diskMatch.title} (${diskMatch.pageCount} pages)",
+            summaryText = cleanPreview.ifBlank { "Loaded from device storage: ${diskMatch.title} (${diskMatch.pageCount} pages)" },
+            extractedContent = fullText.ifBlank { "${diskMatch.title} (${diskMatch.pageCount} pages)" },
             pageCount = diskMatch.pageCount,
             progressPercent = 10
         )

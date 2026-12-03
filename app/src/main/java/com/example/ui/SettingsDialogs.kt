@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.JarvisApplication
+import com.example.firebase.authStateFlow
 import com.example.firebase.onGoogleSignInClicked
 import com.example.model.JarvisSettingsState
 import com.example.model.VoiceGender
@@ -62,6 +66,7 @@ import com.example.ui.theme.StarkGold
 import com.example.ui.theme.TextSecondary
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun VoiceAndGreetingSettingsDialog(
@@ -77,7 +82,8 @@ fun VoiceAndGreetingSettingsDialog(
     onToggleHandsFree: (Boolean) -> Unit,
     onUpdateGreeting: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
     onAuthSuccess: () -> Unit = {},
-    onSignOut: () -> Unit = {}
+    onSignOut: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -87,10 +93,18 @@ fun VoiceAndGreetingSettingsDialog(
     var isSigningIn by remember { mutableStateOf(false) }
     var authFeedback by remember { mutableStateOf<String?>(null) }
 
-    val activeFirebaseEmail = remember(loggedInEmail) {
-        loggedInEmail?.takeIf { it.isNotBlank() }
-            ?: runCatching { Firebase.auth.currentUser?.email }.getOrNull()?.takeIf { it.isNotBlank() }
+    val firebaseAuth = remember(context) {
+        if (JarvisApplication.tryEnsureFirebase(context)) {
+            runCatching { Firebase.auth }.getOrNull()
+        } else {
+            null
+        }
     }
+    val liveFirebaseUser by (firebaseAuth?.authStateFlow() ?: flowOf(null))
+        .collectAsStateWithLifecycle(initialValue = firebaseAuth?.currentUser)
+
+    val activeFirebaseEmail = liveFirebaseUser?.email?.takeIf { it.isNotBlank() }
+        ?: loggedInEmail?.takeIf { it.isNotBlank() && liveFirebaseUser != null }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -112,7 +126,7 @@ fun VoiceAndGreetingSettingsDialog(
                     fontWeight = FontWeight.Bold
                 )
 
-                // Firebase & Gmail Account Card
+                // Section 1: Firebase & Gmail Account Card
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -134,7 +148,7 @@ fun VoiceAndGreetingSettingsDialog(
                     ) {
                         Text("GMAIL / FIREBASE ACCOUNT", style = MaterialTheme.typography.labelSmall, color = StarkGold)
                         Text(
-                            text = if (!activeFirebaseEmail.isNullOrBlank()) "CONNECTED" else "LOCAL ONLY",
+                            text = if (!activeFirebaseEmail.isNullOrBlank()) "ONLINE SYNC" else "LOCAL ONLY",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = if (!activeFirebaseEmail.isNullOrBlank()) EmeraldOnline else StarkGold
@@ -185,7 +199,7 @@ fun VoiceAndGreetingSettingsDialog(
                                     scope = scope,
                                     onAuthCancelled = {
                                         isSigningIn = false
-                                        authFeedback = "Sign-in cancelled."
+                                        authFeedback = "Sign-in cancelled. Run Diagnostics if the picker closes unexpectedly."
                                     }
                                 )
                             },
@@ -197,7 +211,7 @@ fun VoiceAndGreetingSettingsDialog(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(48.dp)
                                 .testTag("settings_google_signin_btn")
                         ) {
                             if (isSigningIn) {
@@ -231,7 +245,7 @@ fun VoiceAndGreetingSettingsDialog(
                                 border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.7f)),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
-                                    .height(44.dp)
+                                    .height(48.dp)
                                     .testTag("settings_signout_btn")
                             ) {
                                 Text(
@@ -241,153 +255,187 @@ fun VoiceAndGreetingSettingsDialog(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenDiagnostics()
+                                },
+                                border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("settings_run_diagnostics_btn")
+                            ) {
+                                Icon(Icons.Filled.Build, contentDescription = "Diagnostics", tint = StarkGold, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Diag", style = MaterialTheme.typography.labelSmall, color = StarkGold, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
 
-                // Voice Gender
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // Section 2: Voice & Speech Preferences
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(HudSurfaceElevated)
+                        .border(1.dp, HudSurfaceBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Voice Persona (${voiceGender.displayLabel})", style = MaterialTheme.typography.bodySmall, color = Color.White)
-                    Button(
-                        onClick = onToggleGender,
-                        colors = ButtonDefaults.buttonColors(containerColor = StarkGold, contentColor = ObsidianBlack),
-                        shape = RoundedCornerShape(8.dp)
+                    Text("VOICE & SPEECH", style = MaterialTheme.typography.labelSmall, color = ArcCyan, fontWeight = FontWeight.Bold)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Switch", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                // Voice Speed
-                Text("VOICE SPEED", style = MaterialTheme.typography.labelSmall, color = StarkGold)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VoiceSpeed.values().forEach { speed ->
-                        val selected = settings.voiceSpeed == speed
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) ArcCyan.copy(alpha = 0.2f) else HudSurfaceElevated)
-                                .border(1.dp, if (selected) ArcCyan else HudSurfaceBorder, RoundedCornerShape(10.dp))
-                                .clickable { onSelectSpeed(speed) }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
+                        Text("Persona (${voiceGender.displayLabel})", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                        Button(
+                            onClick = onToggleGender,
+                            colors = ButtonDefaults.buttonColors(containerColor = StarkGold, contentColor = ObsidianBlack),
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text(
-                                text = speed.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) ArcCyan else TextSecondary,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                            )
+                            Text("Switch", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         }
                     }
-                }
 
-                // Voice Style
-                Text("SPEECH STYLE", style = MaterialTheme.typography.labelSmall, color = StarkGold)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VoiceStyle.values().forEach { style ->
-                        val selected = settings.voiceStyle == style
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) StarkGold.copy(alpha = 0.2f) else HudSurfaceElevated)
-                                .border(1.dp, if (selected) StarkGold else HudSurfaceBorder, RoundedCornerShape(10.dp))
-                                .clickable { onSelectStyle(style) }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = style.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) StarkGold else TextSecondary,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                            )
-                        }
-                    }
-                }
-
-                // Mute Voice Toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Jarvis Voice Output", style = MaterialTheme.typography.bodySmall, color = Color.White)
-                        Text(if (isMuted) "Muted" else "Active (Speaking)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                    }
-                    Switch(
-                        checked = !isMuted,
-                        onCheckedChange = { onToggleMute() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = EmeraldOnline)
-                    )
-                }
-
-                // Hands-Free Continuous Mode
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Hands-Free Continuous Voice", style = MaterialTheme.typography.bodySmall, color = Color.White)
-                        Text("Listen -> Speak -> Auto-Relisten until 'Jarvis stop'", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                    }
-                    Switch(
-                        checked = settings.handsFreeModeEnabled,
-                        onCheckedChange = onToggleHandsFree,
-                        modifier = Modifier.testTag("hands_free_switch"),
-                        colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = ArcCyan)
-                    )
-                }
-
-                // Smart Unlock Morning Greeting
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Smart Unlock Morning Greeting", style = MaterialTheme.typography.bodySmall, color = Color.White)
-                        Text("Greets ONCE on first phone unlock from ${settings.greetingStartHour}:00 AM", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                    }
-                    Switch(
-                        checked = settings.morningGreetingEnabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateGreeting(enabled, settings.greetingStartHour, settings.greetingStartMinute)
-                        },
-                        modifier = Modifier.testTag("morning_greeting_switch"),
-                        colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = StarkGold)
-                    )
-                }
-
-                // Greeting Start Hour Choices
-                if (settings.morningGreetingEnabled) {
-                    Text("EARLIEST UNLOCK GREETING TIME", style = MaterialTheme.typography.labelSmall, color = StarkGold)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(5, 6, 7, 8).forEach { hr ->
-                            val selected = settings.greetingStartHour == hr
+                    Text("VOICE SPEED", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VoiceSpeed.values().forEach { speed ->
+                            val selected = settings.voiceSpeed == speed
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) StarkGold.copy(alpha = 0.22f) else HudSurfaceElevated)
-                                    .border(1.dp, if (selected) StarkGold else HudSurfaceBorder, RoundedCornerShape(8.dp))
-                                    .clickable { onUpdateGreeting(true, hr, 0) }
-                                    .padding(vertical = 8.dp),
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) ArcCyan.copy(alpha = 0.2f) else HudSurface)
+                                    .border(1.dp, if (selected) ArcCyan else HudSurfaceBorder, RoundedCornerShape(10.dp))
+                                    .clickable { onSelectSpeed(speed) }
+                                    .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "${hr}am",
+                                    text = speed.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) ArcCyan else TextSecondary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+
+                    Text("SPEECH STYLE", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VoiceStyle.values().forEach { style ->
+                            val selected = settings.voiceStyle == style
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) StarkGold.copy(alpha = 0.2f) else HudSurface)
+                                    .border(1.dp, if (selected) StarkGold else HudSurfaceBorder, RoundedCornerShape(10.dp))
+                                    .clickable { onSelectStyle(style) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = style.label,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (selected) StarkGold else TextSecondary,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                                 )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Jarvis Voice Output", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                            Text(if (isMuted) "Muted" else "Active (Speaking)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                        Switch(
+                            checked = !isMuted,
+                            onCheckedChange = { onToggleMute() },
+                            colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = EmeraldOnline)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Hands-Free Continuous Voice", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                            Text("Listen -> Speak -> Auto-Relisten until 'Jarvis stop'", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                        Switch(
+                            checked = settings.handsFreeModeEnabled,
+                            onCheckedChange = onToggleHandsFree,
+                            modifier = Modifier.testTag("hands_free_switch"),
+                            colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = ArcCyan)
+                        )
+                    }
+                }
+
+                // Section 3: Morning Briefing
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(HudSurfaceElevated)
+                        .border(1.dp, HudSurfaceBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("MORNING BRIEFING", style = MaterialTheme.typography.labelSmall, color = StarkGold, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Smart Unlock Morning Greeting", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                            Text("Greets ONCE on first phone unlock from ${settings.greetingStartHour}:00 AM", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                        Switch(
+                            checked = settings.morningGreetingEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateGreeting(enabled, settings.greetingStartHour, settings.greetingStartMinute)
+                            },
+                            modifier = Modifier.testTag("morning_greeting_switch"),
+                            colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = StarkGold)
+                        )
+                    }
+
+                    if (settings.morningGreetingEnabled) {
+                        Text("EARLIEST UNLOCK GREETING TIME", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(5, 6, 7, 8).forEach { hr ->
+                                val selected = settings.greetingStartHour == hr
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) StarkGold.copy(alpha = 0.22f) else HudSurface)
+                                        .border(1.dp, if (selected) StarkGold else HudSurfaceBorder, RoundedCornerShape(8.dp))
+                                        .clickable { onUpdateGreeting(true, hr, 0) }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${hr}am",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) StarkGold else TextSecondary,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
                             }
                         }
                     }

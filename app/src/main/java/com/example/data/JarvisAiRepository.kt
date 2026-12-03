@@ -8,6 +8,7 @@ import com.example.model.DifficultyLevel
 import com.example.model.JarvisMode
 import com.example.model.LearnQuestionItem
 import com.example.model.PdfVaultItem
+import com.example.model.ResearchBundle
 import com.example.model.StudyMessage
 import com.example.model.StudyPersona
 import com.example.model.TaskItem
@@ -16,17 +17,23 @@ import com.example.model.TimetableEntry
 import com.example.model.UserProfileMemory
 import com.example.model.VoiceStyle
 import com.example.model.WebSearchResult
-import com.example.model.ResearchBundle
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.AspectRatio
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.ImageConfig
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.ImageSize
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
@@ -37,16 +44,17 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "JarvisAiRepository"
+private const val PRIMARY_GEMINI_MODEL = "gemini-4-hydrogen"
+private const val FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
 
 class JarvisAiRepository(
     private val supabaseAiClient: SupabaseAiClient? = null
 ) {
 
-    private val model by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash"
-        )
-    }
+    private val primaryModel by lazy { buildPrimaryModel() }
+    private val fallbackModel by lazy { buildFallbackModel() }
 
     private val _activeStudyBrainLabel = MutableStateFlow(
         if (supabaseAiClient?.isConfigured() == true) "Supabase (Groq/OR/OpenAI)" else "Gemini"
@@ -67,10 +75,27 @@ class JarvisAiRepository(
         supabaseAiClient?.setEdgeFunctionSlug(slug)
     }
 
-    private fun buildTextModelWithSystem(systemInstructionText: String) = Firebase.ai.generativeModel(
-        modelName = "gemini-3.8-flash",
-        systemInstruction = content { text(systemInstructionText) }
-    )
+    private fun buildPrimaryModel(systemInstructionText: String? = null): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_GEMINI_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            },
+            systemInstruction = systemInstructionText?.let { text -> content { text(text) } }
+        )
+
+    private fun buildFallbackModel(systemInstructionText: String? = null): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_GEMINI_MODEL,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
+            systemInstruction = systemInstructionText?.let { text -> content { text(text) } }
+        )
 
     private fun buildImageModel(aspectRatio: AspectRatio? = null) = Firebase.ai.generativeModel(
         modelName = "gemini-nano-banana-2.1",
@@ -196,9 +221,15 @@ class JarvisAiRepository(
         }
 
         val geminiHistory = toGeminiHistory(historyTurns)
-        val chatModel = buildTextModelWithSystem(systemInstruction)
-        val chat = chatModel.startChat(history = geminiHistory)
-        collectStreamText(chat.sendMessageStream(userMessage)) { emit(it) }
+        streamWithFailover(
+            primaryFlowFactory = {
+                buildPrimaryModel(systemInstruction).startChat(history = geminiHistory).sendMessageStream(userMessage)
+            },
+            fallbackFlowFactory = {
+                buildFallbackModel(systemInstruction).startChat(history = geminiHistory).sendMessageStream(userMessage)
+            },
+            onPartial = { emit(it) }
+        )
     }
 
     fun streamVisionAnalysis(
@@ -220,13 +251,16 @@ class JarvisAiRepository(
         )
 
         val scaledBitmap = scaleBitmapForUpload(bitmap)
-        val visionModel = buildTextModelWithSystem(systemInstruction)
         val inputContent = content {
             image(scaledBitmap)
             text(cleanPrompt)
         }
 
-        collectStreamText(visionModel.generateContentStream(inputContent)) { emit(it) }
+        streamWithFailover(
+            primaryFlowFactory = { buildPrimaryModel(systemInstruction).generateContentStream(inputContent) },
+            fallbackFlowFactory = { buildFallbackModel(systemInstruction).generateContentStream(inputContent) },
+            onPartial = { emit(it) }
+        )
     }
 
     fun streamPdfAnalysis(
@@ -243,14 +277,17 @@ class JarvisAiRepository(
             voiceStyle = voiceStyle
         )
 
-        val pdfModel = buildTextModelWithSystem(systemInstruction)
         val input = content {
             pageBitmaps.forEach { (_, bmp) ->
                 image(scaleBitmapForUpload(bmp))
             }
             text(cleanPrompt)
         }
-        collectStreamText(pdfModel.generateContentStream(input)) { emit(it) }
+        streamWithFailover(
+            primaryFlowFactory = { buildPrimaryModel(systemInstruction).generateContentStream(input) },
+            fallbackFlowFactory = { buildFallbackModel(systemInstruction).generateContentStream(input) },
+            onPartial = { emit(it) }
+        )
     }
 
     fun streamWebGroundedReply(
@@ -296,13 +333,26 @@ class JarvisAiRepository(
             }
         }
 
-        val groundedModel = buildTextModelWithSystem(systemInstruction)
-        if (historyTurns.isNotEmpty()) {
-            val chat = groundedModel.startChat(history = toGeminiHistory(historyTurns))
-            collectStreamText(chat.sendMessageStream(userPayload)) { emit(it) }
-        } else {
-            collectStreamText(groundedModel.generateContentStream(userPayload)) { emit(it) }
-        }
+        val geminiHistory = toGeminiHistory(historyTurns)
+        streamWithFailover(
+            primaryFlowFactory = {
+                val model = buildPrimaryModel(systemInstruction)
+                if (geminiHistory.isNotEmpty()) {
+                    model.startChat(history = geminiHistory).sendMessageStream(userPayload)
+                } else {
+                    model.generateContentStream(userPayload)
+                }
+            },
+            fallbackFlowFactory = {
+                val model = buildFallbackModel(systemInstruction)
+                if (geminiHistory.isNotEmpty()) {
+                    model.startChat(history = geminiHistory).sendMessageStream(userPayload)
+                } else {
+                    model.generateContentStream(userPayload)
+                }
+            },
+            onPartial = { emit(it) }
+        )
     }
 
     suspend fun generateAssignmentText(
@@ -324,7 +374,10 @@ class JarvisAiRepository(
         """.trimIndent()
 
         val sb = StringBuilder()
-        collectStreamText(model.generateContentStream(prompt)) { latest ->
+        streamWithFailover(
+            primaryFlowFactory = { primaryModel.generateContentStream(prompt) },
+            fallbackFlowFactory = { fallbackModel.generateContentStream(prompt) }
+        ) { latest ->
             sb.clear()
             sb.append(latest)
         }
@@ -345,7 +398,10 @@ class JarvisAiRepository(
         """.trimIndent()
 
         val sb = StringBuilder()
-        collectStreamText(model.generateContentStream(prompt)) { latest ->
+        streamWithFailover(
+            primaryFlowFactory = { primaryModel.generateContentStream(prompt) },
+            fallbackFlowFactory = { fallbackModel.generateContentStream(prompt) }
+        ) { latest ->
             sb.clear()
             sb.append(latest)
         }
@@ -369,7 +425,10 @@ class JarvisAiRepository(
         }
         val sb = StringBuilder()
         runCatching {
-            collectStreamText(model.generateContentStream(input)) { latest ->
+            streamWithFailover(
+                primaryFlowFactory = { primaryModel.generateContentStream(input) },
+                fallbackFlowFactory = { fallbackModel.generateContentStream(input) }
+            ) { latest ->
                 sb.clear()
                 sb.append(latest)
             }
@@ -390,7 +449,10 @@ class JarvisAiRepository(
         """.trimIndent()
         val sb = StringBuilder()
         runCatching {
-            collectStreamText(model.generateContentStream(prompt)) { latest ->
+            streamWithFailover(
+                primaryFlowFactory = { primaryModel.generateContentStream(prompt) },
+                fallbackFlowFactory = { fallbackModel.generateContentStream(prompt) }
+            ) { latest ->
                 sb.clear()
                 sb.append(latest)
             }
@@ -409,7 +471,10 @@ class JarvisAiRepository(
         """.trimIndent()
         val sb = StringBuilder()
         runCatching {
-            collectStreamText(model.generateContentStream(prompt)) { latest ->
+            streamWithFailover(
+                primaryFlowFactory = { primaryModel.generateContentStream(prompt) },
+                fallbackFlowFactory = { fallbackModel.generateContentStream(prompt) }
+            ) { latest ->
                 sb.clear()
                 sb.append(latest)
             }
@@ -464,10 +529,13 @@ class JarvisAiRepository(
 
         // Multimodal Study image/scanned pages OR resilient Gemini Study fallback
         _activeStudyBrainLabel.value = "Gemini (Study)"
-        val studyModel = buildTextModelWithSystem(systemInstruction)
+        val geminiHistory = toGeminiHistory(historyTurns)
         if (attachedImage == null && pageBitmaps.isEmpty()) {
-            val chat = studyModel.startChat(history = toGeminiHistory(historyTurns))
-            collectStreamText(chat.sendMessageStream(userMessage)) { emit(it) }
+            streamWithFailover(
+                primaryFlowFactory = { buildPrimaryModel(systemInstruction).startChat(history = geminiHistory).sendMessageStream(userMessage) },
+                fallbackFlowFactory = { buildFallbackModel(systemInstruction).startChat(history = geminiHistory).sendMessageStream(userMessage) },
+                onPartial = { emit(it) }
+            )
         } else {
             val input = content {
                 attachedImage?.let { image(scaleBitmapForUpload(it)) }
@@ -481,7 +549,11 @@ class JarvisAiRepository(
                     text(userMessage)
                 }
             }
-            collectStreamText(studyModel.generateContentStream(input)) { emit(it) }
+            streamWithFailover(
+                primaryFlowFactory = { buildPrimaryModel(systemInstruction).generateContentStream(input) },
+                fallbackFlowFactory = { buildFallbackModel(systemInstruction).generateContentStream(input) },
+                onPartial = { emit(it) }
+            )
         }
     }
 
@@ -499,7 +571,6 @@ class JarvisAiRepository(
             level = level
         )
 
-        // Prefer Supabase OpenAI/Groq/OpenRouter when text context suffices and Edge Function is active
         val client = supabaseAiClient
         if (pageBitmaps.isEmpty() && client != null && client.isConfigured()) {
             val supaReply = runCatching {
@@ -522,7 +593,10 @@ class JarvisAiRepository(
         }
         val sb = StringBuilder()
         runCatching {
-            collectStreamText(model.generateContentStream(input)) { latest ->
+            streamWithFailover(
+                primaryFlowFactory = { primaryModel.generateContentStream(input) },
+                fallbackFlowFactory = { fallbackModel.generateContentStream(input) }
+            ) { latest ->
                 sb.clear()
                 sb.append(latest)
             }
@@ -572,7 +646,10 @@ class JarvisAiRepository(
 
         val sb = StringBuilder()
         runCatching {
-            collectStreamText(model.generateContentStream(prompt)) { latest ->
+            streamWithFailover(
+                primaryFlowFactory = { primaryModel.generateContentStream(prompt) },
+                fallbackFlowFactory = { fallbackModel.generateContentStream(prompt) }
+            ) { latest ->
                 sb.clear()
                 sb.append(latest)
             }
@@ -588,13 +665,52 @@ class JarvisAiRepository(
         }
     }
 
+    private suspend fun streamWithFailover(
+        primaryFlowFactory: () -> Flow<GenerateContentResponse>,
+        fallbackFlowFactory: () -> Flow<GenerateContentResponse>,
+        onPartial: suspend (String) -> Unit
+    ) {
+        try {
+            collectStreamText(primaryFlowFactory(), PRIMARY_TIMEOUT_MS, onPartial)
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            Log.w(TAG, "$PRIMARY_GEMINI_MODEL timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over to $FALLBACK_GEMINI_MODEL")
+            collectStreamText(fallbackFlowFactory(), FALLBACK_TIMEOUT_MS, onPartial)
+        } catch (e: Exception) {
+            if (isTransientFailoverError(e)) {
+                Log.w(TAG, "$PRIMARY_GEMINI_MODEL transient failure (${e.javaClass.simpleName}); failing over to $FALLBACK_GEMINI_MODEL")
+                collectStreamText(fallbackFlowFactory(), FALLBACK_TIMEOUT_MS, onPartial)
+            } else {
+                Log.e(TAG, "Firebase AI Logic request failed (non-retryable)", e)
+                throw e
+            }
+        }
+    }
+
+    private fun isTransientFailoverError(e: Throwable): Boolean {
+        if (e is TimeoutCancellationException || e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        val msg = (e.message ?: e.localizedMessage ?: "").lowercase()
+        if (msg.contains("app check") || msg.contains("400") || msg.contains("401") || msg.contains("403")) {
+            return false
+        }
+        if (e is ServerException) {
+            return msg.contains("429") || msg.contains("503") || msg.contains("504") ||
+                msg.contains("unavailable") || msg.contains("resource exhausted") || msg.contains("deadline")
+        }
+        return msg.contains("429") || msg.contains("503") || msg.contains("504") ||
+            msg.contains("quota") || msg.contains("timeout")
+    }
+
     private suspend fun collectStreamText(
-        flow: Flow<com.google.firebase.ai.type.GenerateContentResponse>,
+        flow: Flow<GenerateContentResponse>,
+        timeoutMs: Long,
         onPartial: suspend (String) -> Unit
     ) {
         val accumulated = StringBuilder()
         try {
-            withTimeout(65_000L) {
+            withTimeout(timeoutMs) {
                 flow.collect { chunk ->
                     val piece = chunk.text.orEmpty()
                     if (piece.isNotEmpty()) {
@@ -607,8 +723,7 @@ class JarvisAiRepository(
                 throw IllegalStateException("JARVIS received an empty response from Gemini.")
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Streaming timed out", e)
-            throw IllegalStateException("Connection timed out after 65 seconds, Boss. Try again.", e)
+            throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

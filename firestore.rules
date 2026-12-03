@@ -61,7 +61,7 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.sender in ['USER', 'JARVIS'] &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
-             data.mood in ['JIST', 'STUDY', 'TASK', 'BRIEFING', 'VISION', 'CRUISE', 'ROAST', 'HYPE', 'EXAM', 'NIGHT_REVIEW'] &&
+             data.mood in ['NORMAL', 'JIST', 'STUDY', 'TASK', 'BRIEFING', 'VISION', 'SEARCH', 'CRUISE', 'ROAST', 'HYPE', 'EXAM', 'NIGHT_REVIEW'] &&
              data.hasImage is bool;
     }
 

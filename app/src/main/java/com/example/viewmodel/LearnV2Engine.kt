@@ -287,33 +287,34 @@ object LearnV2Engine {
         level: DifficultyLevel
     ): List<LearnQuestionItem> {
         val pdfTitle = pdf?.title ?: "MEE 201 General Engineering"
-        val courseCode = detectCourseCode(pdfTitle, pdf?.subject.orEmpty())
-        val contentLines = extractKeySentences(pdf)
+        val courseCode = if (pdf == null) {
+            "MEE 201"
+        } else {
+            detectCourseCode(pdfTitle, "${pdf.subject} ${pdf.summaryText.take(250)}")
+        }
+        val pagedSentences = extractPagedSentencesFromPdf(pdf)
+        val contentLines = pagedSentences.map { it.second }
         val totalPages = (pdf?.pageCount ?: 1).coerceAtLeast(1)
 
         return when (type) {
             AssessmentType.QUIZ, AssessmentType.CBT_EXAM -> {
-                val bankQuestions = JarvisQuizBank.getQuestionsForCourse(courseCode, questionCount).second
-                bankQuestions.mapIndexed { idx, q ->
-                    val pageNum = ((idx * totalPages) / questionCount.coerceAtLeast(1) + 1).coerceIn(1, totalPages)
-                    LearnQuestionItem(
-                        id = UUID.randomUUID().toString(),
-                        prompt = q.question,
-                        options = q.options,
-                        correctIndex = q.correctIndex,
-                        expectedAnswer = q.options.getOrElse(q.correctIndex) { "" },
-                        explanation = q.explanation,
-                        pageCitation = "Page $pageNum"
-                    )
-                }
+                buildPdfGroundedMcqs(
+                    courseCode = courseCode,
+                    pdfTitle = pdfTitle,
+                    summaryText = pdf?.summaryText.orEmpty(),
+                    pagedSentences = pagedSentences,
+                    questionCount = questionCount,
+                    totalPages = totalPages,
+                    hardMode = type == AssessmentType.CBT_EXAM || level == DifficultyLevel.HARD
+                )
             }
 
             AssessmentType.SUBJECTIVE_EXAM -> {
-                buildSubjectiveQuestions(courseCode, pdfTitle, contentLines, questionCount, totalPages)
+                buildSubjectiveQuestions(courseCode, pdfTitle, pagedSentences, questionCount, totalPages)
             }
 
             AssessmentType.TEST, AssessmentType.NORMAL_EXAM -> {
-                buildTheoryQuestions(courseCode, pdfTitle, contentLines, questionCount, level, hardMode = type == AssessmentType.NORMAL_EXAM, totalPages = totalPages)
+                buildTheoryQuestions(courseCode, pdfTitle, pagedSentences, contentLines, questionCount, level, hardMode = type == AssessmentType.NORMAL_EXAM, totalPages = totalPages)
             }
         }
     }
@@ -434,10 +435,136 @@ object LearnV2Engine {
         }
     }
 
+    private fun buildPdfGroundedMcqs(
+        courseCode: String,
+        pdfTitle: String,
+        summaryText: String,
+        pagedSentences: List<Pair<Int, String>>,
+        questionCount: Int,
+        totalPages: Int,
+        hardMode: Boolean
+    ): List<LearnQuestionItem> {
+        val out = mutableListOf<LearnQuestionItem>()
+        val stopWords = setOf(
+            "which", "their", "there", "these", "those", "about", "where", "other", "being",
+            "could", "would", "should", "because", "through", "between", "during", "before",
+            "after", "under", "while", "using", "based", "called", "known", "given", "within",
+            "page", "summary", "document", "section", "chapter"
+        )
+        val sentenceKeywords: List<Pair<Pair<Int, String>, String>> = pagedSentences.mapNotNull { pair ->
+            val words = pair.second.split(Regex("\\s+"))
+                .map { it.replace(Regex("[^A-Za-z0-9-]"), "") }
+                .filter { it.length >= 5 && it.lowercase() !in stopWords }
+            val chosen = words.firstOrNull { it.firstOrNull()?.isUpperCase() == true }
+                ?: words.maxByOrNull { it.length }
+            if (chosen != null) pair to chosen else null
+        }
+
+        val allCandidateTerms = (sentenceKeywords.map { it.second } + listOf(
+            "Equilibrium", "Magnitude", "Gradient", "Variable", "Hypothesis",
+            "Catalyst", "Algorithm", "Conduction", "Iteration", "Coefficient"
+        )).distinct()
+
+        for ((idx, entry) in sentenceKeywords.withIndex()) {
+            if (out.size >= questionCount) break
+            val (pagePair, answerTerm) = entry
+            val (pageNum, sentence) = pagePair
+            val blanked = sentence.replaceFirst(answerTerm, "____", ignoreCase = true)
+            if (blanked == sentence) continue
+
+            val distractors = allCandidateTerms
+                .filter { !it.equals(answerTerm, ignoreCase = true) }
+                .distinctBy { it.lowercase() }
+                .take(3)
+            if (distractors.size < 3) continue
+
+            val correctSlot = idx % 4
+            val options = MutableList(4) { "" }
+            var dIdx = 0
+            for (slot in 0..3) {
+                if (slot == correctSlot) {
+                    options[slot] = answerTerm
+                } else {
+                    options[slot] = distractors[dIdx++]
+                }
+            }
+
+            val stemPrefix = if (hardMode) {
+                "Based on \"$pdfTitle\" (Page $pageNum), select the precise term completing this statement:"
+            } else {
+                "According to \"$pdfTitle\" (Page $pageNum), which term fits best?"
+            }
+
+            out.add(
+                LearnQuestionItem(
+                    id = UUID.randomUUID().toString(),
+                    prompt = "$stemPrefix\n\"$blanked\"",
+                    options = options,
+                    correctIndex = correctSlot,
+                    expectedAnswer = answerTerm,
+                    explanation = "From $pdfTitle (Page $pageNum): \"$sentence\"",
+                    pageCitation = "Page $pageNum"
+                )
+            )
+        }
+
+        if (out.size < questionCount && courseCode != "GENERAL") {
+            val needed = questionCount - out.size
+            val bankQuestions = JarvisQuizBank.getQuestionsForCourse(courseCode, needed.coerceAtLeast(1)).second
+            bankQuestions.take(needed).forEachIndexed { idx, q ->
+                val pageNum = ((idx * totalPages) / needed.coerceAtLeast(1) + 1).coerceIn(1, totalPages)
+                out.add(
+                    LearnQuestionItem(
+                        id = UUID.randomUUID().toString(),
+                        prompt = q.question,
+                        options = q.options,
+                        correctIndex = q.correctIndex,
+                        expectedAnswer = q.options.getOrElse(q.correctIndex) { "" },
+                        explanation = q.explanation,
+                        pageCitation = "Page $pageNum"
+                    )
+                )
+            }
+        }
+
+        var fallbackIdx = 0
+        val cleanTitle = pdfTitle.replace(Regex("\\.pdf$", RegexOption.IGNORE_CASE), "").trim()
+        while (out.size < questionCount) {
+            val pageNum = ((fallbackIdx % totalPages) + 1).coerceIn(1, totalPages)
+            val snippet = pagedSentences.getOrNull(fallbackIdx % pagedSentences.size.coerceAtLeast(1))?.second
+                ?: summaryText.take(110).ifBlank { "Key concepts covered across $cleanTitle." }
+            val slot = fallbackIdx % 4
+            val correctAns = "Core principle on Page $pageNum of $cleanTitle"
+            val pool = listOf(
+                "Unrelated historical footnote",
+                "Deprecated appendix table only",
+                "Excluded prerequisite outside scope"
+            )
+            val opts = MutableList(4) { "" }
+            var p = 0
+            for (s in 0..3) {
+                opts[s] = if (s == slot) correctAns else pool[p++]
+            }
+            out.add(
+                LearnQuestionItem(
+                    id = UUID.randomUUID().toString(),
+                    prompt = "Reviewing \"$cleanTitle\" (Page $pageNum), what does this excerpt highlight?\n\"${snippet.take(120)}\"",
+                    options = opts,
+                    correctIndex = slot,
+                    expectedAnswer = correctAns,
+                    explanation = "Directly derived from Page $pageNum of \"$cleanTitle\".",
+                    pageCitation = "Page $pageNum"
+                )
+            )
+            fallbackIdx++
+        }
+        return out
+    }
+
     private fun buildSubjectiveQuestions(
         courseCode: String,
         pdfTitle: String,
-        lines: List<String>,
+        pagedSentences: List<Pair<Int, String>>,
         count: Int,
         totalPages: Int
     ): List<LearnQuestionItem> {
@@ -455,29 +582,32 @@ object LearnV2Engine {
                 Triple("The product of cross-sectional area and mean velocity (A·V) represents ____ flow rate.", "Volumetric", "Continuity equation for incompressible steady flow (Page 1)."),
                 Triple("A fluid whose shear stress is directly proportional to velocity gradient is a ____ fluid.", "Newtonian", "τ = μ (du/dy) (Page 2).")
             )
-            else -> listOf(
+            courseCode.contains("MEE") -> listOf(
                 Triple("The ____ Law of Thermodynamics expresses conservation of energy as Q - W = ΔU.", "First", "Energy cannot be created or destroyed in a closed system (Page 1)."),
                 Triple("A ____ cycle is an ideal reversible cycle consisting of two isothermal and two isentropic processes.", "Carnot", "Gives maximum theoretical thermal efficiency η = 1 - T_c/T_h (Page 2)."),
                 Triple("____ is the thermodynamic property that measures microscopic disorder or irreversibility.", "Entropy", "ΔS = ∫ dQ_rev / T ≥ 0 (Page 3)."),
                 Triple("Direct tensile ____ equals axial applied force divided by original cross-sectional area.", "Stress", "σ = F/A measured in Pascals (N/m²) (Page 1)."),
                 Triple("Within the elastic limit, the ratio of stress to strain is called ____ Modulus.", "Young's", "E = σ / ε measures material stiffness (Page 4).")
             )
+            else -> listOf(
+                Triple("The primary subject or focal concept examined across \"$pdfTitle\" is ____.", pdfTitle.take(24), "Identifies the central theme of $pdfTitle (Page 1)."),
+                Triple("Every empirical claim or problem solution in \"$pdfTitle\" must be supported by clear ____.", "Evidence", "Grounded reasoning relies on definitions, examples, or data (Page 1).")
+            )
         }
 
         val combined = mutableListOf<LearnQuestionItem>()
-        lines.forEachIndexed { idx, s ->
+        pagedSentences.forEach { (pageNum, s) ->
             val words = s.split(Regex("\\s+")).filter { it.length >= 6 }
             val targetWord = words.firstOrNull()?.replace(Regex("[^A-Za-z0-9-]"), "")
             if (!targetWord.isNullOrBlank()) {
-                val blanked = s.replaceFirst(targetWord, "____")
-                val pageNum = ((idx * totalPages) / lines.size.coerceAtLeast(1) + 1).coerceIn(1, totalPages)
+                val blanked = s.replaceFirst(targetWord, "____", ignoreCase = true)
                 combined.add(
                     LearnQuestionItem(
                         id = UUID.randomUUID().toString(),
-                        prompt = blanked,
+                        prompt = "($pdfTitle • Page $pageNum) $blanked",
                         expectedAnswer = targetWord,
                         keyPoints = listOf(targetWord),
-                        explanation = "From $pdfTitle ($pageNum): \"$s\"",
+                        explanation = "From $pdfTitle (Page $pageNum): \"$s\"",
                         pageCitation = "Page $pageNum"
                     )
                 )
@@ -509,12 +639,40 @@ object LearnV2Engine {
     private fun buildTheoryQuestions(
         courseCode: String,
         pdfTitle: String,
+        pagedSentences: List<Pair<Int, String>>,
         lines: List<String>,
         count: Int,
         level: DifficultyLevel,
         hardMode: Boolean,
         totalPages: Int
     ): List<LearnQuestionItem> {
+        val pdfDerived = pagedSentences.mapIndexedNotNull { idx, (pageNum, sentence) ->
+            val keyWords = sentence.split(Regex("\\s+"))
+                .map { it.replace(Regex("[^A-Za-z0-9-]"), "") }
+                .filter { it.length >= 5 }
+                .distinctBy { it.lowercase() }
+                .take(4)
+            if (keyWords.isEmpty()) return@mapIndexedNotNull null
+            val topicAnchor = keyWords.first()
+            val promptText = if (hardMode || level == DifficultyLevel.HARD) {
+                "Critically examine \"$topicAnchor\" as presented in $pdfTitle (Page $pageNum), defining its core mechanism and key terms (${keyWords.joinToString(", ")})."
+            } else {
+                "Explain what $pdfTitle (Page $pageNum) states about \"$topicAnchor\" and include the main supporting details."
+            }
+            LearnQuestionItem(
+                id = UUID.randomUUID().toString(),
+                prompt = promptText,
+                expectedAnswer = sentence,
+                keyPoints = keyWords,
+                explanation = "Verify against $pdfTitle (Page $pageNum): \"$sentence\"",
+                pageCitation = "Page $pageNum"
+            )
+        }
+
+        if (pdfDerived.size >= count) {
+            return pdfDerived.take(count)
+        }
+
         val bank = when {
             courseCode.contains("PHY") -> listOf(
                 LearnQuestionItem(
@@ -550,7 +708,7 @@ object LearnV2Engine {
                     pageCitation = "Page 4"
                 )
             )
-            else -> listOf(
+            courseCode.contains("MEE") -> listOf(
                 LearnQuestionItem(
                     id = "m1",
                     prompt = "Explain the First Law of Thermodynamics for a closed system and give one practical engineering example.",
@@ -584,19 +742,43 @@ object LearnV2Engine {
                     pageCitation = "Page 4"
                 )
             )
-        }
-
-        val prefix = if (hardMode || level == DifficultyLevel.HARD) "In detail with governing formulas, " else ""
-        return (0 until count).map { idx ->
-            val base = bank[idx % bank.size]
-            val pageNum = ((idx * totalPages) / count.coerceAtLeast(1) + 1).coerceIn(1, totalPages)
-            val topicSuffix = lines.getOrNull(idx)?.let { " (Relating to: ${it.take(55)})" }.orEmpty()
-            base.copy(
-                id = UUID.randomUUID().toString(),
-                prompt = if (idx < bank.size) "${prefix}${base.prompt}$topicSuffix" else "Discuss from $pdfTitle: ${base.prompt}",
-                pageCitation = "Page $pageNum"
+            else -> listOf(
+                LearnQuestionItem(
+                    id = "g1",
+                    prompt = "Summarize the central thesis and primary scope presented in \"$pdfTitle\".",
+                    expectedAnswer = "A strong answer identifies the main subject of $pdfTitle, outlines its key concepts or arguments, and states its practical application.",
+                    keyPoints = listOf("concept", "application", "principle", "definition"),
+                    explanation = "Explain the main theme and supporting facts from $pdfTitle.",
+                    pageCitation = "Page 1"
+                ),
+                LearnQuestionItem(
+                    id = "g2",
+                    prompt = "Compare two related concepts or mechanisms introduced in \"$pdfTitle\" and state when each applies.",
+                    expectedAnswer = "Identify two key concepts from $pdfTitle, define both accurately, explain how they differ, and give one concrete example.",
+                    keyPoints = listOf("define", "difference", "example", "mechanism"),
+                    explanation = "State clear definitions, contrast conditions, and give one example.",
+                    pageCitation = "Page 2"
+                )
             )
         }
+
+        val prefix = if (hardMode || level == DifficultyLevel.HARD) "In detail with governing principles, " else ""
+        val result = pdfDerived.toMutableList()
+        var idx = 0
+        while (result.size < count) {
+            val base = bank[idx % bank.size]
+            val pageNum = ((result.size * totalPages) / count.coerceAtLeast(1) + 1).coerceIn(1, totalPages)
+            val topicSuffix = lines.getOrNull(idx)?.let { " (Relating to: ${it.take(55)})" }.orEmpty()
+            result.add(
+                base.copy(
+                    id = UUID.randomUUID().toString(),
+                    prompt = if (idx < bank.size) "${prefix}${base.prompt}$topicSuffix" else "Discuss from $pdfTitle: ${base.prompt}",
+                    pageCitation = "Page $pageNum"
+                )
+            )
+            idx++
+        }
+        return result
     }
 
     private data class ConceptBit(
@@ -681,16 +863,41 @@ object LearnV2Engine {
         }
     }
 
-    private fun extractKeySentences(pdf: PdfVaultItem?): List<String> {
+    private fun extractPagedSentencesFromPdf(pdf: PdfVaultItem?): List<Pair<Int, String>> {
         if (pdf == null) return emptyList()
-        val combined = "${pdf.extractedContent}\n${pdf.summaryText}"
-        return combined
-            .split(Regex("[.\\n]+"))
-            .map { it.trim() }
-            .filter { it.length in 22..180 && !it.startsWith("SUBJECT:", true) && !it.startsWith("SUMMARY:", true) }
-            .distinct()
-            .take(12)
+        val raw = pdf.extractedContent.trim()
+        val pageRegex = Regex("\\[Page\\s+(\\d+)\\]", RegexOption.IGNORE_CASE)
+        val matches = pageRegex.findAll(raw).toList()
+        val out = mutableListOf<Pair<Int, String>>()
+
+        if (matches.isNotEmpty()) {
+            for (i in matches.indices) {
+                val pageNum = matches[i].groupValues[1].toIntOrNull() ?: (i + 1)
+                val start = matches[i].range.last + 1
+                val end = if (i + 1 < matches.size) matches[i + 1].range.first else raw.length
+                val pageBody = raw.substring(start, end)
+                pageBody.split(Regex("[.\\n]+"))
+                    .map { it.trim() }
+                    .filter { it.length in 24..220 && !it.startsWith("SUBJECT:", true) && !it.startsWith("SUMMARY:", true) }
+                    .forEach { sentence -> out.add(pageNum to sentence) }
+            }
+        } else {
+            val fallbackTotal = pdf.pageCount.coerceAtLeast(1)
+            val combined = "${pdf.extractedContent}\n${pdf.summaryText}"
+            val sentences = combined.split(Regex("[.\\n]+"))
+                .map { it.trim() }
+                .filter { it.length in 24..220 && !it.startsWith("SUBJECT:", true) && !it.startsWith("SUMMARY:", true) }
+                .distinct()
+            sentences.forEachIndexed { idx, sentence ->
+                val pageNum = ((idx * fallbackTotal) / sentences.size.coerceAtLeast(1) + 1).coerceIn(1, fallbackTotal)
+                out.add(pageNum to sentence)
+            }
+        }
+        return out.distinctBy { it.second }.take(30)
     }
+
+    private fun extractKeySentences(pdf: PdfVaultItem?): List<String> =
+        extractPagedSentencesFromPdf(pdf).map { it.second }.take(12)
 
     private fun detectCourseCode(title: String, subject: String): String {
         val text = "$title $subject".uppercase()
@@ -698,11 +905,12 @@ object LearnV2Engine {
             text.contains("PHY") -> "PHY 202"
             text.contains("MEE 202") || text.contains("FLUID") -> "MEE 202"
             text.contains("MEE 203") || text.contains("STRENGTH") -> "MEE 203"
+            text.contains("MEE 201") || text.contains("THERMO") || text.contains("CARNOT") || text.contains("ENTHALPY") -> "MEE 201"
             text.contains("MTH") || text.contains("MATH") -> "MTH"
             text.contains("CHM") || text.contains("CHEM") -> "CHM"
             text.contains("BIO") -> "BIO"
             text.contains("GST") -> "GST"
-            else -> "MEE 201"
+            else -> "GENERAL"
         }
     }
 
