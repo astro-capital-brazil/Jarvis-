@@ -119,6 +119,8 @@ fun ControlCenterScreen(
     onToggleSiriWakeOverlay: (Boolean) -> Unit = {},
     onToggleSilentHud: (Boolean) -> Unit = {},
     onToggleAutopilot: (Boolean) -> Unit = {},
+    autonomyLevel: com.example.intelligence.AutonomyLevel = com.example.intelligence.AutonomyLevel.LEVEL_3_APPROVED,
+    onSelectAutonomyLevel: (com.example.intelligence.AutonomyLevel) -> Unit = {},
     onToggleAutoOffIdleData: (Boolean) -> Unit = {},
     onToggleAutoOffUnusedRadios: (Boolean) -> Unit = {},
     onToggleOfflineModeForced: (Boolean) -> Unit = {},
@@ -256,6 +258,39 @@ fun ControlCenterScreen(
                     onCheckedChange = onToggleAutopilot,
                     tag = "cc_autopilot_toggle"
                 )
+                Text(
+                    text = "Autonomy Mode • ${autonomyLevel.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = StarkGold,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = autonomyLevel.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    com.example.intelligence.AutonomyLevel.entries.forEach { level ->
+                        val selected = autonomyLevel == level
+                        OutlinedButton(
+                            onClick = { onSelectAutonomyLevel(level) },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (selected) EmeraldOnline else HudSurfaceBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selected) EmeraldOnline.copy(alpha = 0.2f) else ObsidianBlack.copy(alpha = 0.4f),
+                                contentColor = if (selected) EmeraldOnline else TextSecondary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cc_autonomy_level_${level.name}")
+                        ) {
+                            Text(level.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
                 ControlToggleRow(
                     icon = Icons.Filled.NetworkCell,
                     title = "Auto-Off Idle Mobile Data",

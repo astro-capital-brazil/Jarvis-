@@ -24,7 +24,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val senderOrTitle: String,
         val body: String,
         val isEmail: Boolean,
-        val timestampMillis: Long
+        val timestampMillis: Long,
+        val contentIntent: android.app.PendingIntent? = null
     )
 
     companion object {
@@ -59,6 +60,38 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         @Synchronized
         fun getLatestEmails(limit: Int = 5): List<CapturedNotification> =
             recentBuffer.filter { it.isEmail }.take(limit)
+
+        @Synchronized
+        fun tryOpenLatestNotification(hint: String? = null): CapturedNotification? {
+            val query = hint?.trim()?.lowercase().orEmpty()
+            val candidate = if (query.isNotBlank()) {
+                recentBuffer.firstOrNull {
+                    it.contentIntent != null && (
+                        it.appName.lowercase().contains(query) ||
+                            it.senderOrTitle.lowercase().contains(query) ||
+                            it.body.lowercase().contains(query)
+                        )
+                }
+            } else {
+                recentBuffer.firstOrNull { it.contentIntent != null }
+            } ?: recentBuffer.firstOrNull { it.contentIntent != null }
+
+            val intent = candidate?.contentIntent ?: return null
+            return runCatching {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val opts = android.app.ActivityOptions.makeBasic()
+                        .setPendingIntentCreatorBackgroundActivityStartMode(
+                            android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    intent.send(null, 0, null, null, null, null, opts.toBundle())
+                } else {
+                    intent.send()
+                }
+                candidate
+            }.getOrElse {
+                runCatching { intent.send() }.map { candidate }.getOrNull()
+            }
+        }
     }
 
     override fun onListenerConnected() {
@@ -99,7 +132,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 senderOrTitle = title,
                 body = text,
                 isEmail = isEmail,
-                timestampMillis = sbn.postTime
+                timestampMillis = sbn.postTime,
+                contentIntent = sbn.notification.contentIntent
             )
         )
 

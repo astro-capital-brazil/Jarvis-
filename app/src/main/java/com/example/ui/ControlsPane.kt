@@ -74,6 +74,8 @@ fun ControlsPane(
     offlineModeForced: Boolean = false,
     onToggleSiriWakeOverlay: (Boolean) -> Unit = {},
     onToggleAutopilot: (Boolean) -> Unit = {},
+    autonomyLevel: com.example.intelligence.AutonomyLevel = com.example.intelligence.AutonomyLevel.LEVEL_3_APPROVED,
+    onSelectAutonomyLevel: (com.example.intelligence.AutonomyLevel) -> Unit = {},
     onToggleAutoOffIdleData: (Boolean) -> Unit = {},
     onToggleAutoOffUnusedRadios: (Boolean) -> Unit = {},
     onToggleOfflineModeForced: (Boolean) -> Unit = {},
@@ -291,6 +293,47 @@ fun ControlsPane(
                         modifier = Modifier.testTag("autopilot_switch"),
                         colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = EmeraldOnline)
                     )
+                }
+
+                Text(
+                    text = "Autonomy Level: ${autonomyLevel.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = StarkGold,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = autonomyLevel.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    com.example.intelligence.AutonomyLevel.entries.forEach { level ->
+                        val selected = autonomyLevel == level
+                        OutlinedButton(
+                            onClick = { onSelectAutonomyLevel(level) },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) EmeraldOnline else HudSurfaceBorder
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (selected) EmeraldOnline.copy(alpha = 0.2f) else ObsidianBlack.copy(alpha = 0.35f),
+                                contentColor = if (selected) EmeraldOnline else TextSecondary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("autonomy_level_chip_${level.name}")
+                        ) {
+                            Text(
+                                text = level.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
 
                 Row(

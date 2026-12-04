@@ -35,12 +35,16 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.example.intelligence.ActionExecutionResult
+import com.example.intelligence.FailureRootCause
+import com.example.intelligence.InstalledAppInfo
+import com.example.intelligence.JarvisDevicePort
 import com.example.model.BluetoothDeviceInfo
 import java.io.File
 
 private const val TAG = "PhoneControlManager"
 
-class PhoneControlManager(private val context: Context) {
+class PhoneControlManager(private val context: Context) : JarvisDevicePort {
 
     private val audioManager: AudioManager? =
         runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
@@ -334,17 +338,35 @@ class PhoneControlManager(private val context: Context) {
                         }
                     }
                 }
+                lower.contains("music") || lower == "player" -> openMusicApp()
                 lower.contains("whatsapp") -> launchByPackage("com.whatsapp", "WhatsApp")
                 lower.contains("xender") -> launchByPackage("cn.xender", "Xender")
                 lower.contains("play store") || lower.contains("playstore") ->
                     launchByPackage("com.android.vending", "Google Play Store")
+                lower.contains("gmail") || lower == "email" || lower == "mail" ->
+                    launchByPackage("com.google.android.gm", "Gmail")
+                lower.contains("message") || lower == "sms" ->
+                    launchCategoryApp(Intent.CATEGORY_APP_MESSAGING, "Messages")
+                        ?: launchInstalledAppByLabel("Messages")
+                lower.contains("calendar") ->
+                    launchCategoryApp(Intent.CATEGORY_APP_CALENDAR, "Calendar")
+                        ?: launchInstalledAppByLabel("Calendar")
                 lower.contains("facebook") -> launchByPackage("com.facebook.katana", "Facebook")
+                lower.contains("youtube music") || lower.contains("yt music") ->
+                    launchByPackage("com.google.android.apps.youtube.music", "YouTube Music")
                 lower.contains("youtube") -> launchByPackage("com.google.android.youtube", "YouTube")
                 lower.contains("spotify") -> launchByPackage("com.spotify.music", "Spotify")
                 lower.contains("tiktok") -> launchByPackage("com.zhiliaoapp.musically", "TikTok")
                 lower.contains("boomplay") -> launchByPackage("com.afmobi.boomplayer", "Boomplay")
                 lower.contains("audiomack") -> launchByPackage("com.audiomack", "Audiomack")
                 lower.contains("instagram") -> launchByPackage("com.instagram.android", "Instagram")
+                lower.contains("telegram") -> launchByPackage("org.telegram.messenger", "Telegram")
+                lower.contains("chrome") || lower == "browser" ->
+                    launchByPackage("com.android.chrome", "Chrome")
+                lower == "settings" || lower == "setting" -> {
+                    context.startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                    "Opening Settings, Boss!"
+                }
                 lower.contains("camera") -> {
                     val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -364,6 +386,20 @@ class PhoneControlManager(private val context: Context) {
         }
     }
 
+    private fun launchCategoryApp(category: String, displayName: String): String? {
+        return runCatching {
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(category)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val resolve = context.packageManager.resolveActivity(intent, 0) ?: return null
+            val launch = context.packageManager.getLaunchIntentForPackage(resolve.activityInfo.packageName) ?: intent
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+            "Opening $displayName, Boss!"
+        }.getOrNull()
+    }
+
     private fun launchByPackage(pkg: String, displayName: String): String {
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)
         return if (intent != null) {
@@ -379,6 +415,26 @@ class PhoneControlManager(private val context: Context) {
     private fun launchInstalledAppByLabel(query: String): String {
         val clean = query.lowercase().trim()
         val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val launcherActivities = pm.queryIntentActivities(mainIntent, 0)
+        val exactLauncher = launcherActivities.firstOrNull {
+            it.loadLabel(pm).toString().lowercase().trim() == clean
+        } ?: launcherActivities.firstOrNull {
+            val lbl = it.loadLabel(pm).toString().lowercase()
+            lbl.contains(clean) || clean.contains(lbl)
+        }
+        if (exactLauncher != null) {
+            val pkg = exactLauncher.activityInfo.packageName
+            val launch = pm.getLaunchIntentForPackage(pkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launch)
+                return "Opening ${exactLauncher.loadLabel(pm)} right away, Boss!"
+            }
+        }
+
         val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
         for (appInfo in apps) {
             val label = pm.getApplicationLabel(appInfo).toString().lowercase()
@@ -700,7 +756,7 @@ class PhoneControlManager(private val context: Context) {
 
     fun isAccessibilityActive(): Boolean = JarvisAccessibilityService.activeInstance != null
 
-    fun isNetworkConnected(): Boolean {
+    override fun isNetworkConnected(): Boolean {
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
             val net = cm.activeNetwork ?: return false
@@ -806,7 +862,9 @@ class PhoneControlManager(private val context: Context) {
     }
 
     fun getActiveForegroundLabel(): String {
-        val pkg = JarvisAccessibilityService.activeInstance?.rootInActiveWindow?.packageName?.toString().orEmpty()
+        val pkg = JarvisAccessibilityService.activeInstance?.rootInActiveWindow?.packageName?.toString()
+            ?.takeIf { it.isNotBlank() }
+            ?: JarvisAccessibilityService.lastForegroundPackage
         return when {
             pkg.isBlank() || pkg == context.packageName -> "JARVIS"
             pkg.contains("whatsapp", true) -> "WhatsApp"
@@ -815,6 +873,8 @@ class PhoneControlManager(private val context: Context) {
             pkg.contains("vending", true) -> "Play Store"
             pkg.contains("gm", true) -> "Gmail"
             pkg.contains("spotify", true) -> "Spotify"
+            pkg.contains("audiomack", true) -> "Audiomack"
+            pkg.contains("boomplayer", true) -> "Boomplay"
             else -> pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
         }
     }
@@ -1264,14 +1324,84 @@ class PhoneControlManager(private val context: Context) {
     }
 
     fun openMusicApp(): String {
+        val activeSessionPkg = JarvisNotificationListenerService.activeInstance?.getActiveMediaTrack()?.third
+        if (!activeSessionPkg.isNullOrBlank()) {
+            val sessionLaunch = context.packageManager.getLaunchIntentForPackage(activeSessionPkg)
+            if (sessionLaunch != null) {
+                sessionLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(sessionLaunch)
+                return "Opening your Music Player, Boss!"
+            }
+        }
+        launchCategoryApp(Intent.CATEGORY_APP_MUSIC, "Music Player")?.let { return it }
+
+        val knownMusicPackages = listOf(
+            "com.google.android.apps.youtube.music" to "YouTube Music",
+            "com.spotify.music" to "Spotify",
+            "com.audiomack" to "Audiomack",
+            "com.afmobi.boomplayer" to "Boomplay",
+            "com.miui.player" to "Music",
+            "com.sec.android.app.music" to "Samsung Music",
+            "org.videolan.vlc" to "VLC"
+        )
+        for ((pkg, label) in knownMusicPackages) {
+            val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launch)
+                return "Opening $label, Boss!"
+            }
+        }
+
         return try {
             val intent = Intent(MediaStore.INTENT_ACTION_MUSIC_PLAYER).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
             "Opening Music Player, Boss!"
+        } catch (_: Exception) {
+            "Couldn't find an installed Music Player on your device, Boss."
+        }
+    }
+
+    fun saveBitmapToGalleryDownloads(
+        bitmap: android.graphics.Bitmap,
+        titlePrefix: String = "JARVIS_Studio"
+    ): Pair<Boolean, String> {
+        val fileName = "${titlePrefix}_${System.currentTimeMillis()}.png"
+        return try {
+            val values = android.content.ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/JARVIS")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return false to "Could not create MediaStore entry."
+            resolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            } ?: return false to "Could not open output stream for image."
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            true to "Saved to Pictures/JARVIS/$fileName"
         } catch (e: Exception) {
-            openExternalApp("Spotify")
+            Log.w(TAG, "MediaStore gallery save failed, saving to app external files", e)
+            runCatching {
+                val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "JARVIS").apply { mkdirs() }
+                val outFile = File(dir, fileName)
+                outFile.outputStream().use { out ->
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                }
+                true to "Saved to ${outFile.absolutePath}"
+            }.getOrElse { fallbackErr ->
+                false to "Save failed: ${fallbackErr.localizedMessage ?: "Storage error"}"
+            }
         }
     }
 
@@ -1472,5 +1602,550 @@ class PhoneControlManager(private val context: Context) {
             )
             (method?.invoke(wm, null, false) as? Boolean) == true
         }.getOrDefault(false)
+    }
+
+    // --- JarvisDevicePort Verified Intelligence Implementations ---
+
+    @SuppressLint("QueryPermissionsNeeded")
+    override fun discoverInstalledApps(): List<InstalledAppInfo> {
+        val pm = context.packageManager
+        val discovered = linkedMapOf<String, InstalledAppInfo>()
+        runCatching {
+            val mainIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
+            pm.queryIntentActivities(mainIntent, 0).forEach { info ->
+                val pkg = info.activityInfo?.packageName ?: return@forEach
+                val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrDefault(pkg).ifBlank { pkg }
+                discovered[pkg] = InstalledAppInfo(pkg, label, setOf("LAUNCHER"))
+            }
+        }
+        val knownProbePackages = listOf(
+            "com.whatsapp" to "WhatsApp",
+            "com.whatsapp.w4b" to "WhatsApp Business",
+            "com.spotify.music" to "Spotify",
+            "com.google.android.apps.youtube.music" to "YouTube Music",
+            "com.audiomack" to "Audiomack",
+            "com.afmobi.boomplayer" to "Boomplay",
+            "com.sec.android.app.music" to "Samsung Music",
+            "com.miui.player" to "Mi Music",
+            "org.videolan.vlc" to "VLC",
+            "com.google.android.apps.photos" to "Photos",
+            "com.android.chrome" to "Chrome",
+            "com.google.android.gm" to "Gmail",
+            "org.telegram.messenger" to "Telegram",
+            "com.android.vending" to "Google Play Store"
+        )
+        knownProbePackages.forEach { (pkg, fallbackLabel) ->
+            if (!discovered.containsKey(pkg) && pm.getLaunchIntentForPackage(pkg) != null) {
+                discovered[pkg] = InstalledAppInfo(pkg, fallbackLabel, setOf("KNOWN_PROBE"))
+            }
+        }
+        return discovered.values.toList()
+    }
+
+    @SuppressLint("QueryPermissionsNeeded")
+    override fun discoverMusicPlayerApps(): List<InstalledAppInfo> {
+        val pm = context.packageManager
+        val out = linkedMapOf<String, InstalledAppInfo>()
+        runCatching {
+            val musicIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_MUSIC) }
+            pm.queryIntentActivities(musicIntent, 0).forEach { info ->
+                val pkg = info.activityInfo?.packageName ?: return@forEach
+                val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrDefault(pkg).ifBlank { pkg }
+                out[pkg] = InstalledAppInfo(pkg, label, setOf("APP_MUSIC"))
+            }
+        }
+        val musicKeywords = listOf("music", "spotify", "audiomack", "boomplay", "vlc", "player", "deezer", "tidal", "apple.android.music")
+        discoverInstalledApps().forEach { app ->
+            val lowerPkg = app.packageName.lowercase()
+            val lowerLbl = app.label.lowercase()
+            if (musicKeywords.any { lowerPkg.contains(it) || lowerLbl.contains(it) } &&
+                !lowerPkg.contains("videoplayer") && !lowerLbl.contains("mx player")
+            ) {
+                val existing = out[app.packageName]
+                out[app.packageName] = app.copy(categories = (existing?.categories.orEmpty() + app.categories + "MUSIC"))
+            }
+        }
+        return out.values.toList()
+    }
+
+    @SuppressLint("QueryPermissionsNeeded")
+    override fun discoverMessagingApps(): List<InstalledAppInfo> {
+        val pm = context.packageManager
+        val out = linkedMapOf<String, InstalledAppInfo>()
+        runCatching {
+            val msgIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_MESSAGING) }
+            pm.queryIntentActivities(msgIntent, 0).forEach { info ->
+                val pkg = info.activityInfo?.packageName ?: return@forEach
+                val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrDefault(pkg).ifBlank { pkg }
+                out[pkg] = InstalledAppInfo(pkg, label, setOf("MESSAGING"))
+            }
+        }
+        val msgCues = listOf("whatsapp", "telegram", "messages", "messenger", "signal")
+        discoverInstalledApps().forEach { app ->
+            val l = "${app.packageName} ${app.label}".lowercase()
+            if (msgCues.any { l.contains(it) }) {
+                out[app.packageName] = app.copy(categories = app.categories + "MESSAGING")
+            }
+        }
+        return out.values.toList()
+    }
+
+    override fun getActiveForegroundAppLabel(): String = getActiveForegroundLabel()
+
+    override fun getActiveMediaTrackInfo(): Triple<String, String, String>? = getCurrentMediaTrack()
+
+    override fun openMusicPlayerVerified(preferredPackage: String?): ActionExecutionResult {
+        val pm = context.packageManager
+        val activeSessionPkg = getCurrentMediaTrack()?.third?.takeIf { it.isNotBlank() }
+        if (activeSessionPkg != null) {
+            val intent = pm.getLaunchIntentForPackage(activeSessionPkg)
+            if (intent != null && startLaunchIntentSafely(intent)) {
+                val label = resolveAppLabel(activeSessionPkg)
+                return ActionExecutionResult(
+                    success = true,
+                    toolName = "DEVICE_APP_LAUNCH",
+                    target = label,
+                    methodUsed = "active_media_session",
+                    packageLaunched = activeSessionPkg,
+                    userMessage = "Opening active music player $label, Boss."
+                )
+            }
+        }
+        if (!preferredPackage.isNullOrBlank()) {
+            val intent = pm.getLaunchIntentForPackage(preferredPackage)
+            if (intent != null && startLaunchIntentSafely(intent)) {
+                val label = resolveAppLabel(preferredPackage)
+                return ActionExecutionResult(
+                    success = true,
+                    toolName = "DEVICE_APP_LAUNCH",
+                    target = label,
+                    methodUsed = "learned_preferred_package",
+                    packageLaunched = preferredPackage,
+                    userMessage = "Opening your preferred music player, $label."
+                )
+            }
+        }
+        val musicCandidates = discoverMusicPlayerApps()
+        for (candidate in musicCandidates) {
+            val launch = pm.getLaunchIntentForPackage(candidate.packageName) ?: Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_APP_MUSIC)
+                setPackage(candidate.packageName)
+            }
+            if (startLaunchIntentSafely(launch)) {
+                return ActionExecutionResult(
+                    success = true,
+                    toolName = "DEVICE_APP_LAUNCH",
+                    target = candidate.label,
+                    methodUsed = "category_music_discovery",
+                    packageLaunched = candidate.packageName,
+                    userMessage = "Opening ${candidate.label}, Boss!"
+                )
+            }
+        }
+        return ActionExecutionResult(
+            success = false,
+            toolName = "DEVICE_APP_LAUNCH",
+            target = "Music Player",
+            methodUsed = "music_package_discovery",
+            userMessage = "No installed music player was found on this device. Install Spotify, YouTube Music, Boomplay, or Audiomack.",
+            failureReason = "Zero launchable apps matched CATEGORY_APP_MUSIC or known music player packages.",
+            rootCause = FailureRootCause.NOT_INSTALLED,
+            recoverySuggestion = "Open Play Store to search Music Player"
+        )
+    }
+
+    override fun openWhatsAppVerified(preferredPackage: String?): ActionExecutionResult {
+        val pm = context.packageManager
+        val candidates = linkedSetOf<String>().apply {
+            if (!preferredPackage.isNullOrBlank() && preferredPackage.contains("whatsapp", true)) {
+                add(preferredPackage)
+            }
+            add("com.whatsapp")
+            add("com.whatsapp.w4b")
+        }
+        for (pkg in candidates) {
+            val intent = pm.getLaunchIntentForPackage(pkg)
+            if (intent != null && startLaunchIntentSafely(intent)) {
+                val label = resolveAppLabel(pkg)
+                return ActionExecutionResult(
+                    success = true,
+                    toolName = "DEVICE_APP_LAUNCH",
+                    target = label,
+                    methodUsed = "package_launch:$pkg",
+                    packageLaunched = pkg,
+                    userMessage = "Opening $label, Boss!"
+                )
+            }
+        }
+        val byLabel = discoverMessagingApps().firstOrNull { it.label.contains("whatsapp", ignoreCase = true) }
+        if (byLabel != null) {
+            val intent = pm.getLaunchIntentForPackage(byLabel.packageName)
+            if (intent != null && startLaunchIntentSafely(intent)) {
+                return ActionExecutionResult(
+                    success = true,
+                    toolName = "DEVICE_APP_LAUNCH",
+                    target = byLabel.label,
+                    methodUsed = "discovered_messaging_label",
+                    packageLaunched = byLabel.packageName,
+                    userMessage = "Opening ${byLabel.label}, Boss!"
+                )
+            }
+        }
+        return ActionExecutionResult(
+            success = false,
+            toolName = "DEVICE_APP_LAUNCH",
+            target = "WhatsApp",
+            methodUsed = "whatsapp_package_check",
+            userMessage = "WhatsApp is not installed on this device, so I couldn't open it. You can open WhatsApp Web in your browser or install it from the Play Store.",
+            failureReason = "Neither com.whatsapp nor com.whatsapp.w4b is installed.",
+            rootCause = FailureRootCause.NOT_INSTALLED,
+            recoverySuggestion = "Open Play Store or web.whatsapp.com"
+        )
+    }
+
+    override fun openAppVerified(appQuery: String, preferredPackage: String?): ActionExecutionResult {
+        val clean = appQuery.trim()
+        if (clean.lowercase().contains("whatsapp")) return openWhatsAppVerified(preferredPackage)
+        if (clean.lowercase().contains("music") || clean.lowercase() == "player") {
+            return openMusicPlayerVerified(preferredPackage)
+        }
+        val pm = context.packageManager
+        if (!preferredPackage.isNullOrBlank()) {
+            val prefIntent = pm.getLaunchIntentForPackage(preferredPackage)
+            if (prefIntent != null && startLaunchIntentSafely(prefIntent)) {
+                val label = resolveAppLabel(preferredPackage)
+                return ActionExecutionResult(
+                    success = true,
+                    toolName = "DEVICE_APP_LAUNCH",
+                    target = label,
+                    methodUsed = "preferred_package",
+                    packageLaunched = preferredPackage,
+                    userMessage = "Opening $label, Boss!"
+                )
+            }
+        }
+        val knownPkg = when (clean.lowercase()) {
+            "youtube" -> "com.google.android.youtube"
+            "spotify" -> "com.spotify.music"
+            "audiomack" -> "com.audiomack"
+            "boomplay" -> "com.afmobi.boomplayer"
+            "vlc" -> "org.videolan.vlc"
+            "chrome", "browser" -> "com.android.chrome"
+            "gmail", "email", "mail" -> "com.google.android.gm"
+            "telegram" -> "org.telegram.messenger"
+            "instagram" -> "com.instagram.android"
+            "facebook" -> "com.facebook.katana"
+            "tiktok" -> "com.zhiliaoapp.musically"
+            "play store", "playstore" -> "com.android.vending"
+            else -> null
+        }
+        if (knownPkg != null) {
+            val intent = pm.getLaunchIntentForPackage(knownPkg)
+            if (intent != null && startLaunchIntentSafely(intent)) {
+                return ActionExecutionResult(
+                    success = true,
+                    toolName = "DEVICE_APP_LAUNCH",
+                    target = clean,
+                    methodUsed = "known_package:$knownPkg",
+                    packageLaunched = knownPkg,
+                    userMessage = "Opening ${resolveAppLabel(knownPkg)}, Boss!"
+                )
+            }
+        }
+        if (clean.equals("settings", ignoreCase = true) || clean.equals("setting", ignoreCase = true)) {
+            val settingsIntent = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (startLaunchIntentSafely(settingsIntent)) {
+                return ActionExecutionResult(
+                    success = true,
+                    toolName = "DEVICE_APP_LAUNCH",
+                    target = "Settings",
+                    methodUsed = "settings_intent",
+                    userMessage = "Opening Settings, Boss!"
+                )
+            }
+        }
+        val lower = clean.lowercase()
+        val match = discoverInstalledApps().firstOrNull { it.label.lowercase() == lower }
+            ?: discoverInstalledApps().firstOrNull {
+                val lbl = it.label.lowercase()
+                lbl.contains(lower) || lower.contains(lbl)
+            }
+        if (match != null) {
+            val launch = pm.getLaunchIntentForPackage(match.packageName)
+            if (launch != null && startLaunchIntentSafely(launch)) {
+                return ActionExecutionResult(
+                    success = true,
+                    toolName = "DEVICE_APP_LAUNCH",
+                    target = match.label,
+                    methodUsed = "launcher_label_match",
+                    packageLaunched = match.packageName,
+                    userMessage = "Opening ${match.label}, Boss!"
+                )
+            }
+        }
+        return ActionExecutionResult(
+            success = false,
+            toolName = "DEVICE_APP_LAUNCH",
+            target = clean,
+            methodUsed = "launcher_discovery",
+            userMessage = "I couldn't find \"$clean\" installed on your device, Boss.",
+            failureReason = "No installed launcher activity matched \"$clean\".",
+            rootCause = FailureRootCause.NOT_INSTALLED,
+            recoverySuggestion = "Check Play Store or install \"$clean\""
+        )
+    }
+
+    override fun controlMediaVerified(action: String): ActionExecutionResult {
+        val am = audioManager ?: return ActionExecutionResult(
+            success = false,
+            toolName = "MEDIA_CONTROL",
+            target = action,
+            methodUsed = "audio_manager",
+            userMessage = "Audio controller service is unavailable on this device.",
+            failureReason = "AUDIO_SERVICE returned null.",
+            rootCause = FailureRootCause.UNAVAILABLE_HARDWARE
+        )
+        val keyCode = when (action.lowercase()) {
+            "next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous", "prev" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "pause" -> android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+            "play" -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+            "stop" -> android.view.KeyEvent.KEYCODE_MEDIA_STOP
+            else -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        }
+        return try {
+            val activeTrack = getCurrentMediaTrack()
+            val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+            val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+            am.dispatchMediaKeyEvent(down)
+            am.dispatchMediaKeyEvent(up)
+            val trackLabel = activeTrack?.let { "\"${it.first}\"" } ?: "your current track"
+            val msg = when (action.lowercase()) {
+                "next" -> "Skipped to the next track, Boss."
+                "previous", "prev" -> "Returned to the previous track, Boss."
+                "pause" -> "Paused $trackLabel."
+                "play" -> "Playing $trackLabel, Boss."
+                else -> "Toggled media playback, Boss."
+            }
+            ActionExecutionResult(
+                success = true,
+                toolName = "MEDIA_CONTROL",
+                target = action,
+                methodUsed = "audio_manager_media_key",
+                packageLaunched = activeTrack?.third,
+                userMessage = msg
+            )
+        } catch (e: Exception) {
+            ActionExecutionResult(
+                success = false,
+                toolName = "MEDIA_CONTROL",
+                target = action,
+                methodUsed = "audio_manager_media_key",
+                userMessage = "Could not dispatch media control ($action): ${e.localizedMessage ?: "unknown error"}.",
+                failureReason = e.localizedMessage ?: e.javaClass.simpleName,
+                rootCause = FailureRootCause.NO_ACTIVE_MEDIA_SESSION
+            )
+        }
+    }
+
+    override fun playSpecificSongVerified(songQuery: String): ActionExecutionResult {
+        val msg = playSpecificSong(songQuery)
+        val ok = !msg.startsWith("Couldn't", ignoreCase = true)
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "MEDIA_SEARCH_PLAY",
+            target = songQuery,
+            methodUsed = "media_play_from_search",
+            userMessage = msg,
+            failureReason = if (ok) null else msg,
+            rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.ACTIVITY_NOT_FOUND
+        )
+    }
+
+    override fun setDoNotDisturbVerified(enable: Boolean): ActionExecutionResult {
+        return try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            if (nm != null && nm.isNotificationPolicyAccessGranted) {
+                nm.setInterruptionFilter(
+                    if (enable) android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                    else android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+                )
+                ActionExecutionResult(
+                    success = true,
+                    toolName = "SYSTEM_DND",
+                    target = if (enable) "Do Not Disturb ON" else "Do Not Disturb OFF",
+                    methodUsed = "notification_manager_policy",
+                    userMessage = "Do Not Disturb is now ${if (enable) "ON" else "OFF"}."
+                )
+            } else {
+                ActionExecutionResult(
+                    success = false,
+                    toolName = "SYSTEM_DND",
+                    target = if (enable) "Do Not Disturb ON" else "Do Not Disturb OFF",
+                    methodUsed = "notification_manager_policy",
+                    userMessage = "Do Not Disturb permission isn't granted yet — falling back to ringer mute or open Notification Policy Access.",
+                    failureReason = "Notification Policy Access permission is not granted.",
+                    rootCause = FailureRootCause.PERMISSION_DENIED,
+                    recoverySuggestion = "Grant Do Not Disturb access or switch ringer to Silent"
+                )
+            }
+        } catch (e: Exception) {
+            ActionExecutionResult(
+                success = false,
+                toolName = "SYSTEM_DND",
+                target = "Do Not Disturb",
+                methodUsed = "notification_manager_policy",
+                userMessage = "Do Not Disturb update failed: ${e.localizedMessage ?: "restricted"}.",
+                failureReason = e.localizedMessage,
+                rootCause = FailureRootCause.PERMISSION_DENIED
+            )
+        }
+    }
+
+    override fun setRingerModeVerified(mode: String): ActionExecutionResult {
+        return try {
+            val am = audioManager ?: return ActionExecutionResult(
+                success = false,
+                toolName = "SYSTEM_RINGER",
+                target = mode,
+                methodUsed = "audio_manager_ringer",
+                userMessage = "AudioManager unavailable.",
+                failureReason = "AUDIO_SERVICE returned null.",
+                rootCause = FailureRootCause.UNAVAILABLE_HARDWARE
+            )
+            when (mode.lowercase()) {
+                "silent" -> am.ringerMode = AudioManager.RINGER_MODE_SILENT
+                "vibrate" -> am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                else -> am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+            }
+            ActionExecutionResult(
+                success = true,
+                toolName = "SYSTEM_RINGER",
+                target = mode,
+                methodUsed = "audio_manager_ringer",
+                userMessage = "Ringer switched to $mode."
+            )
+        } catch (e: SecurityException) {
+            ActionExecutionResult(
+                success = false,
+                toolName = "SYSTEM_RINGER",
+                target = mode,
+                methodUsed = "audio_manager_ringer",
+                userMessage = "Android blocked Silent ringer change without Do Not Disturb permission.",
+                failureReason = e.localizedMessage ?: "SecurityException",
+                rootCause = FailureRootCause.PERMISSION_DENIED
+            )
+        }
+    }
+
+    override fun setVolumePercentVerified(percent: Int): ActionExecutionResult {
+        val clamped = percent.coerceIn(0, 100)
+        setVolumePercent(clamped)
+        return ActionExecutionResult(
+            success = true,
+            toolName = "SYSTEM_VOLUME",
+            target = "$clamped%",
+            methodUsed = "audio_manager_stream",
+            userMessage = "Media volume set to $clamped%."
+        )
+    }
+
+    override fun setBrightnessPercentVerified(percent: Int): ActionExecutionResult {
+        val clamped = percent.coerceIn(5, 100)
+        val canWrite = runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
+        applySystemBrightness(null, clamped / 100f)
+        return ActionExecutionResult(
+            success = true,
+            toolName = "SYSTEM_BRIGHTNESS",
+            target = "$clamped%",
+            methodUsed = if (canWrite) "settings_system_brightness" else "app_window_brightness",
+            userMessage = if (canWrite) {
+                "Display brightness adjusted to $clamped%."
+            } else {
+                "Study comfort brightness queued at $clamped% (enable Modify System Settings for system-wide dimming)."
+            }
+        )
+    }
+
+    override fun setFlashlightVerified(enable: Boolean): ActionExecutionResult {
+        val ok = setFlashlight(enable)
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "SYSTEM_TORCH",
+            target = if (enable) "ON" else "OFF",
+            methodUsed = "camera_manager_torch",
+            userMessage = if (ok) "Flashlight turned ${if (enable) "ON" else "OFF"}." else "Camera torch hardware is unavailable on this device.",
+            failureReason = if (ok) null else "No camera with FLASH_INFO_AVAILABLE or CameraManager blocked.",
+            rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.UNAVAILABLE_HARDWARE
+        )
+    }
+
+    override fun openGalleryVerified(): ActionExecutionResult {
+        val msg = openGalleryApp()
+        val ok = !msg.contains("not found", true) && !msg.contains("not available", true)
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "DEVICE_APP_LAUNCH",
+            target = "Gallery",
+            methodUsed = "gallery_intent",
+            userMessage = msg,
+            rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.NOT_INSTALLED
+        )
+    }
+
+    override fun openFilesVerified(): ActionExecutionResult {
+        val msg = openFilesApp()
+        val ok = !msg.contains("couldn't find", true)
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "DEVICE_APP_LAUNCH",
+            target = "Files",
+            methodUsed = "files_intent",
+            userMessage = msg,
+            rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.ACTIVITY_NOT_FOUND
+        )
+    }
+
+    override fun openPlayStoreSearch(query: String): ActionExecutionResult {
+        val msg = searchPlayStoreApp(query)
+        return ActionExecutionResult(
+            success = true,
+            toolName = "PLAY_STORE_SEARCH",
+            target = query,
+            methodUsed = "play_store_intent",
+            userMessage = msg
+        )
+    }
+
+    override fun openUrlSafe(url: String, label: String): ActionExecutionResult {
+        val ok = openUrlInBrowser(url)
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "WEB_OPEN",
+            target = label,
+            methodUsed = "browser_intent",
+            userMessage = if (ok) "Opened $label in your browser." else "Could not open browser for $label.",
+            failureReason = if (ok) null else "No browser Activity resolved URL.",
+            rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.ACTIVITY_NOT_FOUND
+        )
+    }
+
+    private fun resolveAppLabel(packageName: String): String {
+        val pm = context.packageManager
+        return runCatching {
+            val info = pm.getApplicationInfo(packageName, 0)
+            pm.getApplicationLabel(info).toString().trim()
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+    }
+
+    private fun startLaunchIntentSafely(intent: Intent): Boolean {
+        return try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Activity launch blocked or unavailable", e)
+            false
+        }
     }
 }

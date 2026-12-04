@@ -26,7 +26,10 @@ class JarvisDiagnostics(
     private val speechManager: JarvisSpeechManager
 ) {
 
-    fun runFullCheck(supabaseConfig: SupabaseConfig): DiagnosticReport {
+    fun runFullCheck(
+        supabaseConfig: SupabaseConfig,
+        liveAppCheckResult: com.example.firebase.AppCheckLiveProbeResult? = null
+    ): DiagnosticReport {
         val checks = mutableListOf<DiagnosticCheckItem>()
 
         // 1. Microphone Permission
@@ -222,18 +225,22 @@ class JarvisDiagnostics(
             )
         )
 
-        // 14. Firebase App Check Attestation & Provider
+        // 14. Firebase App Check Attestation & Live Token Probe
         val appCheckDebugSecret = com.example.firebase.getAppCheckDebugSecret(context)
         val siteKeyResId = context.resources.getIdentifier("recaptcha_site_key", "string", context.packageName)
         val hasSiteKey = siteKeyResId != 0 && runCatching { context.getString(siteKeyResId) }.getOrNull()?.isNotBlank() == true
-        val appCheckConfigured = hasSiteKey || !appCheckDebugSecret.isNullOrBlank() || isRobolectric
+        val appCheckConfigured = when {
+            liveAppCheckResult != null -> liveAppCheckResult.ok
+            else -> hasSiteKey || !appCheckDebugSecret.isNullOrBlank() || isRobolectric
+        }
         checks.add(
             DiagnosticCheckItem(
                 name = "Firebase App Check Attestation",
                 category = "Firebase",
                 passed = appCheckConfigured,
                 detail = when {
-                    hasSiteKey -> "reCAPTCHA Enterprise provider active (site_key verified for live AI & image calls)."
+                    liveAppCheckResult != null -> liveAppCheckResult.message
+                    hasSiteKey -> "reCAPTCHA Enterprise provider active (provider=${com.example.firebase.getAppCheckProviderMode()})."
                     !appCheckDebugSecret.isNullOrBlank() -> "Debug App Check token active ($appCheckDebugSecret). Ensure registered in Firebase Console > App Check."
                     else -> "No App Check provider verified. Check recaptcha_site_key in firebase_applet_config.xml."
                 },

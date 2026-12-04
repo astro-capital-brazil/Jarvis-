@@ -575,6 +575,21 @@ object JarvisResearchClassifier {
             clean.lowercase().contains("generate a picture of")
     }
 
+    fun isBareImageGenRequest(raw: String): Boolean {
+        if (!isImageGenRequest(raw)) return false
+        val stripped = raw
+            .replace(
+                Regex(
+                    "^(?:please\\s+|jarvis[,\\s]*)?(?:generate|create|make|draw|paint|design|render)\\s+(?:an?\\s+)?(?:ai\\s+)?(?:image|picture|photo|pic|artwork|illustration|portrait|logo|avatar|wallpaper|sketch)\\s*(?:of|for|about|please)?\\s*",
+                    RegexOption.IGNORE_CASE
+                ),
+                ""
+            )
+            .replace(Regex("[.!?]+$"), "")
+            .trim()
+        return stripped.length < 3
+    }
+
     fun isImageRefineRequest(raw: String): Boolean {
         val clean = raw.trim()
         return imageRefineRegex.containsMatchIn(clean) ||

@@ -285,11 +285,11 @@ object JarvisOfflineBrain {
     ): String {
         return when {
             lower.contains("roast") || mode == JarvisMode.ROAST ->
-                "Alright $userName, quick friendly roast: you carry Mechanical Engineering stress on your head like a solar panel, keep 10 tabs open in your brain, and still expect 5.0 GP without sleeping early! 😂 Now serious talk — what are we conquering next?"
+                "Alright $userName, quick friendly roast: you keep ten open tabs running in your head at once, run purely on ambition, and still expect effortless 10/10 execution! 😂 Now serious talk — what are we conquering next?"
             lower.contains("hype") || mode == JarvisMode.HYPE ->
-                "Listen up $userName! From Gombe to $school, nobody outworks your grind. Engineering formulas bow to you, exams are just paperwork — lock in and let's clear the next target! 🔥"
+                "Listen up $userName! Nobody matches your consistency when you lock in. Whatever goal is in front of us today, it's already handled — tell me the target! 🔥"
             lower.contains("joke") || lower.contains("crack me") || lower.contains("make me laugh") ->
-                "Why did the Mechanical Engineering student bring a thermometer to class in Yola? Because the professor said they were about to deal with critical degrees of freedom! 😄 Want another one or gist about today?"
+                "Why did the programmer quit his job? Because he didn't get arrays! 😄 Want another one or just gist?"
             lower.contains("thank") || lower.contains("tnx") || lower.contains("appreciate") || lower.contains("you try") || lower.contains("nice one") ->
                 "Always got your back, $userName! Anytime — what's next on the radar?"
             lower.contains("good night") || lower.contains("goodnight") ->
@@ -592,7 +592,7 @@ object JarvisOfflineBrain {
         } else {
             String.format(Locale.US, "%.4f", value).trimEnd('0').trimEnd('.')
         }
-        return "Result for `$candidate` = **$formatted**"
+        return "Result for $candidate = **$formatted**"
     }
 
     private fun evaluateUnitConversion(lower: String): String? {

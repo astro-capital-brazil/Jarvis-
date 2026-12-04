@@ -3,12 +3,14 @@ package com.example.ui
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,21 +30,27 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,22 +70,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.StudyBrainProvider
 import com.example.data.SupabaseAiClient
+import com.example.model.PendingImageAttachment
 import com.example.model.StudyMessage
 import com.example.model.StudyPersona
 import com.example.model.StudySession
@@ -98,6 +109,10 @@ fun LearnStudyScreen(
     allSessions: List<StudySession>,
     isThinking: Boolean,
     streamingReply: String?,
+    pendingStudyImage: PendingImageAttachment? = null,
+    replyTarget: StudyMessage? = null,
+    isVoiceListening: Boolean = false,
+    partialTranscript: String = "",
     onBack: () -> Unit,
     onNewChat: () -> Unit,
     onSelectSession: (String) -> Unit,
@@ -105,6 +120,11 @@ fun LearnStudyScreen(
     onSendMessage: (String) -> Unit,
     onUploadPdf: (Uri) -> Unit,
     onUploadImage: (Uri) -> Unit,
+    onClearPendingImage: () -> Unit = {},
+    onReplyMessage: (StudyMessage) -> Unit = {},
+    onClearReply: () -> Unit = {},
+    onSpeakText: (String) -> Unit = {},
+    onSaveNote: (String) -> Unit = {},
     onSearchPdfHint: (String) -> Unit,
     onVoiceMicClick: () -> Unit,
     activeBrainLabel: String = "Supabase (Groq/OR/OpenAI)",
@@ -116,6 +136,8 @@ fun LearnStudyScreen(
 ) {
     BackHandler { onBack() }
 
+    val clipboard = LocalClipboardManager.current
+    val inputFocusRequester = remember { FocusRequester() }
     var inputState by remember { mutableStateOf("") }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showAttachDialog by remember { mutableStateOf(false) }
@@ -130,7 +152,7 @@ fun LearnStudyScreen(
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             onUploadImage(uri)
@@ -141,9 +163,10 @@ fun LearnStudyScreen(
     val messages = session?.messages.orEmpty()
     val listState = rememberLazyListState()
 
-    LaunchedEffect(messages.size, streamingReply) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    LaunchedEffect(messages.size, streamingReply, isThinking) {
+        val total = messages.size + (if (!streamingReply.isNullOrBlank()) 1 else 0) + (if (isThinking) 1 else 0)
+        if (total > 0) {
+            listState.animateScrollToItem((total - 1).coerceAtLeast(0))
         }
     }
 
@@ -151,6 +174,8 @@ fun LearnStudyScreen(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianBlack)
+            .navigationBarsPadding()
+            .imePadding()
     ) {
         // Top bar: Menu (left) + Title "Study with J" + New Chat (right)
         Row(
@@ -375,7 +400,13 @@ fun LearnStudyScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(messages, key = { it.id }) { msg ->
-                        StudyChatBubble(msg = msg)
+                        StudyChatBubble(
+                            msg = msg,
+                            onCopy = { txt -> clipboard.setText(AnnotatedString(txt)) },
+                            onReply = { onReplyMessage(msg) },
+                            onSaveNote = onSaveNote,
+                            onSpeak = onSpeakText
+                        )
                     }
 
                     if (!streamingReply.isNullOrBlank()) {
@@ -385,7 +416,8 @@ fun LearnStudyScreen(
                                     id = "streaming",
                                     isFromUser = false,
                                     text = streamingReply
-                                )
+                                ),
+                                isStreaming = true
                             )
                         }
                     }
@@ -418,7 +450,114 @@ fun LearnStudyScreen(
             }
         }
 
-        // Bottom Bar: [+] [Type a message...] [Mic] [Send]
+        if (isVoiceListening) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(HudSurface)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.Mic, contentDescription = null, tint = StarkGold, modifier = Modifier.size(16.dp))
+                Text(
+                    text = if (partialTranscript.isNotBlank()) partialTranscript else "Listening for your study question...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = StarkGold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (replyTarget != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(HudSurface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(HudSurfaceElevated)
+                    .border(1.dp, StarkGold.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, tint = StarkGold, modifier = Modifier.size(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (replyTarget.isFromUser) "Replying to yourself" else "Replying to J",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StarkGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = replyTarget.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onClearReply, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cancel reply", tint = TextMuted, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+
+        if (pendingStudyImage != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(HudSurface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(HudSurfaceElevated)
+                    .border(1.dp, ArcCyan.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Image(
+                    bitmap = pendingStudyImage.bitmap.asImageBitmap(),
+                    contentDescription = "Staged study image",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${pendingStudyImage.label} ready",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ArcCyan,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Type what you want J to do with this photo, then tap Send",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onClearPendingImage, modifier = Modifier.testTag("learn_study_clear_image_btn")) {
+                    Icon(Icons.Filled.Close, contentDescription = "Remove staged image", tint = TextMuted)
+                }
+            }
+        }
+
+        // Bottom Bar: [+] [Message JARVIS...] [Mic] [Send]
+        val canSend = inputState.isNotBlank() || pendingStudyImage != null
+        val triggerSend: () -> Unit = {
+            val toSend = inputState.trim()
+            if (toSend.isNotBlank() || pendingStudyImage != null) {
+                inputState = ""
+                onSendMessage(toSend)
+                runCatching { inputFocusRequester.requestFocus() }
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -430,7 +569,7 @@ fun LearnStudyScreen(
             IconButton(
                 onClick = { showAttachDialog = true },
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(HudSurfaceElevated)
                     .testTag("learn_study_attach_btn")
@@ -451,14 +590,17 @@ fun LearnStudyScreen(
                     Text(
                         text = if (activePersona == StudyPersona.JARVIS_2_1 && session?.awaitingUnderstandConfirm == true) {
                             "Say 'Yes' to advance, or ask..."
-                        } else "Type a message...",
+                        } else "Message JARVIS...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextMuted,
                         maxLines = 1
                     )
                 },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { triggerSend() }),
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(inputFocusRequester)
                     .testTag("learn_study_input_field"),
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -466,10 +608,11 @@ fun LearnStudyScreen(
                     unfocusedBorderColor = HudSurfaceBorder,
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
+                    cursorColor = ArcCyan,
                     focusedContainerColor = HudSurfaceElevated,
                     unfocusedContainerColor = HudSurfaceElevated
                 ),
-                maxLines = 3
+                maxLines = 4
             )
 
             Spacer(modifier = Modifier.width(6.dp))
@@ -477,9 +620,9 @@ fun LearnStudyScreen(
             IconButton(
                 onClick = onVoiceMicClick,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(HudSurfaceElevated)
+                    .background(if (isVoiceListening) StarkGold.copy(alpha = 0.25f) else HudSurfaceElevated)
                     .testTag("learn_study_mic_btn")
             ) {
                 Icon(
@@ -492,24 +635,18 @@ fun LearnStudyScreen(
             Spacer(modifier = Modifier.width(4.dp))
 
             IconButton(
-                onClick = {
-                    val toSend = inputState.trim()
-                    if (toSend.isNotBlank()) {
-                        inputState = ""
-                        onSendMessage(toSend)
-                    }
-                },
-                enabled = inputState.isNotBlank(),
+                onClick = triggerSend,
+                enabled = canSend,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(if (inputState.isNotBlank()) ArcCyan else HudSurfaceElevated)
+                    .background(if (canSend) ArcCyan else HudSurfaceElevated)
                     .testTag("learn_study_send_btn")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Send",
-                    tint = if (inputState.isNotBlank()) ObsidianBlack else TextMuted
+                    tint = if (canSend) ObsidianBlack else TextMuted
                 )
             }
         }
@@ -562,7 +699,9 @@ fun LearnStudyScreen(
                             .background(HudSurfaceElevated)
                             .clickable {
                                 showAttachDialog = false
-                                imagePickerLauncher.launch("image/*")
+                                imagePickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
                             }
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -874,49 +1013,22 @@ fun LearnStudyScreen(
 }
 
 @Composable
-private fun StudyChatBubble(msg: StudyMessage) {
+private fun StudyChatBubble(
+    msg: StudyMessage,
+    isStreaming: Boolean = false,
+    onCopy: (String) -> Unit = {},
+    onReply: () -> Unit = {},
+    onSaveNote: (String) -> Unit = {},
+    onSpeak: (String) -> Unit = {}
+) {
     val isUser = msg.isFromUser
-    val uriHandler = LocalUriHandler.current
-    val annotatedBody = remember(msg.text, isUser) {
-        val urlRegex = Regex("https?://[^\\s)\\]>]+")
-        buildAnnotatedString {
-            var lastIndex = 0
-            for (match in urlRegex.findAll(msg.text)) {
-                if (match.range.first > lastIndex) {
-                    append(msg.text.substring(lastIndex, match.range.first))
-                }
-                val url = match.value.trimEnd('.', ',', ';')
-                withLink(
-                    LinkAnnotation.Url(
-                        url = url,
-                        styles = TextLinkStyles(
-                            style = SpanStyle(
-                                color = if (isUser) ObsidianBlack else ArcCyan,
-                                textDecoration = TextDecoration.Underline,
-                                fontWeight = FontWeight.Medium
-                            )
-                        ),
-                        linkInteractionListener = {
-                            runCatching { uriHandler.openUri(url) }
-                        }
-                    )
-                ) {
-                    append(url)
-                }
-                lastIndex = match.range.first + url.length
-            }
-            if (lastIndex < msg.text.length) {
-                append(msg.text.substring(lastIndex))
-            }
-        }
-    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 310.dp)
+                .widthIn(max = 325.dp)
                 .clip(
                     RoundedCornerShape(
                         topStart = 16.dp,
@@ -936,7 +1048,8 @@ private fun StudyChatBubble(msg: StudyMessage) {
                         bottomEnd = if (isUser) 4.dp else 16.dp
                     )
                 )
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (!msg.attachmentLabel.isNullOrBlank()) {
                 Text(
@@ -945,15 +1058,50 @@ private fun StudyChatBubble(msg: StudyMessage) {
                     color = if (isUser) ObsidianBlack.copy(alpha = 0.8f) else StarkGold,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(4.dp))
             }
 
-            Text(
-                text = annotatedBody,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isUser) ObsidianBlack else Color.White,
-                lineHeight = 20.sp
+            JarvisFormattedContent(
+                text = msg.text,
+                textColor = if (isUser) ObsidianBlack else Color.White,
+                linkColor = if (isUser) ObsidianBlack else ArcCyan,
+                isUserBubble = isUser
             )
+
+            if (!isUser && !isStreaming && msg.text.length > 4) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StudyActionChip("Copy", Icons.Filled.ContentCopy, TextSecondary) { onCopy(msg.text) }
+                    StudyActionChip("Reply", Icons.AutoMirrored.Filled.Reply, StarkGold) { onReply() }
+                    StudyActionChip("Save Note", Icons.Filled.NoteAdd, EmeraldOnline) { onSaveNote(msg.text) }
+                    StudyActionChip("Read Aloud", Icons.Filled.VolumeUp, ArcCyan) { onSpeak(msg.text) }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun StudyActionChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(color.copy(alpha = 0.12f))
+            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(13.dp))
+        Text(text = label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = color)
     }
 }

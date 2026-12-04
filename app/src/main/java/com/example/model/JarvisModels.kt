@@ -46,6 +46,25 @@ enum class VoiceGender(val displayLabel: String) {
     }
 }
 
+enum class VoicePersona(
+    val displayLabel: String,
+    val baseGender: VoiceGender,
+    val pitch: Float,
+    val rateMultiplier: Float,
+    val preferredCountry: String
+) {
+    MCU_BRITISH_MALE("Jarvis • British", VoiceGender.MALE, 0.94f, 0.98f, "GB"),
+    WARM_MENTOR_MALE("Atlas • Deep Warm", VoiceGender.MALE, 0.87f, 0.94f, "US"),
+    CRISP_US_MALE("Orion • Natural Male", VoiceGender.MALE, 0.99f, 1.02f, "US"),
+    WARM_FEMALE("Aria • Expressive Female", VoiceGender.FEMALE, 1.06f, 1.00f, "GB"),
+    BRIGHT_TUTOR_FEMALE("Nova • Clear Tutor", VoiceGender.FEMALE, 1.13f, 1.03f, "US");
+
+    companion object {
+        fun fromRaw(raw: String?): VoicePersona =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MCU_BRITISH_MALE
+    }
+}
+
 enum class VoiceSpeed(val rate: Float, val label: String) {
     SLOW(0.78f, "Slow"),
     NORMAL(1.0f, "Normal"),
@@ -58,8 +77,8 @@ enum class VoiceSpeed(val rate: Float, val label: String) {
 }
 
 enum class VoiceStyle(val label: String) {
-    ENGLISH("Pure English (British Voice)"),
-    PIDGIN("English + Light Ghee Vibe");
+    ENGLISH("Pure English (Natural)"),
+    PIDGIN("English + Light Vibe");
 
     companion object {
         fun fromRaw(raw: String?): VoiceStyle =
@@ -201,6 +220,7 @@ data class JarvisSettingsState(
     val greetingStartMinute: Int = 0,
     val voiceSpeed: VoiceSpeed = VoiceSpeed.NORMAL,
     val voiceStyle: VoiceStyle = VoiceStyle.ENGLISH,
+    val voicePersona: VoicePersona = VoicePersona.MCU_BRITISH_MALE,
     val handsFreeModeEnabled: Boolean = false,
     val lastMorningGreetingDate: String = "",
     val alwaysListeningEnabled: Boolean = false,
@@ -209,6 +229,7 @@ data class JarvisSettingsState(
     val callButlerEnabled: Boolean = true,
     val autopilotClassSilentEnabled: Boolean = true,
     val autopilotEnabled: Boolean = true,
+    val autonomyLevel: com.example.intelligence.AutonomyLevel = com.example.intelligence.AutonomyLevel.LEVEL_3_APPROVED,
     val autoOffIdleDataEnabled: Boolean = true,
     val autoOffUnusedRadiosEnabled: Boolean = true,
     val offlineModeForced: Boolean = false,
@@ -230,6 +251,7 @@ data class SystemConsciousnessState(
     val bluetoothInUse: Boolean = false,
     val flashlightOn: Boolean = false,
     val autopilotActive: Boolean = true,
+    val autonomyLevel: com.example.intelligence.AutonomyLevel = com.example.intelligence.AutonomyLevel.LEVEL_3_APPROVED,
     val tempDataManagedByJarvis: Boolean = false,
     val lastAutopilotAction: String = "System consciousness armed"
 )

@@ -325,9 +325,10 @@ object JarvisStepCompatibilityProbe {
                 "Auth=${auth.app.name}, FirestoreDB=${db.app.name} ($dbId)"
             }
             probeStep("Firebase", "Firebase AppCheck Ready") {
-                val ok = com.example.firebase.configureAppCheck(appContext, null)
+                val ok = com.example.firebase.isAppCheckConfigured() ||
+                    com.example.firebase.configureAppCheck(appContext, null)
                 check(ok) { "AppCheck provider installation returned false" }
-                "AppCheck configured cleanly"
+                "AppCheck configured (${com.example.firebase.getAppCheckProviderMode()})"
             }
             probeStep("Firebase AI", "JarvisAiRepository (Gemini)") {
                 val aiRepo = JarvisAiRepository()

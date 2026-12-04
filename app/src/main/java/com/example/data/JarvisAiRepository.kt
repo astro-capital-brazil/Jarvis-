@@ -186,7 +186,8 @@ class JarvisAiRepository(
         generalMemorySummary: String = "",
         relevantMemoriesSummary: String = "",
         earlierConversationRecap: String = "",
-        preferSupabaseBrain: Boolean = false
+        preferSupabaseBrain: Boolean = false,
+        intelligenceContextAddendum: String = ""
     ): Flow<String> = flow {
         val systemInstruction = JarvisPromptEngine.buildChatSystemInstruction(
             mode = mode,
@@ -200,7 +201,8 @@ class JarvisAiRepository(
             savedPdfs = savedPdfs,
             generalMemorySummary = generalMemorySummary,
             relevantMemoriesSummary = relevantMemoriesSummary,
-            earlierConversationRecap = earlierConversationRecap
+            earlierConversationRecap = earlierConversationRecap,
+            intelligenceContextAddendum = intelligenceContextAddendum
         )
 
         val historyTurns = JarvisPromptEngine.buildChatHistoryTurns(recentMessages, userMessage)
@@ -728,6 +730,13 @@ class JarvisAiRepository(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Firebase AI Logic streaming failed", e)
+            val msg = (e.message ?: e.localizedMessage ?: "").lowercase()
+            if (msg.contains("app check") || msg.contains("403") || msg.contains("token is invalid")) {
+                throw IllegalStateException(
+                    "Firebase App Check rejected this request (${e.localizedMessage ?: "403"}). Run Diagnostics to inspect your APK SHA-1 and App Check attestation token.",
+                    e
+                )
+            }
             throw e
         }
     }

@@ -9,6 +9,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -43,6 +46,14 @@ import com.example.hardware.JarvisScreenShareManager
 import com.example.hardware.JarvisSpeechManager
 import com.example.hardware.JarvisUnlockReceiver
 import com.example.hardware.PhoneControlManager
+import com.example.intelligence.AdaptiveLearningEngine
+import com.example.intelligence.AutonomyLevel
+import com.example.intelligence.AutopilotProposal
+import com.example.intelligence.ExecutionMonitor
+import com.example.intelligence.IntelligenceOrchestrator
+import com.example.intelligence.OrchestratorOutcome
+import com.example.intelligence.PendingActionConfirmation
+import com.example.intelligence.SelfDiagnosticEngine
 import com.example.model.BluetoothDeviceInfo
 import com.example.model.CallButlerLog
 import com.example.model.ChatMessageRecord
@@ -77,10 +88,12 @@ import com.example.model.TimetableEntry
 import com.example.model.UiState
 import com.example.model.UserProfileMemory
 import com.example.model.VoiceGender
+import com.example.model.VoicePersona
 import com.example.model.VoiceSpeed
 import com.example.model.VoiceStyle
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +105,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
@@ -246,13 +260,32 @@ class JarvisViewModel(
             bluetoothOn = phoneControlManager.isBluetoothEnabled(),
             bluetoothInUse = phoneControlManager.isBluetoothAudioConnected(),
             flashlightOn = phoneControlManager.isTorchTrackedOn,
-            autopilotActive = vaultRepository.settings.value.autopilotEnabled
+            autopilotActive = vaultRepository.settings.value.autopilotEnabled,
+            autonomyLevel = vaultRepository.settings.value.autonomyLevel
         )
     )
     val systemConsciousness: StateFlow<SystemConsciousnessState> = _systemConsciousness.asStateFlow()
     val autopilotLogs: StateFlow<List<String>> = vaultRepository.autopilotLogs
 
     val permissionManager = JarvisPermissionManager(appContext)
+    val adaptiveLearningEngine = AdaptiveLearningEngine(appContext)
+    val executionMonitor = ExecutionMonitor(appContext, adaptiveLearningEngine)
+    val intelligenceOrchestrator = IntelligenceOrchestrator(
+        devicePort = phoneControlManager,
+        vaultRepository = vaultRepository,
+        memoryManager = memoryManager,
+        learningEngine = adaptiveLearningEngine,
+        executionMonitor = executionMonitor,
+        speechManager = speechManager,
+        permissionManager = permissionManager
+    )
+
+    private val _pendingConfirmation = MutableStateFlow<PendingActionConfirmation?>(null)
+    val pendingConfirmation: StateFlow<PendingActionConfirmation?> = _pendingConfirmation.asStateFlow()
+
+    private val _pendingAutopilotProposal = MutableStateFlow<AutopilotProposal?>(null)
+    val pendingAutopilotProposal: StateFlow<AutopilotProposal?> = _pendingAutopilotProposal.asStateFlow()
+
     val isScreenSharing: StateFlow<Boolean> = JarvisScreenShareManager.isSharing
 
     private val _hasWriteSecureSettings = MutableStateFlow(phoneControlManager.hasWriteSecureSettings())
@@ -266,6 +299,9 @@ class JarvisViewModel(
 
     private val _pendingImage = MutableStateFlow<PendingImageAttachment?>(null)
     val pendingImage: StateFlow<PendingImageAttachment?> = _pendingImage.asStateFlow()
+
+    private val _replyingToMessage = MutableStateFlow<ChatMessageRecord?>(null)
+    val replyingToMessage: StateFlow<ChatMessageRecord?> = _replyingToMessage.asStateFlow()
 
     private val _pimmmmBanner = MutableStateFlow<String?>(null)
     val pimmmmBanner: StateFlow<String?> = _pimmmmBanner.asStateFlow()
@@ -309,6 +345,8 @@ class JarvisViewModel(
     val selectedHistoryRecordState: StateFlow<com.example.model.LearnAttemptRecord?> = learnCoordinator.selectedHistoryRecord
     val isStudyThinkingState: StateFlow<Boolean> = learnCoordinator.isStudyThinking
     val studyStreamingReplyState: StateFlow<String?> = learnCoordinator.studyStreamingReply
+    val pendingStudyImageState: StateFlow<PendingImageAttachment?> = learnCoordinator.pendingStudyImage
+    val replyingToStudyMessageState: StateFlow<com.example.model.StudyMessage?> = learnCoordinator.replyingToStudyMessage
     val navigateToLearnSignal: StateFlow<Int> = learnCoordinator.navigateToLearnSignal
     val activeStudyBrainLabel: StateFlow<String> = aiRepository.activeStudyBrainLabel
     val generalMemoryState: StateFlow<List<com.example.model.GeneralInteractionRecord>> = vaultRepository.generalMemory
@@ -339,6 +377,7 @@ class JarvisViewModel(
     private var tempDataActivatedMillis = 0L
     private val capturedWatcherSignatures = mutableSetOf<String>()
     private val remindedClassKeys = mutableSetOf<String>()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val motivations = listOf(
         "Small daily consistency beats last-minute cramming. You've got 200-Level Mechanical Engineering covered!",
@@ -358,7 +397,33 @@ class JarvisViewModel(
     init {
         JarvisCommandBus.isUiActive = true
         speechManager.setSpeechSpeed(vaultRepository.getVoiceSpeedRate())
+        speechManager.setVoicePersona(vaultRepository.settings.value.voicePersona)
         vaultRepository.touchInteraction()
+
+        // Automatic Online / Offline switching via live Android ConnectivityManager callback
+        runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    private fun syncNetwork() {
+                        val online = phoneControlManager.isNetworkConnected()
+                        _systemConsciousness.update {
+                            it.copy(
+                                isOnline = online,
+                                wifiOn = phoneControlManager.isWifiEnabled(),
+                                mobileDataOn = phoneControlManager.isMobileDataEnabledHeuristic()
+                            )
+                        }
+                    }
+
+                    override fun onAvailable(network: Network) = syncNetwork()
+                    override fun onLost(network: Network) = syncNetwork()
+                    override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = syncNetwork()
+                }
+                cm.registerDefaultNetworkCallback(cb)
+                networkCallback = cb
+            }
+        }
 
         // Ensure no legacy persistent floating bubble exists on launch (ephemeral Siri Wake HUD only)
         runCatching { appContext.stopService(Intent(appContext, JarvisFloatingService::class.java)) }
@@ -594,6 +659,7 @@ class JarvisViewModel(
                 tempDataIdleSeconds = tempIdleSecs,
                 idleDurationSeconds = idleSecs,
                 autopilotEnabled = settings.autopilotEnabled,
+                autonomyLevel = settings.autonomyLevel,
                 autoOffIdleDataEnabled = settings.autoOffIdleDataEnabled,
                 autoOffUnusedRadiosEnabled = settings.autoOffUnusedRadiosEnabled,
                 classSilentEnabled = settings.autopilotClassSilentEnabled,
@@ -603,6 +669,10 @@ class JarvisViewModel(
         )
 
         lastAutoSilentCourse = decision.newActiveSilentCourse
+        if (decision.proposal != null) {
+            _pendingAutopilotProposal.value = decision.proposal
+            _pimmmmBanner.value = "Autopilot Proposal (${settings.autonomyLevel.label}): ${decision.proposal.summary}"
+        }
         if (decision.desiredRingerMode != null) {
             phoneControlManager.setRingerMode(decision.desiredRingerMode)
             _deviceControls.update { it.copy(ringerMode = decision.desiredRingerMode, ringerLabel = decision.desiredRingerMode) }
@@ -639,7 +709,9 @@ class JarvisViewModel(
 
         decision.actionLogs.forEach { logMsg ->
             vaultRepository.logAutopilotAction(logMsg)
-            _pimmmmBanner.value = "Autopilot: $logMsg"
+            if (decision.proposal == null) {
+                _pimmmmBanner.value = "Autopilot: $logMsg"
+            }
         }
 
         if (decision.lowBatteryWarning != null && !lowBatteryAlertedForCharge) {
@@ -669,10 +741,11 @@ class JarvisViewModel(
             bluetoothInUse = btInUse,
             flashlightOn = phoneControlManager.isTorchTrackedOn,
             autopilotActive = settings.autopilotEnabled,
+            autonomyLevel = settings.autonomyLevel,
             tempDataManagedByJarvis = tempDataActivatedMillis > 0L,
             lastAutopilotAction = decision.actionLogs.lastOrNull()
                 ?: vaultRepository.autopilotLogs.value.firstOrNull()
-                ?: if (settings.autopilotEnabled) "Monitoring screen, radios & idle traffic" else "Autopilot paused"
+                ?: if (settings.autopilotEnabled) "Monitoring screen, radios & idle traffic (${settings.autonomyLevel.label})" else "Autopilot paused"
         )
     }
 
@@ -756,6 +829,21 @@ class JarvisViewModel(
 
     fun updateVoiceStyle(style: VoiceStyle) {
         vaultRepository.updateSettings { it.copy(voiceStyle = style) }
+    }
+
+    fun selectVoicePersona(persona: VoicePersona, announce: Boolean = true) {
+        vaultRepository.updateSettings { it.copy(voicePersona = persona) }
+        speechManager.setVoicePersona(persona)
+        viewModelScope.launch {
+            repository.updateVoiceGender(persona.baseGender).onFailure {
+                Log.w(TAG, "Voice gender Firestore sync skipped: ${it.localizedMessage}")
+            }
+            if (announce) {
+                val msg = "Voice updated to ${persona.displayLabel}. Ready when you are, Boss."
+                _pimmmmBanner.value = "Voice: ${persona.displayLabel}"
+                speakIfUnmuted(msg)
+            }
+        }
     }
 
     fun updateMorningGreetingSettings(enabled: Boolean, hour: Int, minute: Int) {
@@ -848,6 +936,72 @@ class JarvisViewModel(
     fun toggleAutoOffIdleData(enabled: Boolean) {
         vaultRepository.updateSettings { it.copy(autoOffIdleDataEnabled = enabled) }
         vaultRepository.logAutopilotAction(if (enabled) "Auto-Off Idle Mobile Data enabled" else "Auto-Off Idle Mobile Data disabled")
+    }
+
+    fun setAutonomyLevel(level: AutonomyLevel) {
+        vaultRepository.updateSettings { it.copy(autonomyLevel = level) }
+        if (level != AutonomyLevel.LEVEL_2_ASSISTED) {
+            _pendingAutopilotProposal.value = null
+        }
+        _systemConsciousness.update { it.copy(autonomyLevel = level) }
+        vaultRepository.logAutopilotAction("Autonomy updated to ${level.label}")
+        _pimmmmBanner.value = "Autopilot set to ${level.label}: ${level.description}"
+    }
+
+    fun approvePendingConfirmation() {
+        val pending = _pendingConfirmation.value ?: return
+        _pendingConfirmation.value = null
+        viewModelScope.launch {
+            val res = intelligenceOrchestrator.executePlan(pending.plan) {
+                learnCoordinator.openRoute(com.example.model.LearnRoute.STUDY)
+                "Study workspace opened in Learn tab."
+            }
+            repository.addMessage(MessageSender.JARVIS, res.replyText, JarvisMode.TASK)
+            speakIfUnmuted(res.replyText)
+        }
+    }
+
+    fun dismissPendingConfirmation() {
+        val pending = _pendingConfirmation.value ?: return
+        _pendingConfirmation.value = null
+        viewModelScope.launch {
+            repository.addMessage(MessageSender.JARVIS, "Cancelled \"${pending.title}\".", JarvisMode.TASK)
+        }
+    }
+
+    fun approveAutopilotProposal() {
+        val prop = _pendingAutopilotProposal.value ?: return
+        _pendingAutopilotProposal.value = null
+        prop.desiredRingerMode?.let { mode ->
+            phoneControlManager.setRingerMode(mode)
+            _deviceControls.update { it.copy(ringerMode = mode, ringerLabel = mode) }
+        }
+        lastAutoSilentCourse = prop.newActiveSilentCourse
+        if (prop.turnOffMobileData && phoneControlManager.turnOffMobileDataSilently()) {
+            _deviceControls.update { it.copy(mobileDataOn = false) }
+        }
+        if (prop.turnOffWifi && phoneControlManager.turnOffWifiSilently()) {
+            _deviceControls.update { it.copy(wifiOn = false) }
+        }
+        if (prop.turnOffBluetooth && phoneControlManager.turnOffBluetoothSilently()) {
+            _deviceControls.update { it.copy(bluetoothOn = false) }
+        }
+        if (prop.turnOffTorch) {
+            phoneControlManager.setFlashlight(false)
+            _deviceControls.update { it.copy(flashlightOn = false) }
+        }
+        if (prop.turnOffHotspot && phoneControlManager.turnOffHotspotSilently()) {
+            _deviceControls.update { it.copy(hotspotOn = false) }
+        }
+        vaultRepository.logAutopilotAction("Approved & executed (L2): ${prop.summary}")
+        _pimmmmBanner.value = "Executed Autopilot proposal: ${prop.summary}"
+    }
+
+    fun dismissAutopilotProposal() {
+        val prop = _pendingAutopilotProposal.value ?: return
+        _pendingAutopilotProposal.value = null
+        vaultRepository.logAutopilotAction("Declined (L2): ${prop.summary}")
+        _pimmmmBanner.value = null
     }
 
     fun toggleAutoOffUnusedRadios(enabled: Boolean) {
@@ -953,6 +1107,8 @@ class JarvisViewModel(
             )
             vaultRepository.upsertPdf(pdfItem)
             activePdfContextId = pdfItem.id
+            _pendingImage.value = null
+            _replyingToMessage.value = null
             vaultRepository.logTimeline(
                 topic = pdfItem.title,
                 category = "PDF Uploaded",
@@ -1316,26 +1472,45 @@ class JarvisViewModel(
     }
 
     fun attachImage(bitmap: Bitmap, label: String, isHandwritten: Boolean = false) {
+        activePdfContextId = null
         _pendingImage.value = PendingImageAttachment(bitmap, label, isHandwritten)
     }
 
     fun clearAttachedImage() { _pendingImage.value = null }
 
+    fun setReplyTarget(message: ChatMessageRecord) {
+        _replyingToMessage.value = message
+    }
+
+    fun clearReplyTarget() {
+        _replyingToMessage.value = null
+    }
+
     fun toggleVoiceGender() {
-        val current = (profileState.value as? UiState.Success)?.data?.voiceGender
-        val next = if (VoiceGender.fromRaw(current) == VoiceGender.MALE) VoiceGender.FEMALE else VoiceGender.MALE
-        setVoiceGender(next, announce = true)
+        val currentPersona = settingsState.value.voicePersona
+        val nextPersona = if (currentPersona.baseGender == VoiceGender.MALE) {
+            VoicePersona.WARM_FEMALE
+        } else {
+            VoicePersona.MCU_BRITISH_MALE
+        }
+        selectVoicePersona(nextPersona, announce = true)
     }
 
     private fun setVoiceGender(gender: VoiceGender, announce: Boolean) {
-        speechManager.setVoiceGender(gender)
+        val matchingPersona = if (gender == VoiceGender.FEMALE) {
+            VoicePersona.WARM_FEMALE
+        } else {
+            VoicePersona.MCU_BRITISH_MALE
+        }
+        vaultRepository.updateSettings { it.copy(voicePersona = matchingPersona) }
+        speechManager.setVoicePersona(matchingPersona)
         viewModelScope.launch {
             repository.updateVoiceGender(gender).onFailure { _errorBanner.value = it.localizedMessage }
             if (announce) {
                 val reply = if (gender == VoiceGender.FEMALE) {
-                    "Voice switched to Female mode, Boss. How does that sound?"
+                    "Voice switched to ${matchingPersona.displayLabel}, Boss. How does that sound?"
                 } else {
-                    "Male voice is back online, Boss. Classic calm British Jarvis profile."
+                    "Voice switched to ${matchingPersona.displayLabel}, Boss."
                 }
                 repository.addMessage(MessageSender.JARVIS, reply, JarvisMode.TASK)
                 speakIfUnmuted(reply)
@@ -1350,6 +1525,21 @@ class JarvisViewModel(
         }
         speechManager.startListening(
             onResult = { spoken -> sendUserMessage(spoken) },
+            onError = { errMsg -> _errorBanner.value = errMsg }
+        )
+    }
+
+    fun startVoiceListeningForStudy(onNeedPermission: () -> Unit, hasPermission: Boolean) {
+        if (!hasPermission) {
+            onNeedPermission()
+            return
+        }
+        speechManager.startListening(
+            onResult = { spoken ->
+                if (spoken.isNotBlank()) {
+                    learnCoordinator.sendStudyMessage(spoken)
+                }
+            },
             onError = { errMsg -> _errorBanner.value = errMsg }
         )
     }
@@ -1616,7 +1806,7 @@ class JarvisViewModel(
         viewModelScope.launch { repository.deleteTimetableEntry(entryId).onFailure { _errorBanner.value = it.localizedMessage } }
     }
 
-    fun addNote(title: String, content: String, courseCode: String = "MEE 201") {
+    fun addNote(title: String, content: String, courseCode: String = "General") {
         viewModelScope.launch { repository.addNote(title, content, courseCode).onFailure { _errorBanner.value = it.localizedMessage } }
     }
 
@@ -1704,7 +1894,29 @@ class JarvisViewModel(
     // --- DIAGNOSTICS, PORTAL VAULT, CREATOR STUDIO, MONEY, GUARD, VOICE READER ---
     fun runDiagnostics() {
         refreshSpecialPermissions()
-        _diagnosticReport.value = diagnosticsEngine.runFullCheck(supabaseConfig.value)
+        val base = diagnosticsEngine.runFullCheck(supabaseConfig.value)
+        val intelChecks = SelfDiagnosticEngine.buildIntelligenceChecks(
+            devicePort = phoneControlManager,
+            executionMonitor = executionMonitor,
+            learningEngine = adaptiveLearningEngine,
+            memoryManager = memoryManager,
+            speechManager = speechManager,
+            permissionManager = permissionManager,
+            autonomyLevel = settingsState.value.autonomyLevel,
+            autopilotEnabled = settingsState.value.autopilotEnabled,
+            isOnline = !settingsState.value.offlineModeForced && phoneControlManager.isNetworkConnected()
+        )
+        _diagnosticReport.value = base.copy(checks = base.checks + intelChecks)
+        viewModelScope.launch {
+            val probe = withContext(Dispatchers.IO) {
+                com.example.firebase.probeLiveAppCheckToken(appContext)
+            }
+            val updatedBase = diagnosticsEngine.runFullCheck(
+                supabaseConfig = supabaseConfig.value,
+                liveAppCheckResult = probe
+            )
+            _diagnosticReport.value = updatedBase.copy(checks = updatedBase.checks + intelChecks)
+        }
     }
 
     fun getRuntimeApkSha1(): String? = diagnosticsEngine.getApkSha1Fingerprint()
@@ -1869,12 +2081,42 @@ class JarvisViewModel(
         }
     }
 
+    fun saveImageFileToGallery(imagePath: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bmp = runCatching { BitmapFactory.decodeFile(imagePath) }.getOrNull()
+            if (bmp == null) {
+                _errorBanner.value = "Could not load image file for saving."
+                return@launch
+            }
+            val (ok, detail) = phoneControlManager.saveBitmapToGalleryDownloads(bmp, "JARVIS_Art")
+            if (ok) {
+                _pimmmmBanner.value = detail
+            } else {
+                _errorBanner.value = detail
+            }
+        }
+    }
+
     fun generateAiImage(rawPrompt: String) {
+        if (JarvisResearchClassifier.isBareImageGenRequest(rawPrompt)) {
+            viewModelScope.launch {
+                val ask = "Sure, Boss! What would you like me to create? Tell me the subject, style (e.g., photorealistic, anime, futuristic cyberpunk, blueprint, watercolor), and colors or mood."
+                repository.addMessage(MessageSender.JARVIS, ask, JarvisMode.VISION)
+                speakIfUnmuted(ask)
+            }
+            return
+        }
         val cleanPrompt = rawPrompt
             .replace(Regex("^(?:please\\s+|jarvis[,\\s]*)?(?:generate|create|make|draw|paint|design|render)\\s+(?:an?\\s+)?(?:ai\\s+)?(?:image|picture|photo|pic|artwork|illustration|portrait|logo|avatar|wallpaper|sketch)\\s*(?:of|for)?\\s*", RegexOption.IGNORE_CASE), "")
             .trim()
-            .ifBlank { rawPrompt.trim() }
-        if (cleanPrompt.isBlank()) return
+        if (cleanPrompt.isBlank()) {
+            viewModelScope.launch {
+                val ask = "What should the image show, Boss? Describe the subject, style, and mood."
+                repository.addMessage(MessageSender.JARVIS, ask, JarvisMode.VISION)
+                speakIfUnmuted(ask)
+            }
+            return
+        }
 
         viewModelScope.launch {
             if (settingsState.value.offlineModeForced) {
@@ -2367,14 +2609,28 @@ class JarvisViewModel(
             targetName = detectedMode.name
         )
 
+        val replyTarget = _replyingToMessage.value
+        val displayUserText = buildString {
+            if (replyTarget != null) {
+                append("↪ Replying to \"${replyTarget.text.replace(Regex("\\s+"), " ").take(90)}\"\n")
+            }
+            when {
+                pendingImg != null -> append("📷 [${pendingImg.label}] $text")
+                screenQuery && isScreenSharing.value -> append("🖥️ [Live Screen] $text")
+                else -> append(text)
+            }
+        }
+        val effectiveAiPrompt = if (replyTarget != null) {
+            "Context — user is specifically replying to this earlier message:\n\"${replyTarget.text.take(450)}\"\n\nUser reply: $text"
+        } else {
+            text
+        }
+        _replyingToMessage.value = null
+
         viewModelScope.launch {
             repository.addMessage(
                 sender = MessageSender.USER,
-                text = when {
-                    pendingImg != null -> "📷 [${pendingImg.label}] $text"
-                    screenQuery && isScreenSharing.value -> "🖥️ [Live Screen] $text"
-                    else -> text
-                },
+                text = displayUserText,
                 mode = detectedMode,
                 hasImage = pendingImg != null || (screenQuery && isScreenSharing.value)
             ).onFailure { _errorBanner.value = it.localizedMessage }
@@ -2425,7 +2681,74 @@ class JarvisViewModel(
                 return@launch
             }
 
-            // 0c. General Context Memory Pronoun Resolution ("play it", "open it again", "continue it", "call him back", "send it to him")
+            // 0b-2. Pending Plan / Autonomy Level 2 Confirmation via chat or voice ("yes", "confirm", "cancel")
+            _pendingConfirmation.value?.let { pending ->
+                val l = text.lowercase().trim()
+                when {
+                    l in setOf("yes", "yeah", "yep", "confirm", "proceed", "do it", "approve", "go ahead") -> {
+                        approvePendingConfirmation()
+                        return@launch
+                    }
+                    l in setOf("no", "cancel", "stop", "decline", "nevermind") -> {
+                        dismissPendingConfirmation()
+                        return@launch
+                    }
+                }
+            }
+
+            // 0c. Central Intelligence Orchestrator (NLU, Multi-Step Plans, Verified App/Media Control, Repeat, Failure Root Cause, Self-Diagnostics)
+            var intelligenceAddendum = ""
+            when (
+                val orchestratorOutcome = intelligenceOrchestrator.processCommand(
+                    rawInput = text,
+                    autonomyLevel = settingsState.value.autonomyLevel,
+                    hasActivePdfOrStudyTopic = pdfsState.value.isNotEmpty() || learnCoordinator.activeStudySession.value != null,
+                    onOpenStudyWorkspace = {
+                        learnCoordinator.openRoute(com.example.model.LearnRoute.STUDY)
+                        "Opened Study workspace in Learn tab."
+                    },
+                    onRunFullDiagnosticsText = {
+                        runDiagnostics()
+                        val intelOnly = SelfDiagnosticEngine.buildIntelligenceChecks(
+                            devicePort = phoneControlManager,
+                            executionMonitor = executionMonitor,
+                            learningEngine = adaptiveLearningEngine,
+                            memoryManager = memoryManager,
+                            speechManager = speechManager,
+                            permissionManager = permissionManager,
+                            autonomyLevel = settingsState.value.autonomyLevel,
+                            autopilotEnabled = settingsState.value.autopilotEnabled,
+                            isOnline = !settingsState.value.offlineModeForced && phoneControlManager.isNetworkConnected()
+                        )
+                        SelfDiagnosticEngine.formatConversationalReport(intelOnly)
+                    }
+                )
+            ) {
+                is OrchestratorOutcome.ExecutedReply -> {
+                    vaultRepository.logGeneralInteraction(orchestratorOutcome.categoryTag, orchestratorOutcome.replyText.take(90), "System", text.take(40))
+                    repository.addMessage(MessageSender.JARVIS, orchestratorOutcome.replyText, JarvisMode.TASK)
+                    if (orchestratorOutcome.speakAloud) {
+                        speakIfUnmuted(orchestratorOutcome.replyText)
+                    }
+                    return@launch
+                }
+                is OrchestratorOutcome.NeedsConfirmation -> {
+                    _pendingConfirmation.value = orchestratorOutcome.pending
+                    repository.addMessage(MessageSender.JARVIS, orchestratorOutcome.displayMessage, JarvisMode.TASK)
+                    speakIfUnmuted(orchestratorOutcome.displayMessage)
+                    return@launch
+                }
+                is OrchestratorOutcome.ClarifyFirst -> {
+                    repository.addMessage(MessageSender.JARVIS, orchestratorOutcome.question, JarvisMode.NORMAL)
+                    speakIfUnmuted(orchestratorOutcome.question)
+                    return@launch
+                }
+                is OrchestratorOutcome.DelegateToReasoningAi -> {
+                    intelligenceAddendum = orchestratorOutcome.reasoningContextAddendum
+                }
+            }
+
+            // 0d. General Context Memory Pronoun Resolution ("play it", "open it again", "continue it", "call him back", "send it to him")
             resolvePronounContextCommand(text)?.let { pronounReply ->
                 repository.addMessage(MessageSender.JARVIS, pronounReply, JarvisMode.TASK)
                 speakIfUnmuted(pronounReply)
@@ -2566,7 +2889,7 @@ class JarvisViewModel(
             }
 
             // 6. Standard Unlimited Super-Intelligence Gemini Brain + Timeline Memory
-            runAiChatStream(text, detectedMode)
+            runAiChatStream(effectiveAiPrompt, detectedMode, intelligenceAddendum)
         }
     }
 
@@ -2865,7 +3188,11 @@ class JarvisViewModel(
         return isScreenSharing.value && wordCount <= 6 && shortDeicticCues.any { lower.contains(it) }
     }
 
-    private suspend fun runAiChatStream(userText: String, mode: JarvisMode) {
+    private suspend fun runAiChatStream(
+        userText: String,
+        mode: JarvisMode,
+        intelligenceContextAddendum: String = ""
+    ) {
         val baseMemory = (profileState.value as? UiState.Success)?.data
         val notes = (notesState.value as? UiState.Success)?.data.orEmpty()
         val notesSnippet = if (notes.isNotEmpty()) {
@@ -2924,7 +3251,8 @@ class JarvisViewModel(
                 savedPdfs = pdfsState.value,
                 generalMemorySummary = generalSummary,
                 relevantMemoriesSummary = relevantMemoriesSummary,
-                earlierConversationRecap = earlierRecap
+                earlierConversationRecap = earlierRecap,
+                intelligenceContextAddendum = intelligenceContextAddendum
             ).collect { partial ->
                 latestReply = partial
                 _streamingReply.value = partial
@@ -3256,6 +3584,12 @@ class JarvisViewModel(
                 lower.contains("volume down") || lower.contains("reduce volume") -> setVolume((_deviceControls.value.mediaVolumePercent - 15).coerceAtLeast(0))
             }
             return JarvisTalkPolicy.SILENT_SENTINEL
+        }
+        if (lower.matches(Regex("^(?:play|resume)\\s+(?:the\\s+)?(?:current|this|my)\\s+(?:song|track|music)$")) ||
+            lower == "play music" || lower == "resume music" || lower == "resume playback"
+        ) {
+            phoneControlManager.controlMediaPlayback("play")
+            return "Resuming playback, Boss."
         }
         if (lower.startsWith("play ") && !lower.contains("quiz") && !lower.contains("exam")) {
             val songName = text.substringAfter("play ", "").trim()
@@ -3794,6 +4128,12 @@ class JarvisViewModel(
             lower == "continue it" || lower == "call him back" || lower == "call her back" ||
             lower == "send it to him" || lower == "send it to her"
         if (!hasPronoun) return null
+        if (lower == "open it" || lower == "open it again") {
+            val openedNotif = JarvisNotificationListenerService.tryOpenLatestNotification(null)
+            if (openedNotif != null) {
+                return "Opened ${openedNotif.appName} notification from ${openedNotif.senderOrTitle}."
+            }
+        }
         if (history.isEmpty()) return "Nothing recent in memory yet. Tell me what to open or play."
 
         return when {
@@ -3808,12 +4148,12 @@ class JarvisViewModel(
             }
             lower == "open it" || lower == "open it again" -> {
                 val app = history.firstOrNull { it.appName.isNotBlank() }
-                if (app != null && app.appName != "Learn") {
+                if (app != null && app.appName != "Learn" && app.appName != "Chat" && app.appName != "Jarvis") {
                     phoneControlManager.openExternalApp(app.appName)
                 } else if (learnHistoryState.value.isNotEmpty() || studySessionsState.value.isNotEmpty()) {
                     learnCoordinator.openRoute(com.example.model.LearnRoute.STUDY)
                     "Done. Reopened Study."
-                } else "Done."
+                } else "Tell me which app or notification you want to open, Boss."
             }
             lower == "continue it" -> {
                 val lastStudy = studySessionsState.value.firstOrNull()
@@ -3863,6 +4203,12 @@ class JarvisViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        networkCallback?.let { cb ->
+            runCatching {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            }
+        }
         JarvisCommandBus.isUiActive = false
         examTimerJob?.cancel()
         speechManager.release()

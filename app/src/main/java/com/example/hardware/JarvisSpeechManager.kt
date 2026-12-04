@@ -12,6 +12,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.model.VoiceGender
+import com.example.model.VoicePersona
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +28,7 @@ class JarvisSpeechManager(private val context: Context) {
     private var ttsReady = false
     private var speechRecognizer: SpeechRecognizer? = null
     private var currentGender: VoiceGender = VoiceGender.MALE
+    private var currentPersona: VoicePersona = VoicePersona.MCU_BRITISH_MALE
     private var currentSpeedRate: Float = 1.0f
     private val mainHandler = Handler(Looper.getMainLooper())
     var onSpeechDoneCallback: (() -> Unit)? = null
@@ -72,7 +74,7 @@ class JarvisSpeechManager(private val context: Context) {
                     }
                     ttsReady = true
                     _ttsInitializedState.value = true
-                    applyVoiceProfile(currentGender)
+                    applyVoiceProfile(currentPersona)
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             _isSpeaking.value = true
@@ -134,15 +136,30 @@ class JarvisSpeechManager(private val context: Context) {
 
     fun setVoiceGender(gender: VoiceGender) {
         currentGender = gender
+        if (currentPersona.baseGender != gender) {
+            currentPersona = if (gender == VoiceGender.FEMALE) {
+                VoicePersona.WARM_FEMALE
+            } else {
+                VoicePersona.MCU_BRITISH_MALE
+            }
+        }
         if (ttsReady) {
-            applyVoiceProfile(gender)
+            applyVoiceProfile(currentPersona)
+        }
+    }
+
+    fun setVoicePersona(persona: VoicePersona) {
+        currentPersona = persona
+        currentGender = persona.baseGender
+        if (ttsReady) {
+            applyVoiceProfile(persona)
         }
     }
 
     fun setSpeechSpeed(rate: Float) {
         currentSpeedRate = rate.coerceIn(0.65f, 1.6f)
         if (ttsReady) {
-            applyVoiceProfile(currentGender)
+            applyVoiceProfile(currentPersona)
         }
     }
 
@@ -212,9 +229,25 @@ class JarvisSpeechManager(private val context: Context) {
                 .replace(Regex("https?://\\S+"), "link available on screen")
                 .replace(Regex("[\\uD83C-\\uDBFF\\uDC00-\\uDFFF]+"), " ")
                 .replace(Regex("[\\u2600-\\u27BF\\uFE0F\\u200D]+"), " ")
+                .replace("²", " squared ")
+                .replace("³", " cubed ")
+                .replace("√", " square root of ")
+                .replace("π", " pi ")
+                .replace("Δ", " delta ")
+                .replace("η", " eta ")
+                .replace("σ", " sigma ")
+                .replace("ε", " epsilon ")
+                .replace("θ", " theta ")
+                .replace("→", " gives ")
+                .replace("≥", " greater than or equal to ")
+                .replace("≤", " less than or equal to ")
+                .replace("≠", " not equal to ")
+                .replace("≈", " approximately ")
                 .replace("**", "")
+                .replace("__", "")
+                .replace(Regex("---+"), " ")
                 .replace(Regex("\\*[^*\\n]{1,45}\\*"), " ") // strip *dramatic stage directions* for clean voice
-                .replace(Regex("[*_`#>]"), "")
+                .replace(Regex("[*_`#>$]"), "")
                 .replace("\n", ". ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
@@ -222,63 +255,96 @@ class JarvisSpeechManager(private val context: Context) {
         }
 
         fun applyMcuJarvisVoice(engine: TextToSpeech, gender: VoiceGender, speedRate: Float = 1.0f) {
+            val defaultPersona = if (gender == VoiceGender.FEMALE) {
+                VoicePersona.WARM_FEMALE
+            } else {
+                VoicePersona.MCU_BRITISH_MALE
+            }
+            applyVoicePersona(engine, defaultPersona, speedRate)
+        }
+
+        fun applyVoicePersona(engine: TextToSpeech, persona: VoicePersona, speedRate: Float = 1.0f) {
             try {
                 val voices = engine.voices?.toList().orEmpty()
-                val ukVoices = voices.filter {
-                    it.locale.language.equals("en", ignoreCase = true) &&
-                        it.locale.country.equals("GB", ignoreCase = true)
+                val englishVoices = voices.filter {
+                    it.locale.language.equals("en", ignoreCase = true) && !it.isNetworkConnectionRequired
+                }.ifEmpty {
+                    voices.filter { it.locale.language.equals("en", ignoreCase = true) }
                 }
-                val englishVoices = voices.filter { it.locale.language.equals("en", ignoreCase = true) }
+                val countryVoices = englishVoices.filter {
+                    it.locale.country.equals(persona.preferredCountry, ignoreCase = true)
+                }
                 val cleanRate = speedRate.coerceIn(0.65f, 1.6f)
+                engine.setPitch(persona.pitch)
+                engine.setSpeechRate(persona.rateMultiplier * cleanRate)
 
-                val preferred = when (gender) {
-                    VoiceGender.MALE -> {
-                        engine.setPitch(0.91f)
-                        engine.setSpeechRate(0.98f * cleanRate)
-                        ukVoices.firstOrNull { v ->
+                val preferred = when (persona) {
+                    VoicePersona.MCU_BRITISH_MALE -> {
+                        countryVoices.firstOrNull { v ->
                             val n = v.name.lowercase()
                             n.contains("rjs") || n.contains("gbd") || n.contains("fis") ||
                                 n.contains("gb-r") || n.contains("gb-d") || n.contains("male") || n.contains("-m-")
-                        } ?: ukVoices.firstOrNull { v ->
+                        } ?: countryVoices.firstOrNull { v ->
                             val n = v.name.lowercase()
                             !n.contains("female") && !n.contains("gb-a") && !n.contains("gba") &&
                                 !n.contains("gbb") && !n.contains("gbc")
                         } ?: englishVoices.firstOrNull { v ->
                             val n = v.name.lowercase()
-                            n.contains("male") || n.contains("-m-") || n.contains("iol") ||
-                                n.contains("gb-r") || n.contains("us-d") || n.contains("sfg")
-                        } ?: ukVoices.firstOrNull()
+                            n.contains("male") || n.contains("-m-") || n.contains("gb-r") || n.contains("us-d")
+                        } ?: countryVoices.firstOrNull()
                     }
-                    VoiceGender.FEMALE -> {
-                        engine.setPitch(1.14f)
-                        engine.setSpeechRate(1.01f * cleanRate)
-                        ukVoices.firstOrNull { v ->
+                    VoicePersona.WARM_MENTOR_MALE -> {
+                        englishVoices.lastOrNull { v ->
                             val n = v.name.lowercase()
-                            n.contains("female") || n.contains("-f-") || n.contains("gb-a") || n.contains("gba")
+                            n.contains("us-d") || n.contains("iom") || n.contains("iog") || n.contains("male")
+                        } ?: countryVoices.firstOrNull { v ->
+                            !v.name.lowercase().contains("female")
+                        } ?: englishVoices.firstOrNull()
+                    }
+                    VoicePersona.CRISP_US_MALE -> {
+                        countryVoices.firstOrNull { v ->
+                            val n = v.name.lowercase()
+                            n.contains("tpd") || n.contains("us-d") || n.contains("iol") || n.contains("male")
+                        } ?: countryVoices.firstOrNull { v ->
+                            !v.name.lowercase().contains("female")
+                        } ?: englishVoices.firstOrNull()
+                    }
+                    VoicePersona.WARM_FEMALE -> {
+                        countryVoices.firstOrNull { v ->
+                            val n = v.name.lowercase()
+                            n.contains("female") || n.contains("-f-") || n.contains("gb-a") || n.contains("gba") || n.contains("gbb")
                         } ?: englishVoices.firstOrNull { v ->
                             val n = v.name.lowercase()
-                            n.contains("female") || n.contains("-f-") ||
-                                n.contains("gb-a") || n.contains("us-s") || n.contains("iob")
+                            n.contains("female") || n.contains("-f-") || n.contains("gb-a") || n.contains("us-s")
+                        }
+                    }
+                    VoicePersona.BRIGHT_TUTOR_FEMALE -> {
+                        countryVoices.firstOrNull { v ->
+                            val n = v.name.lowercase()
+                            n.contains("us-s") || n.contains("tpf") || n.contains("iob") || n.contains("female")
+                        } ?: countryVoices.lastOrNull() ?: englishVoices.firstOrNull { v ->
+                            v.name.lowercase().contains("female")
                         }
                     }
                 }
                 if (preferred != null) {
                     engine.voice = preferred
                 } else {
-                    val res = engine.setLanguage(Locale.UK)
+                    val targetLocale = if (persona.preferredCountry.equals("GB", ignoreCase = true)) Locale.UK else Locale.US
+                    val res = engine.setLanguage(targetLocale)
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                         engine.setLanguage(Locale.US)
                     }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Unable to select specific MCU voice profile, using UK pitch/rate fallback", e)
+                Log.w(TAG, "Unable to select specific voice profile, using locale pitch/rate fallback", e)
             }
         }
     }
 
-    private fun applyVoiceProfile(gender: VoiceGender) {
+    private fun applyVoiceProfile(persona: VoicePersona) {
         val engine = tts ?: return
-        applyMcuJarvisVoice(engine, gender, currentSpeedRate)
+        applyVoicePersona(engine, persona, currentSpeedRate)
     }
 
     fun speak(text: String, onComplete: (() -> Unit)? = null) {
@@ -295,19 +361,54 @@ class JarvisSpeechManager(private val context: Context) {
             onComplete?.invoke()
             return
         }
+        val segments = com.example.intelligence.SpeechProsodyPlanner.planSegments(cleanForSpeech)
+        if (segments.isEmpty()) {
+            onComplete?.invoke()
+            return
+        }
         pendingResumeRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingResumeRunnable = null
         pendingOneShotDoneCallback = onComplete
         lastSpokenNormalized = cleanForSpeech.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
-        val uttId = UUID.randomUUID().toString()
-        activeUtteranceId = uttId
+
+        val finalUtteranceId = UUID.randomUUID().toString()
+        activeUtteranceId = finalUtteranceId
         try {
             // Stop active mic before speaking so mic cannot capture TTS output
             if (_isListening.value) {
                 runCatching { speechRecognizer?.cancel() }
                 _isListening.value = false
             }
-            tts?.speak(cleanForSpeech, TextToSpeech.QUEUE_FLUSH, null, uttId)
+            val basePitch = currentPersona.pitch
+            val baseRate = currentPersona.rateMultiplier * currentSpeedRate.coerceIn(0.65f, 1.6f)
+            val engine = tts
+            if (engine == null) {
+                pendingOneShotDoneCallback = null
+                onComplete?.invoke()
+                return
+            }
+
+            segments.forEachIndexed { index, seg ->
+                val isFirst = index == 0
+                val isLast = index == segments.lastIndex
+                val queueMode = if (isFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                val segPitch = (basePitch * seg.pitchMultiplier).coerceIn(0.75f, 1.45f)
+                val segRate = (baseRate * seg.rateMultiplier).coerceIn(0.65f, 1.6f)
+                val segUtteranceId = if (isLast && seg.pauseAfterMs <= 0L) {
+                    finalUtteranceId
+                } else {
+                    "${finalUtteranceId}_seg_$index"
+                }
+
+                engine.setPitch(segPitch)
+                engine.setSpeechRate(segRate)
+                engine.speak(seg.text, queueMode, null, segUtteranceId)
+
+                if (seg.pauseAfterMs > 0L) {
+                    val pauseId = if (isLast) finalUtteranceId else "${finalUtteranceId}_pause_$index"
+                    engine.playSilentUtterance(seg.pauseAfterMs, TextToSpeech.QUEUE_ADD, pauseId)
+                }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "TTS speak failed", e)
             pendingOneShotDoneCallback = null

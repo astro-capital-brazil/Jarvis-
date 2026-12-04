@@ -1,6 +1,9 @@
 package com.example.viewmodel
 
+import com.example.intelligence.AutonomyLevel
+import com.example.intelligence.AutopilotProposal
 import com.example.model.TimetableEntry
+import java.util.UUID
 
 data class AutopilotSnapshot(
     val nowMillis: Long,
@@ -21,6 +24,7 @@ data class AutopilotSnapshot(
     val tempDataIdleSeconds: Long,
     val idleDurationSeconds: Long,
     val autopilotEnabled: Boolean,
+    val autonomyLevel: AutonomyLevel = AutonomyLevel.LEVEL_3_APPROVED,
     val autoOffIdleDataEnabled: Boolean,
     val autoOffUnusedRadiosEnabled: Boolean,
     val classSilentEnabled: Boolean,
@@ -37,21 +41,31 @@ data class AutopilotDecision(
     val desiredRingerMode: String? = null,
     val newActiveSilentCourse: String? = null,
     val lowBatteryWarning: String? = null,
-    val actionLogs: List<String> = emptyList()
+    val actionLogs: List<String> = emptyList(),
+    val suggestedActions: List<String> = emptyList(),
+    val proposal: AutopilotProposal? = null,
+    val autonomyLevelUsed: AutonomyLevel = AutonomyLevel.LEVEL_3_APPROVED
 )
 
 object JarvisAutopilotEngine {
 
     /**
-     * Evaluates device consciousness state and returns deterministic autonomous actions.
-     * Safe & non-disruptive: never cuts mobile data or radios while user is actively streaming/downloading or screen is unlocked & active.
+     * Evaluates device consciousness state and returns autonomy-gated actions:
+     * - LEVEL_1_SUGGESTION: identifies opportunities and suggests without executing.
+     * - LEVEL_2_ASSISTED: prepares actionable proposal and waits for user confirmation.
+     * - LEVEL_3_APPROVED: executes low-risk approved actions only (never auto-sends messages,
+     *   deletes files, spends money, or shares private data).
      */
     fun evaluate(snapshot: AutopilotSnapshot): AutopilotDecision {
         if (!snapshot.autopilotEnabled) {
-            return AutopilotDecision(newActiveSilentCourse = snapshot.lastAutoSilentCourse)
+            return AutopilotDecision(
+                newActiveSilentCourse = snapshot.lastAutoSilentCourse,
+                autonomyLevelUsed = snapshot.autonomyLevel
+            )
         }
 
         val logs = mutableListOf<String>()
+        val suggestions = mutableListOf<String>()
         var turnOffData = false
         var turnOffWifi = false
         var turnOffBt = false
@@ -61,58 +75,67 @@ object JarvisAutopilotEngine {
         var nextSilentCourse = snapshot.lastAutoSilentCourse
         var batteryWarn: String? = null
 
-        // 1. Class-Time Silent Autopilot
+        // 1. Class-Time Silent Opportunity
         if (snapshot.classSilentEnabled && snapshot.timetableEntries.isNotEmpty()) {
             val activeClass = JarvisCallButlerEngine.findActiveClass(snapshot.timetableEntries, snapshot.nowMillis)
             if (activeClass != null && snapshot.lastAutoSilentCourse != activeClass.courseCode) {
                 desiredRinger = "Silent"
                 nextSilentCourse = activeClass.courseCode
-                logs.add("Class ${activeClass.courseCode} started — set ringer to Silent")
+                val msg = "Class ${activeClass.courseCode} started — switch ringer to Silent"
+                suggestions.add(msg)
+                logs.add(msg)
             } else if (activeClass == null && snapshot.lastAutoSilentCourse != null) {
                 desiredRinger = "Normal"
                 nextSilentCourse = null
-                logs.add("Class ${snapshot.lastAutoSilentCourse} ended — restored Normal ringer")
+                val msg = "Class ${snapshot.lastAutoSilentCourse} ended — restore Normal ringer"
+                suggestions.add(msg)
+                logs.add(msg)
             }
         }
 
         val noActiveStream = snapshot.bytesDeltaSinceLastCheck < 16_384L // < 16 KB over 30s check window
         val lockedOrAsleep = snapshot.isDeviceLocked || !snapshot.isScreenInteractive
 
-        // 2. Unused / Temporary Mobile Data Auto-Off
+        // 2. Unused / Temporary Mobile Data Auto-Off Opportunity
         if (snapshot.autoOffIdleDataEnabled && snapshot.mobileDataEnabled) {
             if (snapshot.tempOnlineDataActive && snapshot.tempDataIdleSeconds >= 45L && noActiveStream) {
                 turnOffData = true
-                logs.add("Online research/task done & idle — auto-disabled temporary Mobile Data")
+                val msg = "Online research/task idle — turn off temporary Mobile Data"
+                suggestions.add(msg)
+                logs.add(msg)
             } else if (lockedOrAsleep && snapshot.idleDurationSeconds >= 90L && noActiveStream) {
                 turnOffData = true
-                logs.add("Phone locked & idle (${snapshot.idleDurationSeconds}s) with no active traffic — Mobile Data OFF")
+                val msg = "Phone locked & idle (${snapshot.idleDurationSeconds}s) — turn off idle Mobile Data"
+                suggestions.add(msg)
+                logs.add(msg)
             }
         }
 
-        // 3. Unused Radios & Torch Auto-Off
+        // 3. Unused Radios & Torch Auto-Off Opportunities
         if (snapshot.autoOffUnusedRadiosEnabled) {
-            // Unused Bluetooth (no headphones/speaker/accessory connected for >= 3 mins)
             if (snapshot.bluetoothEnabled && !snapshot.bluetoothDeviceConnected && snapshot.idleDurationSeconds >= 180L) {
                 turnOffBt = true
-                logs.add("Bluetooth ON with no connected accessory for 3m — Bluetooth OFF")
+                val msg = "Bluetooth idle with no accessory — turn Bluetooth OFF"
+                suggestions.add(msg)
+                logs.add(msg)
             }
-
-            // Disconnected Wi-Fi while screen locked >= 3 mins
             if (snapshot.wifiEnabled && !snapshot.wifiConnected && lockedOrAsleep && snapshot.idleDurationSeconds >= 180L) {
                 turnOffWifi = true
-                logs.add("Wi-Fi disconnected while locked for 3m — Wi-Fi OFF")
+                val msg = "Wi-Fi disconnected while locked — turn Wi-Fi OFF"
+                suggestions.add(msg)
+                logs.add(msg)
             }
-
-            // Torch left ON while locked >= 90s
             if (snapshot.torchOn && lockedOrAsleep && snapshot.idleDurationSeconds >= 90L) {
                 turnOffTorch = true
-                logs.add("Flashlight left ON while locked — Torch OFF")
+                val msg = "Flashlight left ON while locked — turn Torch OFF"
+                suggestions.add(msg)
+                logs.add(msg)
             }
-
-            // Idle Hotspot while locked >= 5 mins with negligible traffic
             if (snapshot.hotspotOn && lockedOrAsleep && snapshot.idleDurationSeconds >= 300L && noActiveStream) {
                 turnOffHotspot = true
-                logs.add("Hotspot idle while locked — Hotspot OFF")
+                val msg = "Hotspot idle while locked — turn Hotspot OFF"
+                suggestions.add(msg)
+                logs.add(msg)
             }
         }
 
@@ -121,17 +144,69 @@ object JarvisAutopilotEngine {
             batteryWarn = "Battery at ${snapshot.batteryPercent}% — Autopilot suggests Battery Saver."
         }
 
-        return AutopilotDecision(
-            turnOffMobileData = turnOffData,
-            turnOffWifi = turnOffWifi,
-            turnOffBluetooth = turnOffBt,
-            turnOffTorch = turnOffTorch,
-            turnOffHotspot = turnOffHotspot,
-            desiredRingerMode = desiredRinger,
-            newActiveSilentCourse = nextSilentCourse,
-            lowBatteryWarning = batteryWarn,
-            actionLogs = logs
-        )
+        return when (snapshot.autonomyLevel) {
+            AutonomyLevel.LEVEL_1_SUGGESTION -> AutopilotDecision(
+                turnOffMobileData = false,
+                turnOffWifi = false,
+                turnOffBluetooth = false,
+                turnOffTorch = false,
+                turnOffHotspot = false,
+                desiredRingerMode = null,
+                newActiveSilentCourse = snapshot.lastAutoSilentCourse,
+                lowBatteryWarning = batteryWarn,
+                actionLogs = suggestions.map { "Suggested (L1): $it" },
+                suggestedActions = suggestions,
+                proposal = null,
+                autonomyLevelUsed = snapshot.autonomyLevel
+            )
+            AutonomyLevel.LEVEL_2_ASSISTED -> {
+                val hasPending = turnOffData || turnOffWifi || turnOffBt || turnOffTorch || turnOffHotspot || desiredRinger != null
+                val proposal = if (hasPending) {
+                    AutopilotProposal(
+                        id = UUID.randomUUID().toString(),
+                        title = "Autopilot Ready (L2 Assisted)",
+                        summary = suggestions.joinToString("; "),
+                        actionsDescription = suggestions,
+                        turnOffMobileData = turnOffData,
+                        turnOffWifi = turnOffWifi,
+                        turnOffBluetooth = turnOffBt,
+                        turnOffTorch = turnOffTorch,
+                        turnOffHotspot = turnOffHotspot,
+                        desiredRingerMode = desiredRinger,
+                        newActiveSilentCourse = nextSilentCourse,
+                        requiresConfirmation = true
+                    )
+                } else null
+                AutopilotDecision(
+                    turnOffMobileData = false,
+                    turnOffWifi = false,
+                    turnOffBluetooth = false,
+                    turnOffTorch = false,
+                    turnOffHotspot = false,
+                    desiredRingerMode = null,
+                    newActiveSilentCourse = snapshot.lastAutoSilentCourse,
+                    lowBatteryWarning = batteryWarn,
+                    actionLogs = if (hasPending) listOf("Prepared proposal for approval (L2): ${suggestions.first()}") else emptyList(),
+                    suggestedActions = suggestions,
+                    proposal = proposal,
+                    autonomyLevelUsed = snapshot.autonomyLevel
+                )
+            }
+            AutonomyLevel.LEVEL_3_APPROVED -> AutopilotDecision(
+                turnOffMobileData = turnOffData,
+                turnOffWifi = turnOffWifi,
+                turnOffBluetooth = turnOffBt,
+                turnOffTorch = turnOffTorch,
+                turnOffHotspot = turnOffHotspot,
+                desiredRingerMode = desiredRinger,
+                newActiveSilentCourse = nextSilentCourse,
+                lowBatteryWarning = batteryWarn,
+                actionLogs = logs,
+                suggestedActions = suggestions,
+                proposal = null,
+                autonomyLevelUsed = snapshot.autonomyLevel
+            )
+        }
     }
 
     /**

@@ -25,6 +25,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         @Volatile
         var activeInstance: JarvisAccessibilityService? = null
 
+        @Volatile
+        var lastForegroundPackage: String = ""
+
+        @Volatile
+        var lastForegroundTimestamp: Long = 0L
+
         var onScreenTextChanged: ((packageName: String, visibleText: String) -> Unit)? = null
     }
 
@@ -40,6 +46,9 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (pkg.isBlank() || pkg == packageName) return
 
         val now = System.currentTimeMillis()
+        lastForegroundPackage = pkg
+        lastForegroundTimestamp = now
+
         if (now - lastObservedStamp < 4000L) return
         lastObservedStamp = now
 

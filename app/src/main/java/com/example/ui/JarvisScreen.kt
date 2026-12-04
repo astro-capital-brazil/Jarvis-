@@ -49,6 +49,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Language
@@ -97,6 +99,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -112,6 +115,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -124,13 +129,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -151,6 +151,7 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StarkGold
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextSecondary
+import com.example.viewmodel.JarvisResearchClassifier
 import com.example.viewmodel.JarvisViewModel
 
 enum class MainNavTab(val label: String, val icon: ImageVector) {
@@ -192,6 +193,7 @@ fun JarvisScreen(
     val isMuted by viewModel.isMuted.collectAsStateWithLifecycle()
     val draftReply by viewModel.draftReply.collectAsStateWithLifecycle()
     val pendingImage by viewModel.pendingImage.collectAsStateWithLifecycle()
+    val replyingToMessage by viewModel.replyingToMessage.collectAsStateWithLifecycle()
     val pimmmmBanner by viewModel.pimmmmBanner.collectAsStateWithLifecycle()
     val errorBanner by viewModel.errorBanner.collectAsStateWithLifecycle()
     val isThinking by viewModel.isThinking.collectAsStateWithLifecycle()
@@ -220,12 +222,16 @@ fun JarvisScreen(
     val isGeneratingImage by viewModel.isGeneratingImage.collectAsStateWithLifecycle()
     val persistentMemories by viewModel.persistentMemories.collectAsStateWithLifecycle()
     val isAutoMemoryEnabled by viewModel.isAutoMemoryEnabled.collectAsStateWithLifecycle()
+    val pendingConfirmation by viewModel.pendingConfirmation.collectAsStateWithLifecycle()
+    val pendingAutopilotProposal by viewModel.pendingAutopilotProposal.collectAsStateWithLifecycle()
 
     val learnRoute by viewModel.learnRouteState.collectAsStateWithLifecycle()
     val activeStudySession by viewModel.activeStudySessionState.collectAsStateWithLifecycle()
     val allStudySessions by viewModel.studySessionsState.collectAsStateWithLifecycle()
     val isStudyThinking by viewModel.isStudyThinkingState.collectAsStateWithLifecycle()
     val studyStreamingReply by viewModel.studyStreamingReplyState.collectAsStateWithLifecycle()
+    val pendingStudyImage by viewModel.pendingStudyImageState.collectAsStateWithLifecycle()
+    val replyingToStudyMessage by viewModel.replyingToStudyMessageState.collectAsStateWithLifecycle()
     val learnAssessmentState by viewModel.learnAssessmentState.collectAsStateWithLifecycle()
     val learnHistory by viewModel.learnHistoryState.collectAsStateWithLifecycle()
     val selectedHistoryRecord by viewModel.selectedHistoryRecordState.collectAsStateWithLifecycle()
@@ -285,6 +291,10 @@ fun JarvisScreen(
     var dashboardInitialSection by remember { mutableStateOf(DashboardSection.PDFS) }
     var chatRefineImagePath by remember { mutableStateOf<String?>(null) }
     var chatRefinePrompt by remember { mutableStateOf("") }
+    var showImageGenDialog by remember { mutableStateOf(false) }
+    var imgSubject by remember { mutableStateOf("") }
+    var imgStyle by remember { mutableStateOf("Photorealistic") }
+    var imgMood by remember { mutableStateOf("") }
     var selectedStudyProvider by remember { mutableStateOf(viewModel.getSelectedStudyProvider()) }
     var studyEdgeFunctionSlug by remember { mutableStateOf(viewModel.getStudyEdgeFunctionSlug()) }
 
@@ -564,6 +574,10 @@ fun JarvisScreen(
                         allStudySessions = allStudySessions,
                         isStudyThinking = isStudyThinking,
                         studyStreamingReply = studyStreamingReply,
+                        pendingStudyImage = pendingStudyImage,
+                        replyingToStudyMessage = replyingToStudyMessage,
+                        isVoiceListening = isListening,
+                        partialTranscript = partialTranscript,
                         assessmentState = learnAssessmentState,
                         allVaultPdfs = pdfs,
                         learnHistory = learnHistory,
@@ -576,12 +590,21 @@ fun JarvisScreen(
                         onSendStudyMessage = { viewModel.learnCoordinator.sendStudyMessage(it) },
                         onUploadStudyPdf = { viewModel.learnCoordinator.uploadPdfToStudy(it) },
                         onUploadStudyImage = { viewModel.learnCoordinator.attachStudyImage(it) },
+                        onClearPendingStudyImage = { viewModel.learnCoordinator.clearPendingStudyImage() },
+                        onReplyStudyMessage = { viewModel.learnCoordinator.setStudyReplyTarget(it) },
+                        onClearStudyReply = { viewModel.learnCoordinator.clearStudyReplyTarget() },
+                        onSpeakStudyText = { viewModel.speakMessageAloud(it) },
+                        onSaveStudyNote = { viewModel.saveMessageAsNote(it) },
                         onSearchStudyPdfHint = { viewModel.learnCoordinator.searchAndLoadPdfForStudy(it) },
                         onVoiceMicClick = {
-                            val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                            viewModel.startVoiceListening(hasPermission = hasPerm, onNeedPermission = {
-                                multiplePermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                            })
+                            if (isListening) {
+                                viewModel.stopVoiceListening()
+                            } else {
+                                val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                viewModel.startVoiceListeningForStudy(hasPermission = hasPerm, onNeedPermission = {
+                                    multiplePermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                                })
+                            }
                         },
                         onUploadAssessmentPdf = { viewModel.learnCoordinator.uploadPdfToAssessment(it) },
                         onSearchAssessmentPdfHint = { viewModel.learnCoordinator.searchAndLoadPdfForAssessment(it) },
@@ -609,7 +632,6 @@ fun JarvisScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                     )
                 }
                 MainNavTab.MEMORY -> {
@@ -684,6 +706,8 @@ fun JarvisScreen(
                         onToggleSiriWakeOverlay = { viewModel.toggleSiriWakeOverlay(it) },
                         onToggleSilentHud = { viewModel.toggleSilentHud(it) },
                         onToggleAutopilot = { viewModel.toggleAutopilot(it) },
+                        autonomyLevel = settings.autonomyLevel,
+                        onSelectAutonomyLevel = { viewModel.setAutonomyLevel(it) },
                         onToggleAutoOffIdleData = { viewModel.toggleAutoOffIdleData(it) },
                         onToggleAutoOffUnusedRadios = { viewModel.toggleAutoOffUnusedRadios(it) },
                         onToggleOfflineModeForced = { viewModel.toggleOfflineModeForced(it) },
@@ -735,6 +759,8 @@ fun JarvisScreen(
                             offlineModeForced = settings.offlineModeForced,
                             onToggleSiriWakeOverlay = { viewModel.toggleSiriWakeOverlay(it) },
                             onToggleAutopilot = { viewModel.toggleAutopilot(it) },
+                            autonomyLevel = settings.autonomyLevel,
+                            onSelectAutonomyLevel = { viewModel.setAutonomyLevel(it) },
                             onToggleAutoOffIdleData = { viewModel.toggleAutoOffIdleData(it) },
                             onToggleAutoOffUnusedRadios = { viewModel.toggleAutoOffUnusedRadios(it) },
                             onToggleOfflineModeForced = { viewModel.toggleOfflineModeForced(it) },
@@ -1041,6 +1067,59 @@ fun JarvisScreen(
                             }
                         }
 
+                        // Autonomy Level 2 / Plan Confirmation Banner
+                        val activeProposal = pendingAutopilotProposal
+                        val activeConfirm = pendingConfirmation
+                        AnimatedVisibility(visible = activeConfirm != null || activeProposal != null) {
+                            Surface(
+                                color = ArcCyan.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, ArcCyan),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    .testTag("autonomy_confirmation_banner")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = activeConfirm?.title ?: activeProposal?.title.orEmpty(),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = ArcCyan
+                                    )
+                                    Text(
+                                        text = activeConfirm?.prompt ?: activeProposal?.summary.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                if (activeConfirm != null) viewModel.approvePendingConfirmation()
+                                                else viewModel.approveAutopilotProposal()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldOnline, contentColor = ObsidianBlack),
+                                            modifier = Modifier.testTag("autonomy_approve_btn")
+                                        ) {
+                                            Text("Approve", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (activeConfirm != null) viewModel.dismissPendingConfirmation()
+                                                else viewModel.dismissAutopilotProposal()
+                                            },
+                                            border = BorderStroke(1.dp, AlertCrimson),
+                                            modifier = Modifier.testTag("autonomy_dismiss_btn")
+                                        ) {
+                                            Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = AlertCrimson)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Error Banner
                         AnimatedVisibility(visible = errorBanner != null) {
                             Surface(
@@ -1121,7 +1200,7 @@ fun JarvisScreen(
 
                         // Chat Message Stream
                         val listState = rememberLazyListState()
-                        LaunchedEffect(messages.size, streamingReply) {
+                        LaunchedEffect(messages.size, streamingReply, isThinking) {
                             val target = messages.size + (if (streamingReply != null) 1 else 0)
                             if (target > 0) {
                                 listState.animateScrollToItem((target - 1).coerceAtLeast(0))
@@ -1149,6 +1228,7 @@ fun JarvisScreen(
                                     message = msg,
                                     onOpenUrl = { url -> viewModel.openExternalUrl(url) },
                                     onCopyText = { txt -> clipboard.setText(AnnotatedString(txt)) },
+                                    onReply = { viewModel.setReplyTarget(msg) },
                                     onSpeakAloud = { txt -> viewModel.speakMessageAloud(txt) },
                                     onSaveAsNote = { txt -> viewModel.saveMessageAsNote(txt) },
                                     onExportPdf = { txt -> viewModel.exportMessageAsPdf(txt) },
@@ -1156,7 +1236,8 @@ fun JarvisScreen(
                                         chatRefineImagePath = imgPath
                                         chatRefinePrompt = ""
                                     },
-                                    onShareImage = { imgPath -> viewModel.shareFile(imgPath, "image/png", null) }
+                                    onShareImage = { imgPath -> viewModel.shareFile(imgPath, "image/png", null) },
+                                    onSaveToGallery = { imgPath -> viewModel.saveImageFileToGallery(imgPath) }
                                 )
                             }
 
@@ -1178,7 +1259,8 @@ fun JarvisScreen(
 
                         QuickActionChipsRow(
                             isScreenSharing = isScreenSharing,
-                            onSelectPrompt = { prompt -> viewModel.sendUserMessage(prompt, activity) }
+                            onSelectPrompt = { prompt -> viewModel.sendUserMessage(prompt, activity) },
+                            onOpenImageStudio = { showImageGenDialog = true }
                         )
 
                         if (draftReply != null && !isExpandedLayout) {
@@ -1313,14 +1395,56 @@ fun JarvisScreen(
                             }
                         }
 
+                        if (replyingToMessage != null) {
+                            val replyTarget = replyingToMessage!!
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(HudSurfaceElevated)
+                                    .border(1.dp, ArcCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Replying to ${if (MessageSender.fromRaw(replyTarget.sender) == MessageSender.USER) "yourself" else "JARVIS"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ArcCyan,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = replyTarget.text.replace(Regex("\\s+"), " "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { viewModel.clearReplyTarget() },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Cancel reply", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+
                         BottomCommandBar(
                             inputText = inputText,
                             onInputChange = { inputText = it },
                             isListening = isListening,
                             onSend = {
-                                val toSend = inputText
+                                val toSend = inputText.trim()
                                 inputText = ""
-                                viewModel.sendUserMessage(toSend, activity)
+                                if (JarvisResearchClassifier.isBareImageGenRequest(toSend)) {
+                                    showImageGenDialog = true
+                                } else {
+                                    viewModel.sendUserMessage(toSend, activity)
+                                }
                             },
                             onMicClick = {
                                 if (isListening) {
@@ -1407,6 +1531,8 @@ fun JarvisScreen(
                 offlineModeForced = settings.offlineModeForced,
                 onToggleSiriWakeOverlay = { viewModel.toggleSiriWakeOverlay(it) },
                 onToggleAutopilot = { viewModel.toggleAutopilot(it) },
+                autonomyLevel = settings.autonomyLevel,
+                onSelectAutonomyLevel = { viewModel.setAutonomyLevel(it) },
                 onToggleAutoOffIdleData = { viewModel.toggleAutoOffIdleData(it) },
                 onToggleAutoOffUnusedRadios = { viewModel.toggleAutoOffUnusedRadios(it) },
                 onToggleOfflineModeForced = { viewModel.toggleOfflineModeForced(it) },
@@ -1467,6 +1593,8 @@ fun JarvisScreen(
                 onToggleSiriWakeOverlay = { viewModel.toggleSiriWakeOverlay(it) },
                 onToggleSilentHud = { viewModel.toggleSilentHud(it) },
                 onToggleAutopilot = { viewModel.toggleAutopilot(it) },
+                autonomyLevel = settings.autonomyLevel,
+                onSelectAutonomyLevel = { viewModel.setAutonomyLevel(it) },
                 onToggleAutoOffIdleData = { viewModel.toggleAutoOffIdleData(it) },
                 onToggleAutoOffUnusedRadios = { viewModel.toggleAutoOffUnusedRadios(it) },
                 onToggleOfflineModeForced = { viewModel.toggleOfflineModeForced(it) },
@@ -1532,6 +1660,7 @@ fun JarvisScreen(
             loggedInEmail = viewModel.loggedInEmail,
             onDismiss = { showVoiceSettingsDialog = false },
             onToggleGender = { viewModel.toggleVoiceGender() },
+            onSelectPersona = { viewModel.selectVoicePersona(it) },
             onToggleMute = { viewModel.toggleMute() },
             onSelectSpeed = { viewModel.updateVoiceSpeed(it) },
             onSelectStyle = { viewModel.updateVoiceStyle(it) },
@@ -1693,6 +1822,102 @@ fun JarvisScreen(
             }
         )
     }
+
+    if (showImageGenDialog) {
+        val styleOptions = listOf(
+            "Photorealistic",
+            "Cyberpunk",
+            "Anime",
+            "Blueprint",
+            "Watercolor",
+            "3D Render",
+            "Minimalist Logo"
+        )
+        AlertDialog(
+            onDismissRequest = { showImageGenDialog = false },
+            containerColor = HudSurface,
+            title = {
+                Text("AI Image Studio", color = ArcCyan, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Describe what you want JARVIS to create:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = imgSubject,
+                        onValueChange = { imgSubject = it },
+                        label = { Text("Subject (e.g. futuristic Lagos skyline)") },
+                        colors = hudTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Style",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StarkGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        styleOptions.forEach { st ->
+                            val selected = imgStyle == st
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) ArcCyan.copy(alpha = 0.22f) else HudSurfaceElevated)
+                                    .border(1.dp, if (selected) ArcCyan else HudSurfaceBorder, RoundedCornerShape(50))
+                                    .clickable { imgStyle = st }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = st,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) ArcCyan else TextSecondary
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = imgMood,
+                        onValueChange = { imgMood = it },
+                        label = { Text("Colors / mood / lighting (optional)") },
+                        colors = hudTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val subject = imgSubject.trim()
+                        if (subject.isNotBlank()) {
+                            val moodPart = imgMood.trim().takeIf { it.isNotBlank() }?.let { ", $it lighting and colors" }.orEmpty()
+                            val builtPrompt = "Generate image of $subject in $imgStyle style$moodPart"
+                            showImageGenDialog = false
+                            imgSubject = ""
+                            imgMood = ""
+                            viewModel.generateAiImage(builtPrompt)
+                        }
+                    },
+                    enabled = imgSubject.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack)
+                ) {
+                    Text("Create Image", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImageGenDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1810,11 +2035,13 @@ private fun ChatBubble(
     isStreaming: Boolean = false,
     onOpenUrl: (String) -> Unit = {},
     onCopyText: (String) -> Unit = {},
+    onReply: () -> Unit = {},
     onSpeakAloud: (String) -> Unit = {},
     onSaveAsNote: (String) -> Unit = {},
     onExportPdf: (String) -> Unit = {},
     onRefineImage: (String) -> Unit = {},
-    onShareImage: (String) -> Unit = {}
+    onShareImage: (String) -> Unit = {},
+    onSaveToGallery: (String) -> Unit = {}
 ) {
     val isUser = MessageSender.fromRaw(message.sender) == MessageSender.USER
     val mode = JarvisMode.fromRaw(message.mood)
@@ -1831,38 +2058,6 @@ private fun ChatBubble(
             val f = java.io.File(studioImagePath)
             if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
         }.getOrNull()
-    }
-
-    val annotatedBody = remember(displayText) {
-        val urlRegex = Regex("https?://[^\\s)\\]>]+")
-        buildAnnotatedString {
-            var lastIndex = 0
-            for (match in urlRegex.findAll(displayText)) {
-                if (match.range.first > lastIndex) {
-                    append(displayText.substring(lastIndex, match.range.first))
-                }
-                val url = match.value.trimEnd('.', ',', ';')
-                withLink(
-                    LinkAnnotation.Url(
-                        url = url,
-                        styles = TextLinkStyles(
-                            style = SpanStyle(
-                                color = ArcCyan,
-                                textDecoration = TextDecoration.Underline,
-                                fontWeight = FontWeight.Medium
-                            )
-                        ),
-                        linkInteractionListener = { onOpenUrl(url) }
-                    )
-                ) {
-                    append(url)
-                }
-                lastIndex = match.range.first + url.length
-            }
-            if (lastIndex < displayText.length) {
-                append(displayText.substring(lastIndex))
-            }
-        }
     }
 
     Row(
@@ -1932,10 +2127,12 @@ private fun ChatBubble(
                 }
             }
             if (displayText.isNotBlank()) {
-                Text(
-                    text = annotatedBody,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                JarvisFormattedContent(
+                    text = displayText,
+                    textColor = MaterialTheme.colorScheme.onSurface,
+                    linkColor = ArcCyan,
+                    isUserBubble = isUser,
+                    onOpenUrl = onOpenUrl
                 )
             }
             if (studioBitmap != null && !studioImagePath.isNullOrBlank()) {
@@ -1950,9 +2147,17 @@ private fun ChatBubble(
                         .border(1.dp, ArcCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    BubbleToolPill(
+                        label = "Save Gallery",
+                        icon = Icons.Filled.Download,
+                        color = EmeraldOnline,
+                        onClick = { onSaveToGallery(studioImagePath) }
+                    )
                     BubbleToolPill(
                         label = "Refine Image",
                         icon = Icons.Filled.AutoAwesome,
@@ -1967,7 +2172,7 @@ private fun ChatBubble(
                     )
                 }
             }
-            if (!isUser && !isStreaming && displayText.length > 20) {
+            if (!isUser && !isStreaming && displayText.isNotBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1979,6 +2184,12 @@ private fun ChatBubble(
                         icon = Icons.Filled.ContentCopy,
                         color = TextSecondary,
                         onClick = { onCopyText(displayText) }
+                    )
+                    BubbleToolPill(
+                        label = "Reply",
+                        icon = Icons.AutoMirrored.Filled.Reply,
+                        color = ArcCyan,
+                        onClick = onReply
                     )
                     BubbleToolPill(
                         label = "Speak",
@@ -2040,11 +2251,11 @@ private fun QuickStartSuggestions(onSelectPrompt: (String) -> Unit) {
             color = StarkGold
         )
         listOf(
-            "Explain First Law of Thermodynamics with Mechanical Engineering example",
-            "Write assignment on Fluid Mechanics, make PDF",
-            "Latest news in Nigeria & weather in Gombe",
-            "Create timetable for this semester",
-            "Hey Jarvis! I just saw your girl with another guy"
+            "Explain any PDF or topic step-by-step with clear examples",
+            "Latest news today & live weather forecast",
+            "Summarize my unread notifications or check messages",
+            "Help me plan my tasks and study schedule for this week",
+            "Hey Jarvis! What can you help me with today?"
         ).forEach { sample ->
             Surface(
                 color = HudSurfaceElevated,
@@ -2068,7 +2279,8 @@ private fun QuickStartSuggestions(onSelectPrompt: (String) -> Unit) {
 @Composable
 private fun QuickActionChipsRow(
     isScreenSharing: Boolean = false,
-    onSelectPrompt: (String) -> Unit
+    onSelectPrompt: (String) -> Unit,
+    onOpenImageStudio: () -> Unit = {}
 ) {
     val screenChips = if (isScreenSharing) {
         listOf(
@@ -2081,25 +2293,22 @@ private fun QuickActionChipsRow(
     } else emptyList()
 
     val chips = screenChips + listOf(
-        "Generate Image" to "Generate image of futuristic Mechanical Engineering workshop with glowing blueprint",
-        "Refine Image" to "Refine this image with dramatic golden sunset lighting and crisp futuristic details",
-        "Design Card" to "Design birthday card for my brother Elijah with golden futuristic theme",
-        "Deep Research" to "Research latest developments in thermodynamic hydrogen turbines and summarize",
+        "Generate Image" to "__OPEN_IMAGE_STUDIO__",
+        "Refine Image" to "Refine this image with dramatic sunset lighting and crisp details",
+        "Design Card" to "Design a custom greeting card with golden futuristic theme",
+        "Deep Research" to "Research latest developments in clean renewable energy and summarize",
         "Diagnostic" to "Run diagnostic check",
         "MAU Portal" to "Open MAU portal",
-        "Weather Gombe/Yola" to "What is the weather in Gombe and Yola today?",
-        "Make Assignment PDF" to "Write an assignment on Mechanical Engineering Thermodynamics, make PDF",
-        "Make Slides" to "Make slides for First Law of Thermodynamics",
-        "Mock Exam 20Q" to "Set mock exam for MEE 201 20 questions",
-        "Build Timetable" to "Create timetable for this semester",
+        "Weather" to "What is the weather in Gombe and Yola today?",
+        "Make Assignment PDF" to "Write a detailed assignment report and export it as a PDF",
+        "Make Slides" to "Create clean presentation slide notes on my topic",
+        "Build Timetable" to "Help me organize a balanced weekly study timetable",
+        "Play Current Song" to "Play the current song",
         "Next Song" to "Next song",
-        "Fav Song" to "Add this song to favourite",
         "Open Gallery" to "Open my Gallery",
         "Hey Jarvis" to "Hey Jarvis, what's up?",
-        "Roast Me" to "Jarvis, roast me playfully",
         "Hype Me" to "Jarvis, hype me up!",
         "Enable Data" to "Jarvis, turn on mobile data",
-        "Saw your girl..." to "I just saw your girl with another guy",
         "Night Review" to "Jarvis night review"
     )
     Row(
@@ -2116,7 +2325,13 @@ private fun QuickActionChipsRow(
                     .clip(RoundedCornerShape(50))
                     .background(if (isScreenChip) EmeraldOnline.copy(alpha = 0.14f) else HudSurfaceElevated)
                     .border(1.dp, if (isScreenChip) EmeraldOnline else HudSurfaceBorder, RoundedCornerShape(50))
-                    .clickable { onSelectPrompt(prompt) }
+                    .clickable {
+                        if (prompt == "__OPEN_IMAGE_STUDIO__") {
+                            onOpenImageStudio()
+                        } else {
+                            onSelectPrompt(prompt)
+                        }
+                    }
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 Text(
@@ -2139,8 +2354,9 @@ private fun BottomCommandBar(
     onPickPhoto: () -> Unit,
     onTakePhoto: () -> Unit
 ) {
+    val inputFocusRequester = remember { FocusRequester() }
     Surface(
-        color = HudSurface.copy(alpha = 0.96f),
+        color = HudSurface.copy(alpha = 0.98f),
         border = BorderStroke(1.dp, HudSurfaceBorder),
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         modifier = Modifier.fillMaxWidth()
@@ -2186,19 +2402,37 @@ private fun BottomCommandBar(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = onInputChange,
-                    placeholder = { Text("Talk to Jarvis...") },
-                    singleLine = true,
+                    placeholder = { Text("Message JARVIS...", color = TextMuted) },
+                    singleLine = false,
+                    maxLines = 4,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend() }),
+                    keyboardActions = KeyboardActions(onSend = {
+                        onSend()
+                        runCatching { inputFocusRequester.requestFocus() }
+                    }),
                     modifier = Modifier
                         .weight(1f)
+                        .focusRequester(inputFocusRequester)
                         .testTag("chat_text_input"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = hudTextFieldColors()
+                    shape = RoundedCornerShape(18.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = HudSurfaceElevated,
+                        unfocusedContainerColor = HudSurfaceElevated,
+                        focusedBorderColor = ArcCyan,
+                        unfocusedBorderColor = HudSurfaceBorder,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = ArcCyan,
+                        focusedPlaceholderColor = TextMuted,
+                        unfocusedPlaceholderColor = TextMuted
+                    )
                 )
 
                 IconButton(
-                    onClick = onSend,
+                    onClick = {
+                        onSend()
+                        runCatching { inputFocusRequester.requestFocus() }
+                    },
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)

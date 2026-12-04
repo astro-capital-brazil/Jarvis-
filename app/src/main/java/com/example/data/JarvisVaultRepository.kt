@@ -12,6 +12,7 @@ import com.example.model.JarvisSettingsState
 import com.example.model.PdfVaultItem
 import com.example.model.ScamAlertItem
 import com.example.model.TimelineEntry
+import com.example.model.VoicePersona
 import com.example.model.VoiceSpeed
 import com.example.model.VoiceStyle
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,7 @@ class JarvisVaultRepository(context: Context) {
         private const val KEY_MORNING_MIN = "setting_morning_min"
         private const val KEY_VOICE_SPEED = "setting_voice_speed"
         private const val KEY_VOICE_STYLE = "setting_voice_style"
+        private const val KEY_VOICE_PERSONA = "setting_voice_persona"
         private const val KEY_HANDS_FREE = "setting_hands_free"
         private const val KEY_LAST_GREETED_DATE = "setting_last_greeted_date"
         private const val KEY_ALWAYS_LISTENING = "setting_always_listening"
@@ -65,6 +67,7 @@ class JarvisVaultRepository(context: Context) {
         private const val KEY_MIGRATED_EN_V2 = "migrated_en_v2"
         private const val KEY_SILENT_HUD = "setting_silent_hud"
         private const val KEY_GENERAL_MEMORY = "vault_general_memory_json"
+        private const val KEY_AUTONOMY_LEVEL = "setting_autonomy_level"
     }
 
     typealias GeneralInteractionRecord = com.example.model.GeneralInteractionRecord
@@ -332,6 +335,7 @@ class JarvisVaultRepository(context: Context) {
             .putInt(KEY_MORNING_MIN, next.greetingStartMinute)
             .putString(KEY_VOICE_SPEED, next.voiceSpeed.name)
             .putString(KEY_VOICE_STYLE, next.voiceStyle.name)
+            .putString(KEY_VOICE_PERSONA, next.voicePersona.name)
             .putBoolean(KEY_HANDS_FREE, next.handsFreeModeEnabled)
             .putString(KEY_LAST_GREETED_DATE, next.lastMorningGreetingDate)
             .putBoolean(KEY_ALWAYS_LISTENING, next.alwaysListeningEnabled)
@@ -339,6 +343,7 @@ class JarvisVaultRepository(context: Context) {
             .putBoolean(KEY_CALL_BUTLER, next.callButlerEnabled)
             .putBoolean(KEY_AUTOPILOT_SILENT, next.autopilotClassSilentEnabled)
             .putBoolean(KEY_AUTOPILOT_ENABLED, next.autopilotEnabled)
+            .putString(KEY_AUTONOMY_LEVEL, next.autonomyLevel.name)
             .putBoolean(KEY_AUTO_OFF_IDLE_DATA, next.autoOffIdleDataEnabled)
             .putBoolean(KEY_AUTO_OFF_UNUSED_RADIOS, next.autoOffUnusedRadiosEnabled)
             .putBoolean(KEY_OFFLINE_MODE_FORCED, next.offlineModeForced)
@@ -461,6 +466,7 @@ class JarvisVaultRepository(context: Context) {
                 VoiceStyle.fromRaw(prefs.getString(KEY_VOICE_STYLE, VoiceStyle.ENGLISH.name))
             }
         },
+        voicePersona = VoicePersona.fromRaw(prefs.getString(KEY_VOICE_PERSONA, VoicePersona.MCU_BRITISH_MALE.name)),
         handsFreeModeEnabled = prefs.getBoolean(KEY_HANDS_FREE, false),
         lastMorningGreetingDate = prefs.getString(KEY_LAST_GREETED_DATE, "") ?: "",
         alwaysListeningEnabled = prefs.getBoolean(KEY_ALWAYS_LISTENING, false),
@@ -469,6 +475,7 @@ class JarvisVaultRepository(context: Context) {
         callButlerEnabled = prefs.getBoolean(KEY_CALL_BUTLER, true),
         autopilotClassSilentEnabled = prefs.getBoolean(KEY_AUTOPILOT_SILENT, true),
         autopilotEnabled = prefs.getBoolean(KEY_AUTOPILOT_ENABLED, true),
+        autonomyLevel = com.example.intelligence.AutonomyLevel.fromRaw(prefs.getString(KEY_AUTONOMY_LEVEL, null)),
         autoOffIdleDataEnabled = prefs.getBoolean(KEY_AUTO_OFF_IDLE_DATA, true),
         autoOffUnusedRadiosEnabled = prefs.getBoolean(KEY_AUTO_OFF_UNUSED_RADIOS, true),
         offlineModeForced = prefs.getBoolean(KEY_OFFLINE_MODE_FORCED, false),

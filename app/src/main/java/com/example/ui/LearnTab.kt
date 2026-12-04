@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.navigationBarsPadding
 import com.example.data.StudyBrainProvider
 import com.example.data.SupabaseAiClient
 import com.example.model.DifficultyLevel
@@ -45,6 +46,8 @@ import com.example.model.LearnAssessmentUiState
 import com.example.model.LearnAttemptRecord
 import com.example.model.LearnRoute
 import com.example.model.PdfVaultItem
+import com.example.model.PendingImageAttachment
+import com.example.model.StudyMessage
 import com.example.model.StudyPersona
 import com.example.model.StudySession
 import com.example.ui.theme.ArcCyan
@@ -61,6 +64,10 @@ fun LearnTab(
     allStudySessions: List<StudySession>,
     isStudyThinking: Boolean,
     studyStreamingReply: String?,
+    pendingStudyImage: PendingImageAttachment? = null,
+    replyingToStudyMessage: StudyMessage? = null,
+    isVoiceListening: Boolean = false,
+    partialTranscript: String = "",
     assessmentState: LearnAssessmentUiState,
     allVaultPdfs: List<PdfVaultItem>,
     learnHistory: List<LearnAttemptRecord>,
@@ -73,6 +80,11 @@ fun LearnTab(
     onSendStudyMessage: (String) -> Unit,
     onUploadStudyPdf: (Uri) -> Unit,
     onUploadStudyImage: (Uri) -> Unit,
+    onClearPendingStudyImage: () -> Unit = {},
+    onReplyStudyMessage: (StudyMessage) -> Unit = {},
+    onClearStudyReply: () -> Unit = {},
+    onSpeakStudyText: (String) -> Unit = {},
+    onSaveStudyNote: (String) -> Unit = {},
     onSearchStudyPdfHint: (String) -> Unit,
     onVoiceMicClick: () -> Unit,
     onUploadAssessmentPdf: (Uri) -> Unit,
@@ -102,7 +114,7 @@ fun LearnTab(
                 onOpenExam = { onOpenRoute(LearnRoute.EXAM_MENU) },
                 onOpenTest = { onOpenRoute(LearnRoute.TEST) },
                 onExitLearn = onExitLearn,
-                modifier = modifier
+                modifier = modifier.navigationBarsPadding()
             )
         }
 
@@ -112,6 +124,10 @@ fun LearnTab(
                 allSessions = allStudySessions,
                 isThinking = isStudyThinking,
                 streamingReply = studyStreamingReply,
+                pendingStudyImage = pendingStudyImage,
+                replyTarget = replyingToStudyMessage,
+                isVoiceListening = isVoiceListening,
+                partialTranscript = partialTranscript,
                 onBack = onNavigateBack,
                 onNewChat = onNewStudyChat,
                 onSelectSession = onSelectStudySession,
@@ -119,6 +135,11 @@ fun LearnTab(
                 onSendMessage = onSendStudyMessage,
                 onUploadPdf = onUploadStudyPdf,
                 onUploadImage = onUploadStudyImage,
+                onClearPendingImage = onClearPendingStudyImage,
+                onReplyMessage = onReplyStudyMessage,
+                onClearReply = onClearStudyReply,
+                onSpeakText = onSpeakStudyText,
+                onSaveNote = onSaveStudyNote,
                 onSearchPdfHint = onSearchStudyPdfHint,
                 onVoiceMicClick = onVoiceMicClick,
                 activeBrainLabel = activeStudyBrainLabel,
@@ -148,7 +169,7 @@ fun LearnTab(
                 onUpdateTextAnswer = onUpdateTextAnswer,
                 onSubmit = onSubmitAssessment,
                 onSelectHistoryItem = onSelectHistoryItem,
-                modifier = modifier
+                modifier = modifier.navigationBarsPadding()
             )
         }
 
@@ -159,7 +180,7 @@ fun LearnTab(
                 onSelectNormal = { onOpenRoute(LearnRoute.NORMAL_EXAM) },
                 onSelectHistory = { onOpenRoute(LearnRoute.HISTORY) },
                 onBack = onNavigateBack,
-                modifier = modifier
+                modifier = modifier.navigationBarsPadding()
             )
         }
 
@@ -169,7 +190,7 @@ fun LearnTab(
                 selectedRecord = selectedHistoryRecord,
                 onSelectRecord = onSelectHistoryItem,
                 onBack = onNavigateBack,
-                modifier = modifier
+                modifier = modifier.navigationBarsPadding()
             )
         }
     }

@@ -122,55 +122,12 @@ class JarvisBackgroundService : Service() {
         }
     }
 
-    @Volatile
-    private var standbyMutedNotif = false
-    @Volatile
-    private var standbyMutedSystem = false
-    @Volatile
-    private var standbyMutedMusic = false
-
-    private val restoreAudioRunnable = Runnable {
-        restoreStandbyAudioStreams()
-    }
-
     private fun suppressStandbyRecognizerChime() {
-        if (isCommandMode) return
-        val audio = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
-        mainHandler.removeCallbacks(restoreAudioRunnable)
-        runCatching {
-            if (!standbyMutedNotif && !audio.isStreamMute(AudioManager.STREAM_NOTIFICATION)) {
-                audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
-                standbyMutedNotif = true
-            }
-        }
-        runCatching {
-            if (!standbyMutedSystem && !audio.isStreamMute(AudioManager.STREAM_SYSTEM)) {
-                audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
-                standbyMutedSystem = true
-            }
-        }
-        runCatching {
-            if (!standbyMutedMusic && !audio.isMusicActive && !audio.isStreamMute(AudioManager.STREAM_MUSIC)) {
-                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
-                standbyMutedMusic = true
-            }
-        }
+        // Software self-echo & silence thresholds handle standby listening quietly without muting user audio streams.
     }
 
     private fun restoreStandbyAudioStreams() {
-        val audio = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
-        if (standbyMutedNotif) {
-            runCatching { audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0) }
-            standbyMutedNotif = false
-        }
-        if (standbyMutedSystem) {
-            runCatching { audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0) }
-            standbyMutedSystem = false
-        }
-        if (standbyMutedMusic) {
-            runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
-            standbyMutedMusic = false
-        }
+        // Hardware audio streams are no longer altered during standby listening.
     }
 
     private val commandTimeoutRunnable = Runnable {
@@ -212,6 +169,21 @@ class JarvisBackgroundService : Service() {
 
         fun notifyAppForegroundState(context: Context, isForeground: Boolean) {
             isAppInForeground = isForeground
+            val hasMic = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            val settings = runCatching { JarvisVaultRepository(context.applicationContext).settings.value }.getOrNull()
+            val shouldKeepAlive = isServiceRunning ||
+                (settings != null && (settings.alwaysListeningEnabled || settings.autopilotEnabled) && hasMic)
+
+            if (!isForeground && !shouldKeepAlive) {
+                return
+            }
+            if (isForeground && !isServiceRunning) {
+                return
+            }
+
             val intent = Intent(context, JarvisBackgroundService::class.java).apply {
                 action = if (isForeground) ACTION_APP_FOREGROUND else ACTION_APP_BACKGROUND
             }
@@ -225,7 +197,38 @@ class JarvisBackgroundService : Service() {
                         context.startService(intent)
                     }
                 }
+            }.onFailure { err ->
+                Log.w(TAG, "notifyAppForegroundState skipped safely: ${err.message}")
             }
+        }
+    }
+
+    private fun ensureForegroundStarted(statusText: String = "JARVIS standby (Autopilot + Say 'Jarvis')"): Boolean {
+        createNotificationChannel()
+        val notification = createPersistentNotification(statusText)
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMic) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+            true
+        } catch (se: SecurityException) {
+            lastErrorNote = "Foreground mic permission restriction: ${se.localizedMessage}"
+            Log.w(TAG, lastErrorNote!!, se)
+            runCatching {
+                startForeground(NOTIF_ID, notification)
+                true
+            }.getOrDefault(false)
+        } catch (e: Exception) {
+            lastErrorNote = "Foreground start error: ${e.localizedMessage}"
+            Log.e(TAG, lastErrorNote!!, e)
+            false
         }
     }
 
@@ -236,8 +239,9 @@ class JarvisBackgroundService : Service() {
         phoneControlManager = PhoneControlManager(applicationContext)
         vaultRepository = JarvisVaultRepository(applicationContext)
         lastBytesSample = phoneControlManager.getTotalTrafficBytes()
-        initTts()
         createNotificationChannel()
+        ensureForegroundStarted("JARVIS background engine active")
+        initTts()
         registerScreenReceiver()
         startBackgroundAutopilotLoop()
     }
@@ -258,6 +262,10 @@ class JarvisBackgroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // CRITICAL: Always call startForeground() synchronously at the top of onStartCommand()
+        // before any branch or early return to prevent RemoteServiceException on Android 8+.
+        val fgOk = ensureForegroundStarted("JARVIS standby (Autopilot + Say 'Jarvis')")
+
         val action = intent?.action
         if (action == ACTION_STOP_LISTENING) {
             isExplicitStop = true
@@ -265,6 +273,11 @@ class JarvisBackgroundService : Service() {
             return START_NOT_STICKY
         }
         isExplicitStop = false
+
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
 
         if (action == ACTION_APP_FOREGROUND) {
             isAppInForeground = true
@@ -274,6 +287,10 @@ class JarvisBackgroundService : Service() {
 
         if (action == ACTION_APP_BACKGROUND) {
             isAppInForeground = false
+            if (!hasMic) {
+                stopBackgroundGracefully()
+                return START_NOT_STICKY
+            }
             resumeListeningForBackground()
             return START_STICKY
         }
@@ -288,35 +305,21 @@ class JarvisBackgroundService : Service() {
                 speechRecognizer = null
             }
             updateNotification("JARVIS active • Say 'Jarvis'")
-            if (isListeningLoopActive && !isAppInForeground) {
+            if (isListeningLoopActive && !isAppInForeground && hasMic) {
                 restartListeningDelay(1200L)
             }
             return START_STICKY
         }
 
-        val hasMic = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-
         if (!hasMic) {
             lastErrorNote = "Missing RECORD_AUDIO permission for background wake word"
             Log.w(TAG, lastErrorNote!!)
-            stopSelf()
+            stopBackgroundGracefully()
             return START_NOT_STICKY
         }
 
-        val notification = createPersistentNotification("JARVIS standby (Autopilot + Say 'Jarvis')")
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            } else {
-                startForeground(NOTIF_ID, notification)
-            }
-        } catch (e: Exception) {
-            lastErrorNote = "Foreground mic start failed: ${e.localizedMessage}"
-            Log.e(TAG, lastErrorNote!!, e)
-            stopSelf()
+        if (!fgOk) {
+            stopBackgroundGracefully()
             return START_NOT_STICKY
         }
 
@@ -497,9 +500,9 @@ class JarvisBackgroundService : Service() {
         tts = TextToSpeech(applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.let { engine ->
-                    JarvisSpeechManager.applyMcuJarvisVoice(
+                    JarvisSpeechManager.applyVoicePersona(
                         engine = engine,
-                        gender = VoiceGender.MALE,
+                        persona = vaultRepository.settings.value.voicePersona,
                         speedRate = vaultRepository.getVoiceSpeedRate()
                     )
                 }
@@ -555,7 +558,6 @@ class JarvisBackgroundService : Service() {
         }
         mainHandler.post {
             mainHandler.removeCallbacks(restartRunnable)
-            mainHandler.removeCallbacks(restoreAudioRunnable)
             mainHandler.removeCallbacks(ttsSafetyTimeoutRunnable)
             restoreStandbyAudioStreams()
             try {
@@ -630,8 +632,17 @@ class JarvisBackgroundService : Service() {
     }
 
     private fun updateNotification(text: String) {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager?.notify(NOTIF_ID, createPersistentNotification(text))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.notify(NOTIF_ID, createPersistentNotification(text))
+        }
     }
 
     private fun pauseListeningForForegroundApp() {
@@ -777,7 +788,6 @@ class JarvisBackgroundService : Service() {
             }
             speechRecognizer?.startListening(intent)
         } catch (e: Exception) {
-            mainHandler.removeCallbacks(restoreAudioRunnable)
             restoreStandbyAudioStreams()
             lastErrorNote = "Bg Speech start exception: ${e.localizedMessage}"
             Log.w(TAG, "Failed to start speech recognizer in background", e)

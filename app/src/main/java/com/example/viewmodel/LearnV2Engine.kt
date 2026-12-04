@@ -372,9 +372,9 @@ object LearnV2Engine {
         questionCount: Int,
         level: DifficultyLevel
     ): List<LearnQuestionItem> {
-        val pdfTitle = pdf?.title ?: "MEE 201 General Engineering"
+        val pdfTitle = pdf?.title ?: "General Study Practice"
         val courseCode = if (pdf == null) {
-            "MEE 201"
+            "GENERAL"
         } else {
             detectCourseCode(pdfTitle, "${pdf.subject} ${pdf.summaryText.take(250)}")
         }
@@ -486,7 +486,7 @@ object LearnV2Engine {
             cleanAns.isBlank() -> "No answer submitted (0 mark — strict marking)."
             isFullPass -> ""
             matchedPoints.isNotEmpty() -> "Half-correct earns 0 under strict marking. Missing key points: ${missingPoints.joinToString(", ")}."
-            else -> "Core concepts missing or inaccurate. Required points: ${requiredPoints.joinToString(", ")}."
+            else -> "Missing core concepts under strict marking. Required points: ${requiredPoints.joinToString(", ")}."
         }
 
         val tip = if (isFullPass) {
@@ -831,19 +831,35 @@ object LearnV2Engine {
             else -> listOf(
                 LearnQuestionItem(
                     id = "g1",
-                    prompt = "Summarize the central thesis and primary scope presented in \"$pdfTitle\".",
-                    expectedAnswer = "A strong answer identifies the main subject of $pdfTitle, outlines its key concepts or arguments, and states its practical application.",
-                    keyPoints = listOf("concept", "application", "principle", "definition"),
+                    prompt = "Explain the central concept and primary scope presented in \"$pdfTitle\".",
+                    expectedAnswer = "A strong answer identifies the main subject of $pdfTitle, outlines its key principles or mechanisms, and states its practical application with supporting details.",
+                    keyPoints = listOf("subject", "principle", "application", "details"),
                     explanation = "Explain the main theme and supporting facts from $pdfTitle.",
                     pageCitation = "Page 1"
                 ),
                 LearnQuestionItem(
                     id = "g2",
-                    prompt = "Compare two related concepts or mechanisms introduced in \"$pdfTitle\" and state when each applies.",
-                    expectedAnswer = "Identify two key concepts from $pdfTitle, define both accurately, explain how they differ, and give one concrete example.",
-                    keyPoints = listOf("define", "difference", "example", "mechanism"),
+                    prompt = "What are the two most important concepts introduced in \"$pdfTitle\", and how do they differ?",
+                    expectedAnswer = "Identify two key concepts from $pdfTitle, define both accurately, explain their key differences, and illustrate with one concrete example.",
+                    keyPoints = listOf("concept", "define", "difference", "example"),
                     explanation = "State clear definitions, contrast conditions, and give one example.",
                     pageCitation = "Page 2"
+                ),
+                LearnQuestionItem(
+                    id = "g3",
+                    prompt = "Examine the practical real-world importance of the topic covered in \"$pdfTitle\".",
+                    expectedAnswer = "Describe how the topic works in practice, identify key assumptions or limitations, and show where it is applied effectively.",
+                    keyPoints = listOf("practice", "assumption", "limitation", "applied"),
+                    explanation = "Explain real-world use, constraints, and practical significance.",
+                    pageCitation = "Page 3"
+                ),
+                LearnQuestionItem(
+                    id = "g4",
+                    prompt = "List and explain three foundational terms or rules emphasized in \"$pdfTitle\".",
+                    expectedAnswer = "Name three foundational terms, define each clearly, and explain how they connect inside the broader framework of $pdfTitle.",
+                    keyPoints = listOf("three", "define", "framework", "connect"),
+                    explanation = "List three key terms with accurate definitions and connections.",
+                    pageCitation = "Page 4"
                 )
             )
         }

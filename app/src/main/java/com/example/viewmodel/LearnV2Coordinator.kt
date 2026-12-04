@@ -18,6 +18,7 @@ import com.example.model.LearnAttemptRecord
 import com.example.model.LearnPendingVoiceSetup
 import com.example.model.LearnRoute
 import com.example.model.PdfVaultItem
+import com.example.model.PendingImageAttachment
 import com.example.model.StudyMessage
 import com.example.model.StudyPersona
 import com.example.model.StudySession
@@ -77,6 +78,12 @@ class LearnV2Coordinator(
 
     private val _navigateToLearnSignal = MutableStateFlow(0)
     val navigateToLearnSignal: StateFlow<Int> = _navigateToLearnSignal.asStateFlow()
+
+    private val _pendingStudyImage = MutableStateFlow<PendingImageAttachment?>(null)
+    val pendingStudyImage: StateFlow<PendingImageAttachment?> = _pendingStudyImage.asStateFlow()
+
+    private val _replyingToStudyMessage = MutableStateFlow<StudyMessage?>(null)
+    val replyingToStudyMessage: StateFlow<StudyMessage?> = _replyingToStudyMessage.asStateFlow()
 
     private var pendingVoiceSetup: LearnPendingVoiceSetup? = null
     private var timerJob: Job? = null
@@ -151,6 +158,8 @@ class LearnV2Coordinator(
     }
 
     fun uploadPdfToStudy(uri: Uri) {
+        _pendingStudyImage.value = null
+        _replyingToStudyMessage.value = null
         scope.launch {
             _isStudyThinking.value = true
             val pdf = importPdfUriIntoVault(uri)
@@ -232,7 +241,23 @@ class LearnV2Coordinator(
                 android.graphics.BitmapFactory.decodeStream(stream)
             }
         }.getOrNull() ?: return
-        sendStudyMessage("Please explain this study image clearly.", attachedBitmap = bmp, attachmentLabel = "Image attached")
+        _pendingStudyImage.value = PendingImageAttachment(
+            bitmap = bmp,
+            label = "Study Photo",
+            isHandwrittenNote = false
+        )
+    }
+
+    fun clearPendingStudyImage() {
+        _pendingStudyImage.value = null
+    }
+
+    fun setStudyReplyTarget(msg: StudyMessage) {
+        _replyingToStudyMessage.value = msg
+    }
+
+    fun clearStudyReplyTarget() {
+        _replyingToStudyMessage.value = null
     }
 
     fun sendStudyMessage(
@@ -240,8 +265,26 @@ class LearnV2Coordinator(
         attachedBitmap: Bitmap? = null,
         attachmentLabel: String? = null
     ) {
-        val text = rawText.trim().ifBlank { if (attachedBitmap != null) "Explain this image." else "" }
-        if (text.isBlank() && attachedBitmap == null) return
+        val staged = if (attachedBitmap == null) _pendingStudyImage.value else null
+        val effectiveBitmap = attachedBitmap ?: staged?.bitmap
+        val effectiveLabel = attachmentLabel ?: staged?.label
+        val replyTarget = _replyingToStudyMessage.value
+        val text = rawText.trim().ifBlank { if (effectiveBitmap != null) "Please explain this study image clearly." else "" }
+        if (text.isBlank() && effectiveBitmap == null) return
+
+        _pendingStudyImage.value = null
+        _replyingToStudyMessage.value = null
+
+        val displayMsg = if (replyTarget != null) {
+            "↩ Replying to: \"${replyTarget.text.take(72)}\"\n$text"
+        } else {
+            text
+        }
+        val promptForAi = if (replyTarget != null) {
+            "Replying to earlier point: \"${replyTarget.text.take(200)}\"\n\nStudent message: $text"
+        } else {
+            text
+        }
 
         scope.launch {
             vaultRepository.logGeneralInteraction("Study", "Study: ${text.take(70)}", "Learn", text.take(40))
@@ -255,8 +298,8 @@ class LearnV2Coordinator(
             val userMsg = StudyMessage(
                 id = UUID.randomUUID().toString(),
                 isFromUser = true,
-                text = text,
-                attachmentLabel = attachmentLabel
+                text = displayMsg,
+                attachmentLabel = effectiveLabel
             )
             session = session.copy(
                 title = updatedTitle,
@@ -302,12 +345,12 @@ class LearnV2Coordinator(
                 val sb = StringBuilder()
                 runCatching {
                     aiRepository.streamStudyV2Reply(
-                        userMessage = text,
+                        userMessage = promptForAi,
                         persona = session.persona,
                         pdfItem = attachedPdf,
                         pageBitmaps = pageBitmaps,
                         history = session.messages,
-                        attachedImage = attachedBitmap,
+                        attachedImage = effectiveBitmap,
                         awaitingUnderstandConfirm = session.awaitingUnderstandConfirm,
                         relevantMemoriesSummary = relevantMemoriesFormatted,
                         researchContext = researchContext
@@ -636,6 +679,8 @@ class LearnV2Coordinator(
     }
 
     private fun attachPdfToStudySession(pdf: PdfVaultItem) {
+        _pendingStudyImage.value = null
+        _replyingToStudyMessage.value = null
         val existing = activeStudySession.value
         val target = if (existing == null || (existing.pdfId != null && existing.pdfId != pdf.id && existing.messages.isNotEmpty())) {
             repository.createNewStudySession(

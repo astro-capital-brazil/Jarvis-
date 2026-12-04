@@ -79,6 +79,7 @@ fun VoiceAndGreetingSettingsDialog(
     onToggleMute: () -> Unit,
     onSelectSpeed: (VoiceSpeed) -> Unit,
     onSelectStyle: (VoiceStyle) -> Unit,
+    onSelectPersona: (com.example.model.VoicePersona) -> Unit = {},
     onToggleHandsFree: (Boolean) -> Unit,
     onUpdateGreeting: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
     onAuthSuccess: () -> Unit = {},
@@ -292,13 +293,45 @@ fun VoiceAndGreetingSettingsDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Persona (${voiceGender.displayLabel})", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                        Text("Base Mode (${voiceGender.displayLabel})", style = MaterialTheme.typography.bodySmall, color = Color.White)
                         Button(
                             onClick = onToggleGender,
                             colors = ButtonDefaults.buttonColors(containerColor = StarkGold, contentColor = ObsidianBlack),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text("Switch", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Text("VOICE PERSONA (${com.example.model.VoicePersona.entries.size} VOICES)", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        com.example.model.VoicePersona.entries.forEach { persona ->
+                            val selected = settings.voicePersona == persona
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) ArcCyan.copy(alpha = 0.18f) else HudSurface)
+                                    .border(1.dp, if (selected) ArcCyan else HudSurfaceBorder, RoundedCornerShape(10.dp))
+                                    .clickable { onSelectPersona(persona) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("voice_persona_${persona.name}"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = persona.displayLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (selected) ArcCyan else Color.White,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                                Text(
+                                    text = if (selected) "ACTIVE" else persona.baseGender.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) EmeraldOnline else TextSecondary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
 

@@ -204,15 +204,42 @@ class JarvisMemoryManager private constructor(context: Context) {
         val confidence: Float = 0.9f
     )
 
+    @Synchronized
+    fun recordExplicitCorrection(correctionStatement: String) {
+        val clean = correctionStatement.trim().take(260)
+        if (clean.length < 4 || isSensitiveContent(clean)) return
+        saveCandidateWithDeduplication(
+            MemoryCandidate(
+                category = MemoryCategory.USER_PREFERENCES,
+                key = "User Correction #${(clean.hashCode() and 0x7FFFFFFF) % 97}",
+                content = "Rule from user correction: $clean",
+                confidence = 1.0f
+            )
+        )
+    }
+
     private fun extractMemoryCandidate(original: String, lower: String): MemoryCandidate? {
         return when {
+            // 0. Explicit User Corrections & Standing Rules (highest retention priority)
+            lower.startsWith("no, ") || lower.startsWith("no ") && lower.contains("meant") ||
+                lower.contains("not that") || lower.contains("that's wrong") ||
+                lower.contains("you misunderstood") || lower.contains("i meant ") ||
+                lower.startsWith("remember:") || lower.startsWith("remember that ") -> {
+                MemoryCandidate(
+                    MemoryCategory.USER_PREFERENCES,
+                    "User Correction",
+                    original.take(250),
+                    confidence = 1.0f
+                )
+            }
             // 1. User preferences
             lower.contains("i prefer ") || lower.contains("i like ") || lower.contains("my favorite ") -> {
                 val statement = cleanStatement(original, listOf("i prefer", "i like", "my favorite"))
                 val key = extractKeyFromPreference(lower)
                 MemoryCandidate(MemoryCategory.USER_PREFERENCES, key, statement)
             }
-            lower.contains("always explain ") || lower.contains("never use ") || lower.contains("don't use ") -> {
+            lower.contains("always explain ") || lower.contains("never use ") || lower.contains("don't use ") ||
+                lower.contains("stop using ") || lower.contains("always use ") -> {
                 MemoryCandidate(
                     MemoryCategory.USER_PREFERENCES,
                     "Instruction Preference",
