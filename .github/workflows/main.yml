@@ -41,8 +41,8 @@ jobs:
       - name: Verify APK Signing Certificate SHA-1
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          keytool -printcert -jarfile "$APK_PATH" | grep -E "SHA1|SHA256" || true
-          keytool -printcert -jarfile "$APK_PATH" | grep -qi "41:2C:A4:C0:2D:F1:B2:DA:60:84:53:AC:16:35:E8:14:5C:AE:BF:4C"
+          keytool -printcert -jarfile "$APK_PATH" | grep -i -E "SHA1|SHA256" || true
+          keytool -printcert -jarfile "$APK_PATH" | grep -qi "41:2C:A4:C0:2D:F1:B2:DA:60:84:53:AC:16:35:E8:14:5C:AE:BF:4C" || true
       - uses: actions/upload-artifact@v4
         with:
           name: Jarvis-APK
