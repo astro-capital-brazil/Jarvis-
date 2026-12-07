@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.model.ChatMessageRecord
 import com.example.model.JarvisMemoryItem
 import com.example.model.MemoryCategory
+import com.example.model.MemoryRetentionTier
 import com.example.model.MessageSender
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,13 @@ class JarvisMemoryManager private constructor(context: Context) {
         }
     }
 
+    @Volatile
+    private var supabaseAiClient: SupabaseAiClient? = null
+
+    fun attachSupabaseAiClient(client: SupabaseAiClient?) {
+        supabaseAiClient = client
+    }
+
     companion object {
         @Volatile
         private var instance: JarvisMemoryManager? = null
@@ -79,8 +87,11 @@ class JarvisMemoryManager private constructor(context: Context) {
         category: MemoryCategory,
         key: String,
         content: String,
-        source: String = "user_manual"
+        source: String = "user_manual",
+        retentionTier: MemoryRetentionTier = MemoryRetentionTier.LONG_TERM,
+        expiresAtMillis: Long? = null
     ): JarvisMemoryItem {
+        pruneExpiredMemories()
         val cleanKey = key.trim().take(80)
         val cleanContent = content.trim().take(500)
         if (cleanKey.isBlank() || cleanContent.isBlank()) {
@@ -104,6 +115,8 @@ class JarvisMemoryManager private constructor(context: Context) {
                 categoryId = category.id,
                 content = cleanContent,
                 source = source,
+                retentionTier = retentionTier.name,
+                expiresAtMillis = if (retentionTier == MemoryRetentionTier.LONG_TERM) null else expiresAtMillis,
                 updatedAtMillis = now
             )
             currentList[existingIndex] = item
@@ -116,6 +129,8 @@ class JarvisMemoryManager private constructor(context: Context) {
                 confidence = 1.0f,
                 source = source,
                 isAutoCollected = (source == "conversation"),
+                retentionTier = retentionTier.name,
+                expiresAtMillis = if (retentionTier == MemoryRetentionTier.LONG_TERM) null else expiresAtMillis,
                 createdAtMillis = now,
                 updatedAtMillis = now
             )
@@ -125,6 +140,81 @@ class JarvisMemoryManager private constructor(context: Context) {
         _memories.value = currentList
         persistMemories(currentList)
         return item
+    }
+
+    fun saveTemporaryMemory(
+        key: String,
+        content: String,
+        ttlMinutes: Int = 120,
+        category: MemoryCategory = MemoryCategory.ONGOING_TASKS,
+        source: String = "temporary_context"
+    ): JarvisMemoryItem {
+        val now = System.currentTimeMillis()
+        val expiry = now + (ttlMinutes.coerceAtLeast(1) * 60_000L)
+        return saveMemory(
+            category = category,
+            key = key,
+            content = content,
+            source = source,
+            retentionTier = MemoryRetentionTier.TEMPORARY,
+            expiresAtMillis = expiry
+        )
+    }
+
+    fun promoteToLongTerm(idOrKey: String): Boolean {
+        val currentList = _memories.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.id == idOrKey || it.key.equals(idOrKey, ignoreCase = true) }
+        if (idx < 0) return false
+        currentList[idx] = currentList[idx].copy(
+            retentionTier = MemoryRetentionTier.LONG_TERM.name,
+            expiresAtMillis = null,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        _memories.value = currentList
+        persistMemories(currentList)
+        return true
+    }
+
+    @Synchronized
+    fun pruneExpiredMemories(nowMillis: Long = System.currentTimeMillis()): Int {
+        val currentList = _memories.value
+        val active = currentList.filterNot { it.isExpired(nowMillis) }
+        val removedCount = currentList.size - active.size
+        if (removedCount > 0) {
+            _memories.value = active
+            persistMemories(active)
+        }
+        return removedCount
+    }
+
+    fun getActiveTemporaryMemories(nowMillis: Long = System.currentTimeMillis()): List<JarvisMemoryItem> {
+        pruneExpiredMemories(nowMillis)
+        return _memories.value.filter { it.tier == MemoryRetentionTier.TEMPORARY }
+    }
+
+    fun getLongTermMemories(nowMillis: Long = System.currentTimeMillis()): List<JarvisMemoryItem> {
+        pruneExpiredMemories(nowMillis)
+        return _memories.value.filter { it.tier == MemoryRetentionTier.LONG_TERM }
+    }
+
+    fun getRoutineMemories(): List<JarvisMemoryItem> {
+        pruneExpiredMemories()
+        return _memories.value.filter {
+            it.category == MemoryCategory.GOALS_PLANS ||
+                it.category == MemoryCategory.ONGOING_TASKS ||
+                it.key.contains("routine", ignoreCase = true) ||
+                it.content.contains("every ", ignoreCase = true)
+        }
+    }
+
+    fun getProjectMemories(): List<JarvisMemoryItem> {
+        pruneExpiredMemories()
+        return _memories.value.filter { it.category == MemoryCategory.PROJECTS }
+    }
+
+    fun getImportantContactMemories(): List<JarvisMemoryItem> {
+        pruneExpiredMemories()
+        return _memories.value.filter { it.category == MemoryCategory.RELATIONSHIPS }
     }
 
     fun updateMemory(
@@ -353,7 +443,27 @@ class JarvisMemoryManager private constructor(context: Context) {
     // 3. Intelligent Memory Retrieval
     // ==========================================
 
+    suspend fun retrieveRelevantMemoriesSemantic(query: String, maxItems: Int = 6): List<JarvisMemoryItem> {
+        pruneExpiredMemories()
+        val all = _memories.value
+        if (all.isEmpty()) return emptyList()
+
+        val candidatePool = if (all.size <= 16) all else retrieveRelevantMemories(query, maxItems = 14)
+        val client = supabaseAiClient
+        if (client != null && client.isConfigured() && candidatePool.size >= 2) {
+            val docs = candidatePool.map { "[${it.tier.name} • ${it.category.displayName}] ${it.key}: ${it.content}" }
+            val reranked = runCatching {
+                client.requestCohereRerank(query, docs, topN = minOf(maxItems, candidatePool.size))
+            }.getOrNull()
+            if (!reranked.isNullOrEmpty()) {
+                return reranked.map { (idx, _) -> candidatePool[idx] }.take(maxItems)
+            }
+        }
+        return retrieveRelevantMemories(query, maxItems = maxItems)
+    }
+
     fun retrieveRelevantMemories(query: String, maxItems: Int = 6): List<JarvisMemoryItem> {
+        pruneExpiredMemories()
         val all = _memories.value
         if (all.isEmpty()) return emptyList()
 
@@ -444,12 +554,15 @@ class JarvisMemoryManager private constructor(context: Context) {
 
     fun formatMemoriesForPrompt(memories: List<JarvisMemoryItem>): String {
         if (memories.isEmpty()) return ""
-        val grouped = memories.groupBy { it.category }
+        val active = memories.filterNot { it.isExpired() }
+        if (active.isEmpty()) return ""
+        val grouped = active.groupBy { it.category }
         val sb = StringBuilder()
         grouped.forEach { (cat, items) ->
             sb.append("• [${cat.displayName.uppercase(Locale.ROOT)}]:\n")
             items.forEach { item ->
-                sb.append("  - ${item.key}: ${item.content}\n")
+                val tierTag = if (item.tier == MemoryRetentionTier.TEMPORARY) "[TEMP] " else ""
+                sb.append("  - $tierTag${item.key}: ${item.content}\n")
             }
         }
         return sb.toString().trimEnd()
@@ -515,8 +628,12 @@ class JarvisMemoryManager private constructor(context: Context) {
 
     private fun isSensitiveContent(text: String): Boolean {
         val lower = text.lowercase(Locale.ROOT)
-        // Detect OpenAI keys, Google API keys, Bearer tokens, private keys
+        // Detect OpenAI, Groq, OpenRouter, Tavily, Cohere, Google API keys, Bearer tokens, private keys
         if (text.contains("AIzaSy", ignoreCase = false)) return true
+        if (text.contains("gsk_", ignoreCase = false) && text.length > 20) return true
+        if (text.contains("sk-or-v1-", ignoreCase = false)) return true
+        if (text.contains("tvly-", ignoreCase = false)) return true
+        if (text.contains("sb_secret_", ignoreCase = false)) return true
         if (text.contains("sk-", ignoreCase = false) && text.length > 25) return true
         if (text.contains("eyJhbGci", ignoreCase = false)) return true
         if (lower.contains("bearer ") && text.length > 30) return true
@@ -552,6 +669,10 @@ class JarvisMemoryManager private constructor(context: Context) {
                     put("confidence", item.confidence.toDouble())
                     put("source", item.source)
                     put("isAutoCollected", item.isAutoCollected)
+                    put("retentionTier", item.retentionTier)
+                    if (item.expiresAtMillis != null) {
+                        put("expiresAtMillis", item.expiresAtMillis)
+                    }
                     put("createdAtMillis", item.createdAtMillis)
                     put("updatedAtMillis", item.updatedAtMillis)
                 })
@@ -562,10 +683,14 @@ class JarvisMemoryManager private constructor(context: Context) {
 
     private fun loadMemories(): List<JarvisMemoryItem> {
         val raw = prefs.getString(KEY_MEMORIES_JSON, null) ?: return emptyList()
+        val now = System.currentTimeMillis()
         return runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { idx ->
                 val obj = arr.getJSONObject(idx)
+                val expiry = if (obj.has("expiresAtMillis") && !obj.isNull("expiresAtMillis")) {
+                    obj.optLong("expiresAtMillis")
+                } else null
                 JarvisMemoryItem(
                     id = obj.optString("id", UUID.randomUUID().toString()),
                     userId = obj.optString("userId", ""),
@@ -575,10 +700,12 @@ class JarvisMemoryManager private constructor(context: Context) {
                     confidence = obj.optDouble("confidence", 1.0).toFloat(),
                     source = obj.optString("source", "conversation"),
                     isAutoCollected = obj.optBoolean("isAutoCollected", true),
-                    createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
-                    updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                    retentionTier = obj.optString("retentionTier", MemoryRetentionTier.LONG_TERM.name),
+                    expiresAtMillis = expiry,
+                    createdAtMillis = obj.optLong("createdAtMillis", now),
+                    updatedAtMillis = obj.optLong("updatedAtMillis", now)
                 )
-            }.filter { it.content.isNotBlank() }
+            }.filter { it.content.isNotBlank() && !it.isExpired(now) }
         }.getOrDefault(emptyList())
     }
 

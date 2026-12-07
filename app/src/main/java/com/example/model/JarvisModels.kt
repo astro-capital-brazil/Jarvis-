@@ -224,6 +224,7 @@ data class JarvisSettingsState(
     val handsFreeModeEnabled: Boolean = false,
     val lastMorningGreetingDate: String = "",
     val alwaysListeningEnabled: Boolean = false,
+    val floatingOrbEnabled: Boolean = true,
     val siriWakeOverlayEnabled: Boolean = true,
     val silentHudEnabled: Boolean = true,
     val callButlerEnabled: Boolean = true,
@@ -234,7 +235,11 @@ data class JarvisSettingsState(
     val autoOffUnusedRadiosEnabled: Boolean = true,
     val offlineModeForced: Boolean = false,
     val voiceLockPassphrase: String = "",
-    val monthlyBudgetNaira: Double = 45000.0
+    val monthlyBudgetNaira: Double = 45000.0,
+    val reminderLeadMinutes: Set<Int> = setOf(60, 30, 15, 10, 5),
+    val ambientAlertsEnabled: Boolean = true,
+    val ambientStorageAlertsEnabled: Boolean = true,
+    val crossDeviceRelayEnabled: Boolean = false
 )
 
 data class SystemConsciousnessState(
@@ -412,7 +417,12 @@ data class InboxNotification(
 data class BluetoothDeviceInfo(
     val name: String,
     val type: String,
-    val signalStrength: String
+    val signalStrength: String,
+    val address: String = "",
+    val bondStateLabel: String = "Unknown",
+    val deviceClassLabel: String = "Bluetooth",
+    val isConnected: Boolean = false,
+    val batteryPercent: Int? = null
 )
 
 data class DeviceControlsState(
@@ -436,6 +446,8 @@ data class DeviceControlsState(
     val bluetoothScanning: Boolean = false,
     val discoveredDevices: List<BluetoothDeviceInfo> = emptyList(),
     val connectedDevice: String? = null,
+    val bluetoothDiagnostics: String = "",
+    val bluetoothTroubleshootingTip: String? = null,
     val locationOn: Boolean = true,
     val nfcOn: Boolean = false,
     val batterySaverOn: Boolean = false,
@@ -488,6 +500,16 @@ enum class MemoryCategory(val id: String, val displayName: String, val iconName:
     }
 }
 
+enum class MemoryRetentionTier {
+    TEMPORARY,
+    LONG_TERM;
+
+    companion object {
+        fun fromRaw(raw: String?): MemoryRetentionTier =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: LONG_TERM
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class JarvisMemoryItem(
@@ -499,9 +521,18 @@ data class JarvisMemoryItem(
     val confidence: Float = 1.0f,
     val source: String = "conversation",
     val isAutoCollected: Boolean = true,
+    val retentionTier: String = MemoryRetentionTier.LONG_TERM.name,
+    val expiresAtMillis: Long? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val category: MemoryCategory
         get() = MemoryCategory.fromId(categoryId)
+
+    val tier: MemoryRetentionTier
+        get() = MemoryRetentionTier.fromRaw(retentionTier)
+
+    fun isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return tier == MemoryRetentionTier.TEMPORARY && expiresAtMillis != null && nowMillis > expiresAtMillis
+    }
 }

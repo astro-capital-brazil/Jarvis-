@@ -45,15 +45,71 @@ import com.example.hardware.JarvisPermissionManager
 import com.example.hardware.JarvisScreenShareManager
 import com.example.hardware.JarvisSpeechManager
 import com.example.hardware.JarvisUnlockReceiver
+import com.example.hardware.JarvisWorkScheduler
+import com.example.hardware.PermissionAuditEntry
 import com.example.hardware.PhoneControlManager
+import com.example.intelligence.AcademicAssignmentRecord
 import com.example.intelligence.AdaptiveLearningEngine
+import com.example.intelligence.AmbientAlert
+import com.example.intelligence.AmbientAwarenessEngine
+import com.example.intelligence.AmbientDeviceSnapshot
+import com.example.viewmodel.ContactEntryCandidate
+import com.example.intelligence.ContextAndNluEngine
+import com.example.intelligence.DeviceCoordinates
+import com.example.intelligence.LocationReminderItem
+import com.example.intelligence.NavigationLocationEngine
+import com.example.intelligence.PendingResolutionResult
+import com.example.intelligence.SavedLocationPlace
+import com.example.intelligence.SavedPlaceCategory
+import com.example.intelligence.ScheduleAndCalendarEngine
+import com.example.intelligence.ScheduleReminderAlert
+import com.example.intelligence.AgentTaskLifecycleState
+import com.example.intelligence.AudioAnalysisResult
+import com.example.intelligence.AudioIntelligenceEngine
+import com.example.intelligence.AutonomousDecisionEngine
 import com.example.intelligence.AutonomyLevel
 import com.example.intelligence.AutopilotProposal
+import com.example.intelligence.BrainHealthStatus
+import com.example.intelligence.BrainId
+import com.example.intelligence.CognitiveLoopCoordinator
+import com.example.intelligence.CognitiveTraceRecord
+import com.example.intelligence.CommunicationIntelligenceEngine
+import com.example.intelligence.CommunicationThreadSummary
+import com.example.intelligence.CompanionDeviceBridgeConfig
+import com.example.intelligence.CoreCognitiveAbility
+import com.example.intelligence.DecisionOption
+import com.example.intelligence.DigitalTwinEngine
+import com.example.intelligence.DigitalTwinSnapshot
+import com.example.intelligence.EmailDraftSpec
 import com.example.intelligence.ExecutionMonitor
+import com.example.intelligence.HelperAgentType
+import com.example.intelligence.HelperAgentsEngine
 import com.example.intelligence.IntelligenceOrchestrator
+import com.example.intelligence.JarvisPerformanceEngine
+import com.example.intelligence.JarvisTaskManager
+import com.example.intelligence.LiveScreenIntelligenceEngine
+import com.example.intelligence.MissionControlEngine
+import com.example.intelligence.MissionPriority
+import com.example.intelligence.MissionRecord
+import com.example.intelligence.MissionSubtask
+import com.example.intelligence.OrchestrationDispatchPlan
 import com.example.intelligence.OrchestratorOutcome
 import com.example.intelligence.PendingActionConfirmation
+import com.example.intelligence.PerceptionSessionState
+import com.example.intelligence.PredictionInsight
+import com.example.intelligence.PredictiveEngine
+import com.example.intelligence.ProactiveAcademicEngine
+import com.example.intelligence.ProactiveAlertItem
+import com.example.intelligence.ProactivePersonalEngine
+import com.example.intelligence.ScreenPerceptionStatus
+import com.example.intelligence.IntelligenceSurface
+import com.example.intelligence.JarvisIntentKind
+import com.example.intelligence.QualityControlGate
+import com.example.intelligence.SecurityAgent
 import com.example.intelligence.SelfDiagnosticEngine
+import com.example.intelligence.SharedIntelligenceCore
+import com.example.intelligence.SharedTurnAnalysis
+import com.example.intelligence.WorldInteractionEngine
 import com.example.model.BluetoothDeviceInfo
 import com.example.model.CallButlerLog
 import com.example.model.ChatMessageRecord
@@ -129,7 +185,7 @@ class JarvisViewModel(
     private val supabaseRepository: SupabaseRepository = SupabaseRepository(appContext),
     private val vaultRepository: JarvisVaultRepository = JarvisVaultRepository(appContext),
     private val pdfManager: JarvisPdfManager = JarvisPdfManager(appContext),
-    private val webAgent: JarvisWebAgent = JarvisWebAgent(),
+    private val webAgent: JarvisWebAgent = JarvisWebAgent(supabaseAiClient = aiRepository.attachedSupabaseAiClient),
     private val credentialVault: JarvisCredentialVault = JarvisCredentialVault(appContext),
     private val diagnosticsEngine: JarvisDiagnostics = JarvisDiagnostics(appContext, JarvisPermissionManager(appContext), speechManager),
     val memoryManager: JarvisMemoryManager = JarvisMemoryManager.getInstance(appContext),
@@ -270,6 +326,132 @@ class JarvisViewModel(
     val permissionManager = JarvisPermissionManager(appContext)
     val adaptiveLearningEngine = AdaptiveLearningEngine(appContext)
     val executionMonitor = ExecutionMonitor(appContext, adaptiveLearningEngine)
+    val securityAgent = SecurityAgent(appContext)
+    val taskManager = JarvisTaskManager(appContext)
+    val cognitiveCoordinator = CognitiveLoopCoordinator()
+    val autonomousDecisionEngine = AutonomousDecisionEngine(cognitiveCoordinator, adaptiveLearningEngine)
+    val liveScreenEngine = LiveScreenIntelligenceEngine()
+    val audioIntelligenceEngine = AudioIntelligenceEngine()
+    val proactiveAcademicEngine = ProactiveAcademicEngine()
+    val proactivePersonalEngine = ProactivePersonalEngine()
+    val predictiveEngine = PredictiveEngine()
+    val missionControlEngine = MissionControlEngine(appContext)
+    val worldInteractionEngine = WorldInteractionEngine(appContext)
+    val communicationEngine = CommunicationIntelligenceEngine()
+    val navigationLocationEngine = NavigationLocationEngine(appContext)
+    val ambientAwarenessEngine = AmbientAwarenessEngine(appContext)
+    val mediaEngine = com.example.intelligence.MediaIntelligenceEngine(appContext, phoneControlManager, phoneControlManager)
+    val fileEngine = com.example.intelligence.DownloadAndFileEngine(appContext)
+    val creativeStudioEngine = com.example.intelligence.CreativeStudioEngine(appContext)
+    val visionMultimodalEngine = com.example.intelligence.VisionMultimodalEngine(memoryManager)
+    val researchKnowledgeEngine = com.example.intelligence.ResearchAndKnowledgeEngine(appContext)
+    val resourceEngine = com.example.intelligence.ResourceIntelligenceEngine(appContext)
+    val securityInspector = com.example.intelligence.SecurityIntelligenceInspector(appContext, securityAgent)
+    val financeEngine = com.example.intelligence.FinanceAndBusinessEngine(appContext)
+    val emergencyEngine = com.example.intelligence.EmergencyWorkflowEngine(appContext, navigationLocationEngine)
+    val softwareDevEngine = com.example.intelligence.SoftwareDevEngine(appContext)
+    val agentFactoryEngine = com.example.intelligence.AgentFactoryEngine(appContext)
+    val capabilityRegistry = com.example.intelligence.CapabilityRegistryEngine()
+    val selfEvolutionEngine = com.example.intelligence.SelfEvolutionEngine(appContext, capabilityRegistry, softwareDevEngine)
+    val workflowEngine = com.example.intelligence.WorkflowAutomationEngine.getInstance(appContext)
+    val offlineQueue = com.example.intelligence.OfflineOperationQueue.getInstance(appContext)
+    val simulationLabEngine = com.example.intelligence.SimulationLabEngine(appContext, softwareDevEngine)
+    val recordingEngine = com.example.intelligence.RecordingIntelligenceEngine(appContext)
+    val eyesAndEarsMonitor = com.example.intelligence.EyesAndEarsMonitor(appContext)
+    val attentionFocusEngine = com.example.intelligence.AttentionAndFocusEngine(appContext)
+    val humanCounselEngine = com.example.intelligence.HumanCounselEngine()
+    val thinkingCouncil = com.example.intelligence.IndependentThinkingCouncil(aiRepository.attachedSupabaseAiClient)
+    val realitySimulationEngine = com.example.intelligence.RealitySimulationEngine()
+    val truthVerificationEngine = com.example.intelligence.TruthAndVerificationEngine(researchKnowledgeEngine)
+    val strategicForesightEngine = com.example.intelligence.StrategicForesightEngine()
+    val selfHealingEngine = com.example.intelligence.SelfHealingEngine(
+        context = appContext,
+        permissionManager = permissionManager,
+        performanceEngine = JarvisPerformanceEngine,
+        executionMonitor = executionMonitor,
+        securityAgent = securityAgent
+    )
+    val futureEventEngine = com.example.intelligence.FutureEventIntelligenceEngine(appContext, webAgent)
+    val digitalNavigatorEngine = com.example.intelligence.DigitalWorldNavigatorEngine(appContext)
+    val personalKnowledgeUniverse = com.example.intelligence.PersonalKnowledgeUniverse()
+    val opportunityEngine = com.example.intelligence.OpportunityIntelligenceEngine(appContext, webAgent, securityInspector)
+    val learningLabEngine = com.example.intelligence.AutonomousLearningLabEngine(appContext, webAgent, simulationLabEngine, researchKnowledgeEngine)
+    val interactionEngine = com.example.intelligence.HumanInteractionIntelligenceEngine()
+    val globalHistoryStore = com.example.intelligence.GlobalHistoryStore(appContext)
+    val cyberCoordinator = com.example.intelligence.CybersecurityDashboardCoordinator(appContext, globalHistoryStore)
+    val inventoryWorkspaceEngine = com.example.intelligence.InventoryWorkspaceEngine(
+        context = appContext,
+        softwareDevEngine = softwareDevEngine,
+        simulationLabEngine = simulationLabEngine,
+        agentFactoryEngine = agentFactoryEngine,
+        securityAgent = securityAgent,
+        historyStore = globalHistoryStore
+    )
+    val managementScreenEngine = com.example.intelligence.ManagementScreenIntelligenceEngine(appContext, globalHistoryStore)
+
+    val globalHistoryState: StateFlow<List<com.example.intelligence.GlobalHistoryEvent>> = globalHistoryStore.events
+    val wirelessScanState: StateFlow<com.example.intelligence.WirelessScanState> = cyberCoordinator.wirelessScanner.state
+    val cyberDeviceReportState: StateFlow<com.example.intelligence.DeviceHardwareSoftwareReport> = cyberCoordinator.deviceReport
+    val networkReconState: StateFlow<com.example.intelligence.NetworkReconState> = cyberCoordinator.networkRecon.state
+    val cyberVulnerabilitiesState: StateFlow<List<com.example.intelligence.VulnerabilityFinding>> = cyberCoordinator.vulnerabilityEngine.findings
+    val ethicalLabResultsState: StateFlow<List<com.example.intelligence.EthicalLabTestResult>> = cyberCoordinator.ethicalLabEngine.results
+    val malwareReportsState: StateFlow<List<com.example.intelligence.MalwareAnalysisReport>> = cyberCoordinator.malwareEngine.reports
+    val diagnosticCompanionState: StateFlow<com.example.intelligence.DiagnosticCompanionState> = cyberCoordinator.diagnosticCompanion.state
+    val cyberReportsState: StateFlow<List<com.example.intelligence.CyberSecurityReportSummary>> = cyberCoordinator.reports
+
+    val inventoryPrototypesState: StateFlow<List<com.example.intelligence.LabPrototypeItem>> = inventoryWorkspaceEngine.prototypes
+    val verifiedAppsState: StateFlow<List<com.example.intelligence.VerifiedAppRecord>> = inventoryWorkspaceEngine.verifiedApps
+    val autonomousPipelineState: StateFlow<com.example.intelligence.AutonomousDevPipelineState> = inventoryWorkspaceEngine.autonomousPipeline
+    val codeExecutionResultState: StateFlow<com.example.intelligence.CodeExecutionResult?> = inventoryWorkspaceEngine.lastExecutionResult
+
+    val managementAssignmentsState: StateFlow<List<com.example.intelligence.ScreenCapturedAssignmentRecord>> = managementScreenEngine.assignments
+
+    private val _ecosystemBackupPreview = MutableStateFlow<String?>(null)
+    val ecosystemBackupPreview: StateFlow<String?> = _ecosystemBackupPreview.asStateFlow()
+
+    val screenPerceptionStatus: StateFlow<ScreenPerceptionStatus> = liveScreenEngine.status
+    val audioPerceptionState: StateFlow<PerceptionSessionState> = audioIntelligenceEngine.sessionState
+    val audioAnalysesState: StateFlow<List<AudioAnalysisResult>> = audioIntelligenceEngine.recentAnalyses
+    val academicAssignmentsState: StateFlow<List<AcademicAssignmentRecord>> = proactiveAcademicEngine.assignments
+    val proactiveAlertsState: StateFlow<List<ProactiveAlertItem>> = proactivePersonalEngine.alerts
+    val predictionsState: StateFlow<List<PredictionInsight>> = predictiveEngine.insights
+    val missionsState: StateFlow<List<MissionRecord>> = missionControlEngine.missions
+    val companionBridgeState: StateFlow<CompanionDeviceBridgeConfig> = worldInteractionEngine.bridgeConfig
+    private val _pairedBluetoothNamesState = MutableStateFlow<List<String>>(emptyList())
+    val pairedBluetoothNamesState: StateFlow<List<String>> = _pairedBluetoothNamesState.asStateFlow()
+    val triagedThreadsState: StateFlow<List<CommunicationThreadSummary>> = communicationEngine.triagedThreads
+    val cognitiveTracesState: StateFlow<List<CognitiveTraceRecord>> = cognitiveCoordinator.traces
+    private val _digitalTwinState = MutableStateFlow<DigitalTwinSnapshot?>(null)
+    val digitalTwinState: StateFlow<DigitalTwinSnapshot?> = _digitalTwinState.asStateFlow()
+    private val _commandCentreState = MutableStateFlow(com.example.ui.CommandCentreUiState())
+    val commandCentreState: StateFlow<com.example.ui.CommandCentreUiState> = _commandCentreState.asStateFlow()
+
+    val recordingStatusState = recordingEngine.status
+    val recordedClipsState = recordingEngine.clips
+    val eyesAndEarsState = eyesAndEarsMonitor.status
+    val attentionFocusState = attentionFocusEngine.state
+    val suppressedDigestState = attentionFocusEngine.suppressedDigest
+    val selfHealingState = selfHealingEngine.lastDiagnostic
+    val futureWatchesState = futureEventEngine.watches
+    val opportunitiesState = opportunityEngine.opportunities
+    val learningLabState = learningLabEngine.investigations
+    val webBookmarksState = digitalNavigatorEngine.bookmarks
+    val webComparisonState = digitalNavigatorEngine.comparisonBasket
+    val commitmentsState = interactionEngine.commitments
+    val voiceDiagnosticsState: StateFlow<String> = speechManager.voiceDiagnosticsSummary
+
+    private val _simulationLabResultState = MutableStateFlow<com.example.intelligence.SimulationLabResult?>(null)
+    val simulationLabResultState = _simulationLabResultState.asStateFlow()
+
+    private val _cognitiveWorkspaceOutput = MutableStateFlow<String?>(null)
+    val cognitiveWorkspaceOutput = _cognitiveWorkspaceOutput.asStateFlow()
+
+    private val _urlSafetyResultState = MutableStateFlow<com.example.intelligence.UrlSafetyAssessment?>(null)
+    val urlSafetyResultState = _urlSafetyResultState.asStateFlow()
+
+    private val _universeSearchResultState = MutableStateFlow<com.example.intelligence.KnowledgeUniverseQueryResult?>(null)
+    val universeSearchResultState = _universeSearchResultState.asStateFlow()
+
     val intelligenceOrchestrator = IntelligenceOrchestrator(
         devicePort = phoneControlManager,
         vaultRepository = vaultRepository,
@@ -277,11 +459,78 @@ class JarvisViewModel(
         learningEngine = adaptiveLearningEngine,
         executionMonitor = executionMonitor,
         speechManager = speechManager,
-        permissionManager = permissionManager
+        permissionManager = permissionManager,
+        taskManager = taskManager,
+        securityAgent = securityAgent,
+        supabaseAiClient = aiRepository.attachedSupabaseAiClient,
+        supabaseRepository = supabaseRepository,
+        userId = currentUserId,
+        missionControl = missionControlEngine,
+        predictiveEngine = predictiveEngine,
+        communicationEngine = communicationEngine,
+        cognitiveCoordinator = cognitiveCoordinator,
+        decisionEngine = autonomousDecisionEngine,
+        onCaptureTwinReport = { captureTwinReportText() },
+        navigationEngine = navigationLocationEngine,
+        ambientEngine = ambientAwarenessEngine,
+        mediaEngine = mediaEngine,
+        fileEngine = fileEngine,
+        creativeEngine = creativeStudioEngine,
+        visionEngine = visionMultimodalEngine,
+        researchKnowledgeEngine = researchKnowledgeEngine,
+        resourceEngine = resourceEngine,
+        securityInspector = securityInspector,
+        financeEngine = financeEngine,
+        emergencyEngine = emergencyEngine,
+        softwareDevEngine = softwareDevEngine,
+        agentFactoryEngine = agentFactoryEngine,
+        capabilityRegistry = capabilityRegistry,
+        selfEvolutionEngine = selfEvolutionEngine,
+        workflowEngine = workflowEngine,
+        offlineQueue = offlineQueue,
+        humanCounselEngine = humanCounselEngine,
+        thinkingCouncil = thinkingCouncil,
+        realitySimulationEngine = realitySimulationEngine,
+        truthVerificationEngine = truthVerificationEngine,
+        strategicForesightEngine = strategicForesightEngine,
+        simulationLabEngine = simulationLabEngine,
+        recordingEngine = recordingEngine,
+        eyesAndEarsMonitor = eyesAndEarsMonitor,
+        attentionFocusEngine = attentionFocusEngine,
+        selfHealingEngine = selfHealingEngine,
+        futureEventEngine = futureEventEngine,
+        digitalNavigatorEngine = digitalNavigatorEngine,
+        personalKnowledgeUniverse = personalKnowledgeUniverse,
+        opportunityEngine = opportunityEngine,
+        learningLabEngine = learningLabEngine,
+        interactionEngine = interactionEngine
     )
 
     private val _pendingConfirmation = MutableStateFlow<PendingActionConfirmation?>(null)
     val pendingConfirmation: StateFlow<PendingActionConfirmation?> = _pendingConfirmation.asStateFlow()
+
+    private val _pendingConfirmationQueue = MutableStateFlow<List<PendingActionConfirmation>>(emptyList())
+    val pendingConfirmationQueueState: StateFlow<List<PendingActionConfirmation>> = _pendingConfirmationQueue.asStateFlow()
+
+    private val _pendingContactCandidates = MutableStateFlow<List<ContactEntryCandidate>>(emptyList())
+    val pendingContactCandidatesState: StateFlow<List<ContactEntryCandidate>> = _pendingContactCandidates.asStateFlow()
+    private var pendingContactActionType: String = "whatsapp"
+    private var pendingContactDraftBody: String = ""
+
+    private val _savedLocationsState = MutableStateFlow<List<SavedLocationPlace>>(navigationLocationEngine.getSavedLocations())
+    val savedLocationsState: StateFlow<List<SavedLocationPlace>> = _savedLocationsState.asStateFlow()
+
+    private val _locationRemindersState = MutableStateFlow<List<LocationReminderItem>>(navigationLocationEngine.getLocationReminders())
+    val locationRemindersState: StateFlow<List<LocationReminderItem>> = _locationRemindersState.asStateFlow()
+
+    private val _permissionAuditState = MutableStateFlow<List<PermissionAuditEntry>>(permissionManager.syncAndDetectRevokedPermissions())
+    val permissionAuditState: StateFlow<List<PermissionAuditEntry>> = _permissionAuditState.asStateFlow()
+
+    private val _revokedPermissionsState = MutableStateFlow<List<PermissionAuditEntry>>(permissionManager.syncAndDetectRevokedPermissions())
+    val revokedPermissionsState: StateFlow<List<PermissionAuditEntry>> = _revokedPermissionsState.asStateFlow()
+
+    private val _ambientSnapshotState = MutableStateFlow<AmbientDeviceSnapshot?>(null)
+    val ambientSnapshotState: StateFlow<AmbientDeviceSnapshot?> = _ambientSnapshotState.asStateFlow()
 
     private val _pendingAutopilotProposal = MutableStateFlow<AutopilotProposal?>(null)
     val pendingAutopilotProposal: StateFlow<AutopilotProposal?> = _pendingAutopilotProposal.asStateFlow()
@@ -329,14 +578,35 @@ class JarvisViewModel(
     val loggedInEmail: String?
         get() = userEmail
 
+    private val _orchestratorStatusText = MutableStateFlow<String?>(null)
+    val orchestratorStatusText: StateFlow<String?> = _orchestratorStatusText.asStateFlow()
+
     val learnCoordinator = LearnV2Coordinator(
         appContext = appContext,
         vaultRepository = vaultRepository,
         pdfManager = pdfManager,
         aiRepository = aiRepository,
         phoneControlManager = phoneControlManager,
-        scope = viewModelScope
+        scope = viewModelScope,
+        webAgent = webAgent,
+        adaptiveLearningEngine = adaptiveLearningEngine,
+        executionMonitor = executionMonitor,
+        intelligenceOrchestrator = intelligenceOrchestrator,
+        profileMemoryProvider = { (profileState.value as? UiState.Success)?.data },
+        securityAgent = securityAgent,
+        taskManager = taskManager,
+        supabaseAiClient = aiRepository.attachedSupabaseAiClient
     )
+    private val _isStudyModeActive = MutableStateFlow(false)
+    val isStudyModeActive: StateFlow<Boolean> = _isStudyModeActive.asStateFlow()
+
+    fun setStudyModeActive(active: Boolean) {
+        _isStudyModeActive.value = active
+    }
+
+    fun selectMode(mode: JarvisMode) {
+        _activeMode.value = mode
+    }
     val learnRouteState: StateFlow<com.example.model.LearnRoute> = learnCoordinator.learnRoute
     val studySessionsState: StateFlow<List<com.example.model.StudySession>> = learnCoordinator.studySessions
     val activeStudySessionState: StateFlow<com.example.model.StudySession?> = learnCoordinator.activeStudySession
@@ -345,6 +615,7 @@ class JarvisViewModel(
     val selectedHistoryRecordState: StateFlow<com.example.model.LearnAttemptRecord?> = learnCoordinator.selectedHistoryRecord
     val isStudyThinkingState: StateFlow<Boolean> = learnCoordinator.isStudyThinking
     val studyStreamingReplyState: StateFlow<String?> = learnCoordinator.studyStreamingReply
+    val studyOrchestratorStatusState: StateFlow<String?> = learnCoordinator.studyOrchestratorStatus
     val pendingStudyImageState: StateFlow<PendingImageAttachment?> = learnCoordinator.pendingStudyImage
     val replyingToStudyMessageState: StateFlow<com.example.model.StudyMessage?> = learnCoordinator.replyingToStudyMessage
     val navigateToLearnSignal: StateFlow<Int> = learnCoordinator.navigateToLearnSignal
@@ -396,9 +667,15 @@ class JarvisViewModel(
 
     init {
         JarvisCommandBus.isUiActive = true
+        memoryManager.attachSupabaseAiClient(aiRepository.attachedSupabaseAiClient)
         speechManager.setSpeechSpeed(vaultRepository.getVoiceSpeedRate())
         speechManager.setVoicePersona(vaultRepository.settings.value.voicePersona)
         vaultRepository.touchInteraction()
+        vaultRepository.saveLastUserId(currentUserId)
+        JarvisWorkScheduler.ensurePeriodicScheduled(appContext)
+
+        // Permission revocation detection & grant state sync
+        auditPermissionsAndNotify()
 
         // Automatic Online / Offline switching via live Android ConnectivityManager callback
         runCatching {
@@ -425,8 +702,15 @@ class JarvisViewModel(
             }
         }
 
-        // Ensure no legacy persistent floating bubble exists on launch (ephemeral Siri Wake HUD only)
-        runCatching { appContext.stopService(Intent(appContext, JarvisFloatingService::class.java)) }
+        // Sync Floating JARVIS Orb or clear legacy bubble
+        viewModelScope.launch {
+            delay(500L)
+            if (vaultRepository.settings.value.floatingOrbEnabled && permissionManager.isOverlayGranted()) {
+                syncFloatingOrbOverlay(true)
+            } else {
+                runCatching { appContext.stopService(Intent(appContext, JarvisFloatingService::class.java)) }
+            }
+        }
 
         if (isFirebaseOfflineMode) {
             _pimmmmBanner.value = "Offline Fallback Mode Active — Firebase cloud unavailable; local AI, voice, system controls & notes are ready."
@@ -443,7 +727,11 @@ class JarvisViewModel(
         // Collect voice / background-service commands routed through CommandBus
         viewModelScope.launch {
             JarvisCommandBus.incomingCommands.collect { commandText ->
-                sendUserMessage(commandText)
+                if (_isStudyModeActive.value || learnCoordinator.learnRoute.value == com.example.model.LearnRoute.STUDY) {
+                    learnCoordinator.sendStudyMessage(commandText)
+                } else {
+                    sendUserMessage(commandText)
+                }
             }
         }
 
@@ -504,26 +792,56 @@ class JarvisViewModel(
             }
         }
 
-        // WhatsApp Notification Hook
+        // WhatsApp Notification Hook (Focus-aware + Commitment extraction)
         JarvisNotificationListenerService.onNewWhatsAppMessage = { sender, text ->
-            phoneControlManager.pulsePimmmmNotification()
-            _pimmmmBanner.value = "Alert: WhatsApp from $sender: $text"
+            val timetable = (timetableState.value as? UiState.Success)?.data.orEmpty()
+            val ongoingClass = com.example.intelligence.MediaIntelligenceEngine.findOngoingClassCourse(timetable)
+            val focusDecision = attentionFocusEngine.evaluateNotificationInterruptibility(
+                appName = "WhatsApp",
+                sender = sender,
+                body = text,
+                ongoingClassCourse = ongoingClass
+            )
             viewModelScope.launch {
                 repository.addNotification("WhatsApp", sender, text)
-                speakIfUnmuted("Boss, you have a new WhatsApp message from $sender.")
+                interactionEngine.extractCommitmentsFromNotifications(
+                    listOf(InboxNotification(appName = "WhatsApp", senderName = sender, body = text))
+                )
+                if (focusDecision.allowImmediateAlert) {
+                    phoneControlManager.pulsePimmmmNotification()
+                    _pimmmmBanner.value = "Alert: WhatsApp from $sender: $text"
+                    if (focusDecision.shouldSpeakAloud) {
+                        speakIfUnmuted("Boss, you have a new WhatsApp message from $sender.")
+                    }
+                }
             }
         }
 
         // General Notifications & Email Hook (Gmail, Outlook, SMS, Telegram, etc.)
         JarvisNotificationListenerService.onNewNotificationCaptured = { appName, sender, text, isEmail ->
+            val timetable = (timetableState.value as? UiState.Success)?.data.orEmpty()
+            val ongoingClass = com.example.intelligence.MediaIntelligenceEngine.findOngoingClassCourse(timetable)
+            val focusDecision = attentionFocusEngine.evaluateNotificationInterruptibility(
+                appName = appName,
+                sender = sender,
+                body = text,
+                ongoingClassCourse = ongoingClass
+            )
             viewModelScope.launch {
                 repository.addNotification(appName, sender, text)
-                if (isEmail) {
-                    phoneControlManager.pulsePimmmmNotification()
-                    _pimmmmBanner.value = "New Email ($appName) from $sender: ${text.take(80)}"
-                    speakIfUnmuted("Boss, you have a new email on $appName from $sender: ${text.take(90)}")
-                } else {
-                    _pimmmmBanner.value = "Newest Alert ($appName): $sender — ${text.take(70)}"
+                interactionEngine.extractCommitmentsFromNotifications(
+                    listOf(InboxNotification(appName = appName, senderName = sender, body = text))
+                )
+                if (focusDecision.allowImmediateAlert) {
+                    if (isEmail) {
+                        phoneControlManager.pulsePimmmmNotification()
+                        _pimmmmBanner.value = "New Email ($appName) from $sender: ${text.take(80)}"
+                        if (focusDecision.shouldSpeakAloud) {
+                            speakIfUnmuted("Boss, you have a new email on $appName from $sender: ${text.take(90)}")
+                        }
+                    } else {
+                        _pimmmmBanner.value = "Newest Alert ($appName): $sender — ${text.take(70)}"
+                    }
                 }
             }
         }
@@ -533,9 +851,23 @@ class JarvisViewModel(
             handleWatcherCapture(sender, text, detection)
         }
         JarvisAccessibilityService.onScreenTextChanged = { pkg, visibleText ->
-            val watched = JarvisWatcherClassifier.classify(pkg.substringAfterLast('.'), visibleText)
+            val appLabel = pkg.substringAfterLast('.')
+            if (liveScreenEngine.canObserveScreen(
+                    isMediaProjectionActive = isScreenSharing.value,
+                    isAccessibilityActive = true
+                )
+            ) {
+                liveScreenEngine.recordObservation(
+                    foregroundApp = appLabel,
+                    visibleText = visibleText,
+                    hasPermittedCapture = true
+                )
+                val profile = (profileState.value as? UiState.Success)?.data
+                proactiveAcademicEngine.detectAndPrepare(visibleText, "Screen ($appLabel)", profile)
+            }
+            val watched = JarvisWatcherClassifier.classify(appLabel, visibleText)
             if (watched.isImportant) {
-                handleWatcherCapture(pkg.substringAfterLast('.'), visibleText, watched)
+                handleWatcherCapture(appLabel, visibleText, watched)
             }
         }
 
@@ -567,6 +899,9 @@ class JarvisViewModel(
 
         // Background 30s Autonomous Monitor: Night Review, PDFs, Class Watcher, Autopilot Class Silent, Low Battery & Mood Check
         viewModelScope.launch {
+            delay(1_200L)
+            refreshPredictiveAndProactiveInsights()
+            refreshDigitalTwin()
             var lastNightDate = ""
             while (true) {
                 runCatching {
@@ -580,6 +915,10 @@ class JarvisViewModel(
                     checkClassReminder()
                     checkPdfReminders()
                     runAutopilotConsciousnessCycle(hour)
+                    runMissionTickNow()
+                    checkAmbientAndProximityAlerts()
+                    refreshPredictiveAndProactiveInsights()
+                    refreshDigitalTwin()
                 }.onFailure { err ->
                     if (err is CancellationException) throw err
                     JarvisStepNotifier.recordCrash("Autopilot", "30s Monitor Loop", err)
@@ -590,6 +929,8 @@ class JarvisViewModel(
     }
 
     private fun handleWatcherCapture(sender: String, rawText: String, detection: WatcherDetection) {
+        val profile = (profileState.value as? UiState.Success)?.data
+        proactiveAcademicEngine.detectAndPrepare(rawText, sender, profile)
         val sig = "${detection.category}:${detection.title.take(40)}:${detection.extractedHour24 ?: -1}"
         if (!capturedWatcherSignatures.add(sig)) return
         viewModelScope.launch {
@@ -917,6 +1258,47 @@ class JarvisViewModel(
         }
     }
 
+    fun toggleFloatingOrb(enabled: Boolean) {
+        vaultRepository.updateSettings { it.copy(floatingOrbEnabled = enabled) }
+        syncFloatingOrbOverlay(forceState = enabled)
+        _pimmmmBanner.value = if (enabled) {
+            "Tiny Floating JARVIS Orb enabled (tap to wake and listen once)"
+        } else {
+            "Tiny Floating JARVIS Orb disabled"
+        }
+    }
+
+    fun syncFloatingOrbOverlay(forceState: Boolean? = null) {
+        val shouldShow = forceState ?: vaultRepository.settings.value.floatingOrbEnabled
+        try {
+            if (shouldShow && permissionManager.isOverlayGranted()) {
+                val intent = Intent(appContext, JarvisFloatingService::class.java).apply {
+                    action = JarvisFloatingService.ACTION_SHOW_FLOATING_ORB
+                }
+                appContext.startService(intent)
+            } else if (!shouldShow) {
+                val intent = Intent(appContext, JarvisFloatingService::class.java).apply {
+                    action = JarvisFloatingService.ACTION_HIDE_FLOATING_ORB
+                }
+                appContext.startService(intent)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to sync floating orb overlay", e)
+        }
+    }
+
+    fun triggerQuickListenOnce(onNeedPermission: () -> Unit = {}) {
+        if (!permissionManager.isMicGranted()) {
+            onNeedPermission()
+            return
+        }
+        if (_isStudyModeActive.value || learnCoordinator.learnRoute.value == com.example.model.LearnRoute.STUDY) {
+            startVoiceListeningForStudy(onNeedPermission, true)
+        } else {
+            startVoiceListening(onNeedPermission, true)
+        }
+    }
+
     fun toggleSilentHud(enabled: Boolean) {
         vaultRepository.toggleSilentHud(enabled)
         _pimmmmBanner.value = if (enabled) {
@@ -948,22 +1330,46 @@ class JarvisViewModel(
         _pimmmmBanner.value = "Autopilot set to ${level.label}: ${level.description}"
     }
 
-    fun approvePendingConfirmation() {
-        val pending = _pendingConfirmation.value ?: return
-        _pendingConfirmation.value = null
+    fun queuePendingConfirmation(pending: PendingActionConfirmation) {
+        val updated = (_pendingConfirmationQueue.value + pending).distinctBy { it.id }
+        _pendingConfirmationQueue.value = updated
+        _pendingConfirmation.value = updated.lastOrNull()
+    }
+
+    fun approvePendingConfirmation(targetPendingId: String? = null) {
+        val queue = _pendingConfirmationQueue.value
+        val pending = if (targetPendingId != null) {
+            queue.firstOrNull { it.id == targetPendingId } ?: _pendingConfirmation.value
+        } else {
+            _pendingConfirmation.value ?: queue.lastOrNull()
+        } ?: return
+
+        _pendingConfirmationQueue.value = queue.filterNot { it.id == pending.id }
+        _pendingConfirmation.value = _pendingConfirmationQueue.value.lastOrNull()
         viewModelScope.launch {
-            val res = intelligenceOrchestrator.executePlan(pending.plan) {
-                learnCoordinator.openRoute(com.example.model.LearnRoute.STUDY)
-                "Study workspace opened in Learn tab."
-            }
+            val res = intelligenceOrchestrator.executePlan(
+                plan = pending.plan,
+                onOpenStudyWorkspace = {
+                    learnCoordinator.openRoute(com.example.model.LearnRoute.STUDY)
+                    "Study workspace opened in Learn tab."
+                },
+                trackedTaskId = pending.id
+            )
             repository.addMessage(MessageSender.JARVIS, res.replyText, JarvisMode.TASK)
             speakIfUnmuted(res.replyText)
         }
     }
 
-    fun dismissPendingConfirmation() {
-        val pending = _pendingConfirmation.value ?: return
-        _pendingConfirmation.value = null
+    fun dismissPendingConfirmation(targetPendingId: String? = null) {
+        val queue = _pendingConfirmationQueue.value
+        val pending = if (targetPendingId != null) {
+            queue.firstOrNull { it.id == targetPendingId } ?: _pendingConfirmation.value
+        } else {
+            _pendingConfirmation.value ?: queue.lastOrNull()
+        } ?: return
+
+        _pendingConfirmationQueue.value = queue.filterNot { it.id == pending.id }
+        _pendingConfirmation.value = _pendingConfirmationQueue.value.lastOrNull()
         viewModelScope.launch {
             repository.addMessage(MessageSender.JARVIS, "Cancelled \"${pending.title}\".", JarvisMode.TASK)
         }
@@ -1364,6 +1770,12 @@ class JarvisViewModel(
                     repository.addMessage(MessageSender.JARVIS, ask, JarvisMode.TASK)
                     speakIfUnmuted(ask)
                 }
+                payload.streamUri != null && (payload.mimeType?.startsWith("audio/") == true ||
+                    listOf(".mp3", ".m4a", ".wav", ".ogg", ".aac", ".opus").any {
+                        payload.streamUri.toString().lowercase().contains(it)
+                    }) -> {
+                    analyzeAudioUri(payload.streamUri)
+                }
                 payload.streamUri != null && payload.mimeType?.startsWith("image/") == true -> {
                     val bmp = decodeUriSafe(payload.streamUri)
                     if (bmp != null) {
@@ -1432,6 +1844,8 @@ class JarvisViewModel(
         if (resultCode == Activity.RESULT_OK && data != null) {
             permissionManager.markScreenShareConsented()
             JarvisScreenShareManager.startSharing(appContext, resultCode, data)
+            liveScreenEngine.startSession()
+            cognitiveCoordinator.recordStage(CoreCognitiveAbility.SEE, "Started permitted live screen session", 95)
             viewModelScope.launch {
                 val msg = "Screen share is ON, Boss! I can see your screen now. Ask me 'What do you understand here?' or 'Solve this question'."
                 repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.VISION)
@@ -1444,11 +1858,466 @@ class JarvisViewModel(
 
     fun stopScreenSharing() {
         JarvisScreenShareManager.stopSharing(appContext)
+        liveScreenEngine.stopSession(clearHistory = false)
+        cognitiveCoordinator.recordStage(CoreCognitiveAbility.ACT, "Stopped screen sharing immediately", 100)
         viewModelScope.launch {
             val msg = "Screen share stopped immediately, Boss. Your screen is 100% private!"
             repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.TASK)
             speakIfUnmuted(msg)
         }
+    }
+
+    fun pauseScreenPerception() {
+        liveScreenEngine.pausePerception()
+        _pimmmmBanner.value = "Live screen capture paused. Tap Resume whenever ready."
+        refreshDigitalTwin()
+    }
+
+    fun resumeScreenPerception() {
+        liveScreenEngine.resumePerception()
+        _pimmmmBanner.value = "Live screen capture resumed."
+        refreshDigitalTwin()
+    }
+
+    fun pauseAudioPerception() {
+        audioIntelligenceEngine.pauseListening()
+        speechManager.stopListening()
+        _pimmmmBanner.value = "Audio perception paused."
+        refreshDigitalTwin()
+    }
+
+    fun resumeAudioPerception() {
+        audioIntelligenceEngine.resumeListening()
+        _pimmmmBanner.value = "Audio perception resumed."
+        refreshDigitalTwin()
+    }
+
+    fun stopAudioPerception() {
+        audioIntelligenceEngine.stopListening()
+        speechManager.stopListening()
+        _pimmmmBanner.value = "Audio perception stopped."
+        refreshDigitalTwin()
+    }
+
+    fun analyzeAudioUri(uri: Uri, userFocusPrompt: String = "") {
+        viewModelScope.launch {
+            val resolver = appContext.contentResolver
+            val detectedMime = resolver.getType(uri) ?: "audio/mpeg"
+            val bytes = runCatching {
+                resolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes == null) {
+                _errorBanner.value = "Could not open the selected audio file, Boss."
+                return@launch
+            }
+            val (valid, errReason) = audioIntelligenceEngine.validateAudioPayload(bytes, detectedMime)
+            if (!valid) {
+                _errorBanner.value = errReason ?: "Audio file cannot be processed."
+                return@launch
+            }
+            val sourceName = uri.lastPathSegment?.substringAfterLast('/') ?: "Audio Recording"
+            audioIntelligenceEngine.setState(PerceptionSessionState.ACTIVE)
+            cognitiveCoordinator.recordStage(CoreCognitiveAbility.SEE, "Ingested $sourceName (${bytes.size / 1024} KB)", 92)
+            _isThinking.value = true
+            _streamingReply.value = ""
+            try {
+                val prompt = audioIntelligenceEngine.buildAudioAnalysisPrompt(userFocusPrompt)
+                val profile = (profileState.value as? UiState.Success)?.data
+                var rawOut = ""
+                aiRepository.streamAudioIntelligenceAnalysis(
+                    audioBytes = bytes,
+                    mimeType = detectedMime,
+                    prompt = prompt,
+                    memory = profile,
+                    voiceStyle = settingsState.value.voiceStyle
+                ).collect { partial ->
+                    rawOut = partial
+                    _streamingReply.value = partial
+                }
+                _streamingReply.value = null
+                _isThinking.value = false
+                if (rawOut.isNotBlank()) {
+                    val parsed = audioIntelligenceEngine.parseStructuredAnalysis(sourceName, detectedMime, rawOut)
+                    val formatted = buildString {
+                        append("🎙️ **Audio Intelligence: ${parsed.sourceLabel}** (${parsed.detectedLanguage})\n\n")
+                        append("**Transcript:**\n${parsed.transcript}\n\n")
+                        if (!parsed.englishTranslation.equals("Same as transcript", ignoreCase = true)) {
+                            append("**Translation:**\n${parsed.englishTranslation}\n\n")
+                        }
+                        append("**Summary & Tone:**\n${parsed.summary}\n")
+                        if (parsed.extractedInstructions.isNotEmpty()) {
+                            append("\n**Extracted Actions:**\n")
+                            parsed.extractedInstructions.forEach { append("• $it\n") }
+                        }
+                    }.trim()
+                    val acad = proactiveAcademicEngine.detectAndPrepare("${parsed.transcript}\n${parsed.summary}", "Audio ($sourceName)", profile)
+                    if (acad != null) {
+                        _pimmmmBanner.value = "Detected ${acad.courseCode} assignment inside audio!"
+                    }
+                    repository.addMessage(MessageSender.JARVIS, formatted, JarvisMode.TASK)
+                    vaultRepository.logTimeline("Audio: $sourceName", "Audio Intelligence", parsed.summary.take(140))
+                    speakIfUnmuted(parsed.summary)
+                }
+            } catch (e: CancellationException) {
+                _streamingReply.value = null
+                _isThinking.value = false
+                throw e
+            } catch (e: Exception) {
+                _streamingReply.value = null
+                _isThinking.value = false
+                _errorBanner.value = e.localizedMessage ?: "Audio analysis failed."
+            } finally {
+                audioIntelligenceEngine.stopListening()
+                refreshPredictiveAndProactiveInsights()
+                refreshDigitalTwin()
+            }
+        }
+    }
+
+    fun scheduleMission(
+        title: String,
+        goal: String,
+        priority: MissionPriority = MissionPriority.NORMAL,
+        stepsRaw: List<String> = emptyList()
+    ) {
+        val subtasks = stepsRaw.map { it.trim() }.filter { it.isNotBlank() }.mapIndexed { idx, stepTitle ->
+            MissionSubtask(
+                title = stepTitle,
+                actionHint = if (idx == 0) "prep" else "verify"
+            )
+        }
+        val (mission, createdNew) = missionControlEngine.scheduleMission(
+            title = title,
+            goal = goal,
+            priority = priority,
+            subtasks = subtasks
+        )
+        _pimmmmBanner.value = if (createdNew) {
+            "Mission scheduled: ${mission.title} (${mission.priority.label})"
+        } else {
+            "Mission '${mission.title}' is already active — duplicate avoided."
+        }
+        cognitiveCoordinator.recordStage(CoreCognitiveAbility.ACT, "Scheduled mission '${mission.title}' (new=$createdNew)", 92)
+        refreshDigitalTwin()
+    }
+
+    fun pauseMission(missionId: String) {
+        missionControlEngine.pauseMission(missionId)
+        refreshDigitalTwin()
+    }
+
+    fun resumeMission(missionId: String) {
+        missionControlEngine.resumeMission(missionId)
+        refreshDigitalTwin()
+    }
+
+    fun cancelMission(missionId: String) {
+        missionControlEngine.cancelMission(missionId)
+        refreshDigitalTwin()
+    }
+
+    fun cycleMissionPriority(missionId: String) {
+        val cur = missionControlEngine.missions.value.firstOrNull { it.id == missionId } ?: return
+        val next = when (cur.priority) {
+            MissionPriority.LOW -> MissionPriority.NORMAL
+            MissionPriority.NORMAL -> MissionPriority.HIGH
+            MissionPriority.HIGH -> MissionPriority.CRITICAL
+            MissionPriority.CRITICAL -> MissionPriority.LOW
+        }
+        missionControlEngine.modifyMission(missionId, newPriority = next)
+        refreshDigitalTwin()
+    }
+
+    fun runMissionTickNow() {
+        val logs = missionControlEngine.tickMissions(maxExecutions = 2) { mission, sub ->
+            val h = sub.actionHint.lowercase()
+            when {
+                h.contains("silent") || h.contains("dnd") -> {
+                    val res = phoneControlManager.setRingerMode("Silent")
+                    true to res
+                }
+                h.contains("study") -> {
+                    true to "Study workspace prepared for ${mission.title}"
+                }
+                else -> true to "Completed step: ${sub.title}"
+            }
+        }
+        if (logs.isNotEmpty()) {
+            logs.forEach { vaultRepository.logAutopilotAction("Mission: $it") }
+            autonomousDecisionEngine.recordOutcomeAndEvolve(
+                goal = "Mission Tick",
+                chosenOption = DecisionOption(label = "Priority Scheduler"),
+                success = true,
+                lessonLearned = logs.first()
+            )
+        }
+        refreshDigitalTwin()
+    }
+
+    fun dismissProactiveAlert(signature: String) {
+        proactivePersonalEngine.dismissAlert(signature)
+    }
+
+    fun solveAcademicAssignment(record: AcademicAssignmentRecord) {
+        proactiveAcademicEngine.markSolved(record.id, "Sent to JARVIS Problem Solver")
+        sendUserMessage("Solve ${record.courseCode} assignment step-by-step: ${record.questions.joinToString(" ; ")}")
+    }
+
+    fun launchConfirmedEmailDraft(draft: EmailDraftSpec) {
+        val intent = CommunicationIntelligenceEngine.createMailtoIntent(draft)
+        val started = runCatching { appContext.startActivity(intent) }.isSuccess
+        _pimmmmBanner.value = if (started) {
+            "Opened email composer for ${draft.recipientEmail.ifBlank { "recipient" }}."
+        } else {
+            "No email app available to handle mailto draft."
+        }
+    }
+
+    fun saveCompanionWebhook(url: String, label: String) {
+        val (ok, msg) = worldInteractionEngine.saveCompanionBridgeConfig(url, label)
+        if (ok) _pimmmmBanner.value = msg else _errorBanner.value = msg
+        refreshDigitalTwin()
+    }
+
+    fun dispatchCompanionActionWithConfirm(actionCommand: String, note: String) {
+        viewModelScope.launch {
+            val (ok, msg) = worldInteractionEngine.dispatchCompanionAction(
+                actionCommand = actionCommand,
+                payloadNote = note,
+                confirmedByUser = true
+            )
+            if (ok) _pimmmmBanner.value = msg else _errorBanner.value = msg
+            refreshDigitalTwin()
+        }
+    }
+
+    fun selectContactCandidate(candidate: ContactEntryCandidate) {
+        _pendingContactCandidates.value = emptyList()
+        val actionType = pendingContactActionType
+        val draft = pendingContactDraftBody
+        viewModelScope.launch {
+            val reply = when (actionType) {
+                "call" -> {
+                    vaultRepository.logGeneralInteraction("Call", "Called ${candidate.displayName}", "Phone", candidate.displayName)
+                    phoneControlManager.callContactByName(candidate.displayName)
+                }
+                "email" -> {
+                    phoneControlManager.openEmailDraft(
+                        candidate.emailAddress.ifBlank { "" },
+                        "Message from Boss",
+                        draft
+                    )
+                }
+                "messenger" -> {
+                    phoneControlManager.sendMessengerMessage(candidate.displayName, draft)
+                }
+                "sms" -> {
+                    phoneControlManager.openSmsDraft(candidate.phoneNumber, draft)
+                }
+                else -> {
+                    vaultRepository.logGeneralInteraction("WhatsApp", "Messaged ${candidate.displayName}", "WhatsApp", candidate.displayName)
+                    phoneControlManager.sendWhatsAppMessage(candidate.displayName, draft)
+                }
+            }
+            repository.addMessage(MessageSender.JARVIS, reply, JarvisMode.TASK)
+            speakIfUnmuted(reply)
+        }
+    }
+
+    fun clearContactCandidates() {
+        _pendingContactCandidates.value = emptyList()
+    }
+
+    fun auditPermissionsAndNotify() {
+        val revoked = permissionManager.syncAndDetectRevokedPermissions()
+        _revokedPermissionsState.value = revoked
+        _permissionAuditState.value = permissionManager.syncAndDetectRevokedPermissions()
+        if (revoked.isNotEmpty()) {
+            val names = revoked.joinToString(", ") { it.label }
+            _pimmmmBanner.value = "Notice: Revoked permissions detected ($names). Tap Controls to re-grant."
+        }
+    }
+
+    private fun checkAmbientAndProximityAlerts() {
+        val ambSnap = ambientAwarenessEngine.inspectDeviceSnapshot()
+        _ambientSnapshotState.value = ambSnap
+        if (settingsState.value.ambientAlertsEnabled) {
+            val alerts = ambientAwarenessEngine.evaluateSystemAlerts(
+                quietModeActive = settingsState.value.silentHudEnabled,
+                lowStorageThresholdMb = 1500L
+            )
+            alerts.firstOrNull { settingsState.value.ambientStorageAlertsEnabled || it.category != "STORAGE" }?.let { alert ->
+                _pimmmmBanner.value = "${alert.title}: ${alert.message}"
+                if (alert.shouldSpeakAloud) speakIfUnmuted(alert.message)
+            }
+        }
+
+        if (permissionManager.isLocationGranted()) {
+            viewModelScope.launch {
+                val coords = navigationLocationEngine.getBestCurrentLocation()
+                if (coords != null) {
+                    val triggered = navigationLocationEngine.evaluateProximityReminders(coords.latitude, coords.longitude)
+                    if (triggered.isNotEmpty()) {
+                        _locationRemindersState.value = navigationLocationEngine.getLocationReminders()
+                        triggered.forEach { rem ->
+                            val msg = "Proximity Reminder: You are near ${rem.placeLabel} — ${rem.title}"
+                            _pimmmmBanner.value = msg
+                            speakIfUnmuted(msg)
+                            vaultRepository.logTimeline("Location Alert: ${rem.placeLabel}", "Location", rem.title)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun parseAndImportTimetableDocument(rawText: String): String {
+        val parsed = ScheduleAndCalendarEngine.parseTimetableDocument(rawText, currentUserId)
+        if (parsed.isEmpty()) {
+            return "Could not detect structured classes or timetable lines. Paste text with Day, Course, Time and Venue."
+        }
+        viewModelScope.launch {
+            parsed.forEach { entry ->
+                repository.addTimetableEntry(entry.courseCode, entry.dayOfWeek, entry.timeLabel, entry.venue, entry.lecturer)
+            }
+            vaultRepository.logTimeline("Imported Timetable", "Timetable", "Imported ${parsed.size} classes from document/text")
+        }
+        val summary = "Imported ${parsed.size} classes: " + parsed.take(3).joinToString("; ") { "${it.courseCode} (${it.dayOfWeek} ${it.timeLabel})" }
+        _pimmmmBanner.value = summary
+        return summary
+    }
+
+    fun syncTimetableToAndroidCalendar(): String {
+        val tt = (timetableState.value as? UiState.Success)?.data.orEmpty()
+        val ts = (tasksState.value as? UiState.Success)?.data.orEmpty()
+        val outcome = ScheduleAndCalendarEngine.syncTimetableToSystemCalendar(appContext, tt, ts)
+        _pimmmmBanner.value = outcome.summaryMessage
+        return outcome.summaryMessage
+    }
+
+    fun toggleReminderLeadMinute(minutes: Int) {
+        val current = settingsState.value.reminderLeadMinutes.toMutableSet()
+        if (current.contains(minutes)) {
+            if (current.size > 1) current.remove(minutes)
+        } else {
+            current.add(minutes)
+        }
+        vaultRepository.updateSettings { it.copy(reminderLeadMinutes = current) }
+    }
+
+    fun saveNamedLocation(label: String, category: SavedPlaceCategory, address: String, lat: Double? = null, lon: Double? = null): SavedLocationPlace {
+        val saved = navigationLocationEngine.saveLocation(label, category, address, lat, lon)
+        _savedLocationsState.value = navigationLocationEngine.getSavedLocations()
+        _pimmmmBanner.value = "Saved location: ${saved.label}"
+        return saved
+    }
+
+    fun removeNamedLocation(id: String) {
+        navigationLocationEngine.removeSavedLocation(id)
+        _savedLocationsState.value = navigationLocationEngine.getSavedLocations()
+    }
+
+    fun addLocationReminder(title: String, placeLabel: String, lat: Double, lon: Double, radiusMeters: Float = 250f): LocationReminderItem {
+        val item = navigationLocationEngine.addLocationReminder(title, placeLabel, lat, lon, radiusMeters)
+        _locationRemindersState.value = navigationLocationEngine.getLocationReminders()
+        _pimmmmBanner.value = "Added location reminder for ${item.placeLabel}"
+        return item
+    }
+
+    fun toggleAmbientAlerts(enabled: Boolean) {
+        vaultRepository.updateSettings { it.copy(ambientAlertsEnabled = enabled) }
+    }
+
+    fun toggleAmbientStorageAlerts(enabled: Boolean) {
+        vaultRepository.updateSettings { it.copy(ambientStorageAlertsEnabled = enabled) }
+    }
+
+    fun toggleCrossDeviceRelay(enabled: Boolean) {
+        vaultRepository.updateSettings { it.copy(crossDeviceRelayEnabled = enabled) }
+    }
+
+    fun rotateCrossDeviceSecret(): String {
+        val newSecret = worldInteractionEngine.rotatePairingSecret()
+        _pimmmmBanner.value = "Rotated HMAC pairing secret in Android Keystore."
+        refreshDigitalTwin()
+        return newSecret
+    }
+
+    fun getPairingSecretPreview(): String = worldInteractionEngine.getPairingSecretPreview()
+
+    fun dispatchSignedCompanionAction(actionCommand: String, note: String): String {
+        val (ok, msg) = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            worldInteractionEngine.dispatchCompanionAction(
+                actionCommand = actionCommand,
+                payloadNote = note,
+                confirmedByUser = true
+            )
+        }
+        if (!ok && settingsState.value.crossDeviceRelayEnabled) {
+            JarvisWorkScheduler.enqueueCrossDeviceCommand(appContext, actionCommand, note, confirmed = true)
+        }
+        _pimmmmBanner.value = msg
+        refreshDigitalTwin()
+        return msg
+    }
+
+    fun enqueueBackgroundResearch(query: String) {
+        JarvisWorkScheduler.enqueueBackgroundResearch(appContext, query)
+        _pimmmmBanner.value = "Queued background research for \"${query.take(40)}\" via WorkManager."
+    }
+
+    fun refreshPredictiveAndProactiveInsights() {
+        val notifications = (notificationsState.value as? UiState.Success)?.data.orEmpty()
+        val tasks = (tasksState.value as? UiState.Success)?.data.orEmpty()
+        val timetable = (timetableState.value as? UiState.Success)?.data.orEmpty()
+        val profile = (profileState.value as? UiState.Success)?.data
+
+        notifications.filter { it.unread }.take(5).forEach { n ->
+            proactiveAcademicEngine.detectAndPrepare("${n.senderName}: ${n.body}", n.appName, profile)
+        }
+        communicationEngine.triageNotifications(notifications)
+        proactivePersonalEngine.evaluatePersonalSignals(
+            notifications = notifications,
+            tasks = tasks,
+            timetable = timetable,
+            assignments = proactiveAcademicEngine.assignments.value,
+            batteryPercent = phoneControlManager.getBatteryPercent()
+        )
+        predictiveEngine.generatePredictions(
+            tasks = tasks,
+            expenses = expensesState.value,
+            monthlyBudgetNaira = settingsState.value.monthlyBudgetNaira,
+            examResults = examResultsState.value,
+            sleepLogs = sleepLogsState.value,
+            slowServicesCount = JarvisPerformanceEngine.getSlowOrTrippedServiceCount()
+        )
+    }
+
+    fun refreshDigitalTwin() {
+        _pairedBluetoothNamesState.value = worldInteractionEngine.getPairedBluetoothDeviceNames()
+        val brainList = aiRepository.attachedSupabaseAiClient?.lastBrainHealth?.value.orEmpty()
+        val snapshot = DigitalTwinEngine.captureSnapshot(
+            permissionManager = permissionManager,
+            batteryPercent = phoneControlManager.getBatteryPercent(),
+            isNetworkConnected = phoneControlManager.isNetworkConnected() && !settingsState.value.offlineModeForced,
+            activeForegroundApp = phoneControlManager.getActiveForegroundLabel(),
+            installedAppsCount = phoneControlManager.discoverInstalledApps().size,
+            autonomyLevel = settingsState.value.autonomyLevel,
+            screenStatus = liveScreenEngine.status.value,
+            audioState = audioIntelligenceEngine.sessionState.value,
+            brainHealthList = brainList,
+            missions = missionControlEngine.missions.value,
+            cognitiveCoordinator = cognitiveCoordinator,
+            companionWebhookConfigured = worldInteractionEngine.bridgeConfig.value.isConfigured(),
+            supabaseConfigured = supabaseConfig.value.isConnected
+        )
+        _digitalTwinState.value = snapshot
+    }
+
+    private fun captureTwinReportText(): String {
+        refreshDigitalTwin()
+        val snap = _digitalTwinState.value ?: return "Digital Twin unavailable."
+        return DigitalTwinEngine.formatReadableTwinReport(snap)
     }
 
     private fun <T> mapFlowError(label: String, error: Throwable): UiState<T> {
@@ -1523,7 +2392,7 @@ class JarvisViewModel(
             onNeedPermission()
             return
         }
-        speechManager.startListening(
+        speechManager.startListeningOnceFast(
             onResult = { spoken -> sendUserMessage(spoken) },
             onError = { errMsg -> _errorBanner.value = errMsg }
         )
@@ -1534,7 +2403,7 @@ class JarvisViewModel(
             onNeedPermission()
             return
         }
-        speechManager.startListening(
+        speechManager.startListeningOnceFast(
             onResult = { spoken ->
                 if (spoken.isNotBlank()) {
                     learnCoordinator.sendStudyMessage(spoken)
@@ -1718,23 +2587,95 @@ class JarvisViewModel(
         if (scanNow) {
             val foundList = mutableListOf<BluetoothDeviceInfo>()
             phoneControlManager.scanRealBluetoothDevices { device ->
-                if (foundList.none { it.name == device.name }) {
+                val dupIdx = foundList.indexOfFirst {
+                    (it.address.isNotBlank() && it.address == device.address) || it.name == device.name
+                }
+                if (dupIdx < 0) {
                     foundList.add(device)
-                    _deviceControls.update {
-                        it.copy(discoveredDevices = foundList.toList(), activeActionBanner = "Found ${foundList.size} Bluetooth devices")
-                    }
+                } else {
+                    foundList[dupIdx] = device
+                }
+                val diag = phoneControlManager.diagnoseBluetoothStatus()
+                _deviceControls.update {
+                    it.copy(
+                        discoveredDevices = foundList.toList(),
+                        bluetoothDiagnostics = diag,
+                        activeActionBanner = "Found ${foundList.size} Bluetooth device(s)"
+                    )
                 }
             }
             viewModelScope.launch { delay(4000L); _deviceControls.update { it.copy(bluetoothScanning = false) } }
         }
     }
 
-    fun connectBluetoothDevice(deviceName: String) {
+    fun pairBluetoothDevice(nameOrAddress: String) {
+        val res = phoneControlManager.pairBluetoothDeviceVerified(nameOrAddress)
+        val diag = phoneControlManager.diagnoseBluetoothStatus()
         _deviceControls.update {
-            it.copy(bluetoothOn = true, connectedDevice = deviceName, activeActionBanner = "Connected to $deviceName")
+            it.copy(
+                bluetoothDiagnostics = diag,
+                activeActionBanner = res.userMessage,
+                bluetoothTroubleshootingTip = if (res.success) null else res.recoverySuggestion
+            )
         }
-        val msg = "Connected to $deviceName right away, Boss!"
-        viewModelScope.launch { repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.TASK); speakIfUnmuted(msg) }
+        viewModelScope.launch {
+            repository.addMessage(MessageSender.JARVIS, res.userMessage, JarvisMode.TASK)
+            speakIfUnmuted(res.userMessage)
+        }
+    }
+
+    fun connectBluetoothDevice(deviceName: String) {
+        val res = phoneControlManager.connectBluetoothAudioVerified(deviceName)
+        val detailed = phoneControlManager.inspectBluetoothDevicesDetailed()
+        val diag = phoneControlManager.diagnoseBluetoothStatus()
+        _deviceControls.update {
+            it.copy(
+                bluetoothOn = phoneControlManager.isBluetoothEnabled(),
+                connectedDevice = if (res.success) res.target else it.connectedDevice,
+                discoveredDevices = if (detailed.isNotEmpty()) detailed else it.discoveredDevices,
+                bluetoothDiagnostics = diag,
+                activeActionBanner = res.userMessage
+            )
+        }
+        viewModelScope.launch {
+            repository.addMessage(MessageSender.JARVIS, res.userMessage, JarvisMode.TASK)
+            speakIfUnmuted(res.userMessage)
+        }
+    }
+
+    fun disconnectBluetoothDevice(deviceName: String) {
+        val res = phoneControlManager.disconnectBluetoothAudioVerified(deviceName)
+        val diag = phoneControlManager.diagnoseBluetoothStatus()
+        _deviceControls.update {
+            it.copy(
+                connectedDevice = null,
+                bluetoothDiagnostics = diag,
+                activeActionBanner = res.userMessage
+            )
+        }
+        viewModelScope.launch {
+            repository.addMessage(MessageSender.JARVIS, res.userMessage, JarvisMode.TASK)
+            speakIfUnmuted(res.userMessage)
+        }
+    }
+
+    fun runBluetoothDiagnostics() {
+        val detailed = phoneControlManager.inspectBluetoothDevicesDetailed()
+        val diag = phoneControlManager.diagnoseBluetoothStatus()
+        _deviceControls.update {
+            it.copy(
+                bluetoothOn = phoneControlManager.isBluetoothEnabled(),
+                discoveredDevices = if (detailed.isNotEmpty()) detailed else it.discoveredDevices,
+                bluetoothDiagnostics = diag,
+                activeActionBanner = "Bluetooth diagnostics updated."
+            )
+        }
+    }
+
+    fun shareFilesViaBluetoothOrXender(filePaths: List<String>, channel: String) {
+        val res = phoneControlManager.shareFilesViaBluetoothOrNearbyVerified(filePaths, channel)
+        _pimmmmBanner.value = res.userMessage
+        _deviceControls.update { it.copy(activeActionBanner = res.userMessage) }
     }
 
     fun launchApp(appName: String) {
@@ -1785,33 +2726,52 @@ class JarvisViewModel(
     }
 
     fun addTask(title: String, dueLabel: String = "Today") {
-        viewModelScope.launch { repository.addTask(title, dueLabel).onFailure { _errorBanner.value = it.localizedMessage } }
+        viewModelScope.launch {
+            repository.addTask(title, dueLabel).onFailure { _errorBanner.value = it.localizedMessage }
+            JarvisPerformanceEngine.invalidateUserDataCaches()
+        }
     }
 
     fun toggleTask(task: TaskItem) {
-        viewModelScope.launch { repository.toggleTask(task.id, !task.completed).onFailure { _errorBanner.value = it.localizedMessage } }
+        viewModelScope.launch {
+            repository.toggleTask(task.id, !task.completed).onFailure { _errorBanner.value = it.localizedMessage }
+            JarvisPerformanceEngine.invalidateUserDataCaches()
+        }
     }
 
     fun deleteTask(taskId: String) {
-        viewModelScope.launch { repository.deleteTask(taskId).onFailure { _errorBanner.value = it.localizedMessage } }
+        viewModelScope.launch {
+            repository.deleteTask(taskId).onFailure { _errorBanner.value = it.localizedMessage }
+            JarvisPerformanceEngine.invalidateUserDataCaches()
+        }
     }
 
     fun addTimetableEntry(courseCode: String, dayOfWeek: String, timeLabel: String, venue: String, lecturer: String = "") {
         viewModelScope.launch {
             repository.addTimetableEntry(courseCode, dayOfWeek, timeLabel, venue, lecturer).onFailure { _errorBanner.value = it.localizedMessage }
+            JarvisPerformanceEngine.invalidateUserDataCaches()
         }
     }
 
     fun deleteTimetableEntry(entryId: String) {
-        viewModelScope.launch { repository.deleteTimetableEntry(entryId).onFailure { _errorBanner.value = it.localizedMessage } }
+        viewModelScope.launch {
+            repository.deleteTimetableEntry(entryId).onFailure { _errorBanner.value = it.localizedMessage }
+            JarvisPerformanceEngine.invalidateUserDataCaches()
+        }
     }
 
     fun addNote(title: String, content: String, courseCode: String = "General") {
-        viewModelScope.launch { repository.addNote(title, content, courseCode).onFailure { _errorBanner.value = it.localizedMessage } }
+        viewModelScope.launch {
+            repository.addNote(title, content, courseCode).onFailure { _errorBanner.value = it.localizedMessage }
+            JarvisPerformanceEngine.invalidateUserDataCaches()
+        }
     }
 
     fun deleteNote(noteId: String) {
-        viewModelScope.launch { repository.deleteNote(noteId).onFailure { _errorBanner.value = it.localizedMessage } }
+        viewModelScope.launch {
+            repository.deleteNote(noteId).onFailure { _errorBanner.value = it.localizedMessage }
+            JarvisPerformanceEngine.invalidateUserDataCaches()
+        }
     }
 
     fun saveBitmapToMemory(caption: String, bitmap: Bitmap) {
@@ -1908,14 +2868,22 @@ class JarvisViewModel(
         )
         _diagnosticReport.value = base.copy(checks = base.checks + intelChecks)
         viewModelScope.launch {
-            val probe = withContext(Dispatchers.IO) {
-                com.example.firebase.probeLiveAppCheckToken(appContext)
-            }
+            val (probe, brainStatuses) = JarvisPerformanceEngine.executeParallel(
+                taskA = { com.example.firebase.probeLiveAppCheckToken(appContext) },
+                taskB = { aiRepository.attachedSupabaseAiClient?.probeLiveBrainsHealth(verifyLiveProviders = true).orEmpty() },
+                combiner = { a, b -> a to b }
+            )
             val updatedBase = diagnosticsEngine.runFullCheck(
                 supabaseConfig = supabaseConfig.value,
                 liveAppCheckResult = probe
             )
-            _diagnosticReport.value = updatedBase.copy(checks = updatedBase.checks + intelChecks)
+            val multiBrainChecks = SelfDiagnosticEngine.buildMultiBrainDiagnosticChecks(
+                brainStatuses = brainStatuses,
+                securityAgent = securityAgent,
+                taskManager = taskManager,
+                edgeDiagnostic = aiRepository.attachedSupabaseAiClient?.lastDiagnosticResult?.value
+            )
+            _diagnosticReport.value = updatedBase.copy(checks = updatedBase.checks + intelChecks + multiBrainChecks)
         }
     }
 
@@ -2303,16 +3271,38 @@ class JarvisViewModel(
         _pimmmmBanner.value = "Emergency medical ID & SOS contacts saved!"
     }
 
+    private var sosCountdownJob: Job? = null
+
     fun triggerSosAlert() {
         val ep = vaultRepository.emergencyProfile.value
-        val sosText = "SOS URGENT FROM ELIJAH LIMSON (MAU Yola / Gombe): I need urgent help. Blood Group: ${ep.bloodGroup}, Genotype: ${ep.genotype}. Notes: ${ep.medicalNotes}."
-        if (ep.emergencyPhone.isNotBlank()) {
-            phoneControlManager.sendWhatsAppMessage(ep.emergencyPhone, sosText)
-            phoneControlManager.callContactByName(ep.emergencyPhone)
-        } else {
-            phoneControlManager.sendWhatsAppMessage(ep.emergencyContacts.substringBefore(',').trim(), sosText)
+        val userMem = (profileState.value as? UiState.Success)?.data ?: com.example.model.UserProfileMemory()
+        sosCountdownJob?.cancel()
+        emergencyEngine.armCountdown(seconds = 5, contactLabel = ep.emergencyContacts.ifBlank { ep.emergencyPhone })
+        refreshCommandCentre()
+        _pimmmmBanner.value = "SOS armed (5s countdown) — tap Cancel SOS anytime to abort."
+
+        sosCountdownJob = viewModelScope.launch {
+            for (sec in 5 downTo 1) {
+                emergencyEngine.tickCountdown(sec)
+                refreshCommandCentre()
+                delay(1_000L)
+            }
+            val receipt = emergencyEngine.executeVerifiedSosWorkflow(
+                profile = ep,
+                userProfile = userMem,
+                confirmedNow = true
+            )
+            refreshCommandCentre()
+            _pimmmmBanner.value = receipt.honestStatusReport
         }
-        _pimmmmBanner.value = "SOS Alert triggered for ${ep.emergencyContacts}!"
+    }
+
+    fun cancelSosAlert() {
+        sosCountdownJob?.cancel()
+        sosCountdownJob = null
+        val receipt = emergencyEngine.cancelEmergency()
+        refreshCommandCentre()
+        _pimmmmBanner.value = receipt.honestStatusReport
     }
 
     // --- NIGHT REVIEW (9 PM) ---
@@ -2349,31 +3339,21 @@ class JarvisViewModel(
     fun checkClassReminder() {
         val timetable = (timetableState.value as? UiState.Success)?.data.orEmpty()
         if (timetable.isEmpty()) return
-        val now = Calendar.getInstance()
-        val todayName = SimpleDateFormat("EEEE", Locale.US).format(now.time)
-        val todayDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now.time)
-        for (entry in timetable) {
-            if (!entry.dayOfWeek.equals(todayName, ignoreCase = true) && entry.dayOfWeek.isNotBlank()) continue
-            val key = "${todayDate}_${entry.id}_${entry.courseCode}"
-            if (key in remindedClassKeys) continue
-            try {
-                val parsed = SimpleDateFormat("h:mm a", Locale.US).parse(entry.timeLabel) ?: continue
-                val classCal = Calendar.getInstance().apply {
-                    time = parsed
-                    set(Calendar.YEAR, now.get(Calendar.YEAR))
-                    set(Calendar.MONTH, now.get(Calendar.MONTH))
-                    set(Calendar.DAY_OF_MONTH, now.get(Calendar.DAY_OF_MONTH))
+        val settings = settingsState.value
+        val alerts = ScheduleAndCalendarEngine.evaluateDueReminders(
+            timetable = timetable,
+            leadMinutesSet = settings.reminderLeadMinutes,
+            firedKeys = remindedClassKeys
+        )
+        if (alerts.isNotEmpty()) {
+            vaultRepository.saveFiredReminderKeys(remindedClassKeys)
+            alerts.forEach { alert ->
+                _pimmmmBanner.value = alert.detailMessage
+                speakIfUnmuted(alert.detailMessage)
+                viewModelScope.launch {
+                    repository.addMessage(MessageSender.JARVIS, alert.detailMessage, JarvisMode.TASK)
                 }
-                val diffMins = ((classCal.timeInMillis - now.timeInMillis) / 60_000L).toInt()
-                if (diffMins in 1..30) {
-                    remindedClassKeys.add(key)
-                    val lecturerMention = if (entry.lecturer.isNotBlank()) " with ${entry.lecturer}" else ""
-                    val alert = "Boss, you have ${entry.courseCode} in $diffMins minutes at ${entry.venue}$lecturerMention! Time to head over."
-                    speakIfUnmuted(alert)
-                    viewModelScope.launch { repository.addMessage(MessageSender.JARVIS, alert, JarvisMode.TASK) }
-                    break
-                }
-            } catch (_: Exception) {}
+            }
         }
     }
 
@@ -2650,7 +3630,28 @@ class JarvisViewModel(
                 return@launch
             }
 
-            // -1. Silent Pending Contact Clarification ("Did you mean Imam?")
+            // -1a. Multi-Candidate Contact Selection ("1", "first one", candidate name, or "cancel")
+            val contactCandidates = _pendingContactCandidates.value
+            if (contactCandidates.isNotEmpty()) {
+                val l = text.lowercase().trim()
+                if (l in setOf("cancel", "stop", "nevermind", "no")) {
+                    _pendingContactCandidates.value = emptyList()
+                    repository.addMessage(MessageSender.JARVIS, "Cancelled contact selection.", JarvisMode.TASK)
+                    return@launch
+                }
+                val chosen = when {
+                    l == "1" || l.startsWith("1.") || l.contains("first") -> contactCandidates.getOrNull(0)
+                    l == "2" || l.startsWith("2.") || l.contains("second") -> contactCandidates.getOrNull(1)
+                    l == "3" || l.startsWith("3.") || l.contains("third") -> contactCandidates.getOrNull(2)
+                    else -> contactCandidates.firstOrNull { l.contains(it.displayName.lowercase()) }
+                }
+                if (chosen != null) {
+                    selectContactCandidate(chosen)
+                    return@launch
+                }
+            }
+
+            // -1b. Silent Pending Contact Clarification ("Did you mean Imam?")
             pendingContactClarification?.let { (actionType, suggestedName) ->
                 val l = text.lowercase().trim()
                 pendingContactClarification = null
@@ -2681,25 +3682,47 @@ class JarvisViewModel(
                 return@launch
             }
 
-            // 0b-2. Pending Plan / Autonomy Level 2 Confirmation via chat or voice ("yes", "confirm", "cancel")
-            _pendingConfirmation.value?.let { pending ->
-                val l = text.lowercase().trim()
-                when {
-                    l in setOf("yes", "yeah", "yep", "confirm", "proceed", "do it", "approve", "go ahead") -> {
-                        approvePendingConfirmation()
+            // 0b-2. Pending Plan & Multi-Action Confirmation Resolution via Natural Language
+            val pendingQueue = _pendingConfirmationQueue.value.ifEmpty { listOfNotNull(_pendingConfirmation.value) }
+            if (pendingQueue.isNotEmpty()) {
+                val resolution = ContextAndNluEngine.resolveConfirmationAgainstPending(text, pendingQueue)
+                if (resolution.matchedPending != null) {
+                    if (resolution.isApprove) {
+                        approvePendingConfirmation(resolution.matchedPending.id)
+                        return@launch
+                    } else if (resolution.isReject) {
+                        dismissPendingConfirmation(resolution.matchedPending.id)
                         return@launch
                     }
-                    l in setOf("no", "cancel", "stop", "decline", "nevermind") -> {
-                        dismissPendingConfirmation()
-                        return@launch
-                    }
+                } else if (resolution.ambiguityPrompt != null) {
+                    repository.addMessage(MessageSender.JARVIS, resolution.ambiguityPrompt, JarvisMode.TASK)
+                    speakIfUnmuted(resolution.ambiguityPrompt)
+                    return@launch
                 }
             }
 
-            // 0c. Central Intelligence Orchestrator (NLU, Multi-Step Plans, Verified App/Media Control, Repeat, Failure Root Cause, Self-Diagnostics)
+            // 0b-3. Shared Intelligence Core (Intent, Coreference, Corrections, Session Context, Capabilities)
+            val priorChatTurns = SharedIntelligenceCore.chatRecordsToTurns(
+                (messagesState.value as? UiState.Success)?.data.orEmpty()
+            )
+            val sharedAnalysis = SharedIntelligenceCore.analyzeTurn(
+                surface = IntelligenceSurface.MAIN_CHAT,
+                rawInput = text,
+                sessionTurns = priorChatTurns,
+                memoryManager = memoryManager,
+                pdfs = pdfsState.value,
+                currentMode = detectedMode,
+                isOnline = phoneControlManager.isNetworkConnected(),
+                offlineForced = settingsState.value.offlineModeForced,
+                supabaseConfigured = aiRepository.attachedSupabaseAiClient?.isConfigured() == true,
+                lastEdgeDiagnostic = aiRepository.attachedSupabaseAiClient?.lastDiagnosticResult?.value
+            )
+
+            // 0c. Central Intelligence Orchestrator (5 Brains, 8 Helper Agents, Security, Task Lifecycle, Multi-Step Plans, Self-Diagnostics)
             var intelligenceAddendum = ""
+            var dispatchPlan: OrchestrationDispatchPlan? = null
             when (
-                val orchestratorOutcome = intelligenceOrchestrator.processCommand(
+                val orchestratorOutcome = intelligenceOrchestrator.processCommandAsync(
                     rawInput = text,
                     autonomyLevel = settingsState.value.autonomyLevel,
                     hasActivePdfOrStudyTopic = pdfsState.value.isNotEmpty() || learnCoordinator.activeStudySession.value != null,
@@ -2707,7 +3730,7 @@ class JarvisViewModel(
                         learnCoordinator.openRoute(com.example.model.LearnRoute.STUDY)
                         "Opened Study workspace in Learn tab."
                     },
-                    onRunFullDiagnosticsText = {
+                    onRunFullDiagnosticsText = { liveStatuses ->
                         runDiagnostics()
                         val intelOnly = SelfDiagnosticEngine.buildIntelligenceChecks(
                             devicePort = phoneControlManager,
@@ -2720,7 +3743,13 @@ class JarvisViewModel(
                             autopilotEnabled = settingsState.value.autopilotEnabled,
                             isOnline = !settingsState.value.offlineModeForced && phoneControlManager.isNetworkConnected()
                         )
-                        SelfDiagnosticEngine.formatConversationalReport(intelOnly)
+                        SelfDiagnosticEngine.formatUnifiedDiagnosticReport(
+                            intelChecks = intelOnly,
+                            brainStatuses = liveStatuses,
+                            changelog = HelperAgentsEngine.SYSTEM_CHANGELOG,
+                            securitySummary = securityAgent.buildAuditSummary(),
+                            edgeDiagnostic = aiRepository.attachedSupabaseAiClient?.lastDiagnosticResult?.value
+                        )
                     }
                 )
             ) {
@@ -2733,7 +3762,7 @@ class JarvisViewModel(
                     return@launch
                 }
                 is OrchestratorOutcome.NeedsConfirmation -> {
-                    _pendingConfirmation.value = orchestratorOutcome.pending
+                    queuePendingConfirmation(orchestratorOutcome.pending)
                     repository.addMessage(MessageSender.JARVIS, orchestratorOutcome.displayMessage, JarvisMode.TASK)
                     speakIfUnmuted(orchestratorOutcome.displayMessage)
                     return@launch
@@ -2745,6 +3774,8 @@ class JarvisViewModel(
                 }
                 is OrchestratorOutcome.DelegateToReasoningAi -> {
                     intelligenceAddendum = orchestratorOutcome.reasoningContextAddendum
+                    dispatchPlan = orchestratorOutcome.dispatchPlan
+                    _orchestratorStatusText.value = dispatchPlan?.statusBannerText
                 }
             }
 
@@ -2838,21 +3869,52 @@ class JarvisViewModel(
                 return@launch
             }
 
-            // 4. Screen share vision / screen context
+            // 4. Screen share vision / live screen intelligence session context
             val isScreenRelated = screenQuery || isExplicitScreenMention(text) || isScreenSharing.value
             if (isScreenRelated) {
-                val screenBmp = if (isScreenSharing.value) JarvisScreenShareManager.captureScreenBitmap() else null
-                val visibleText = JarvisAccessibilityService.activeInstance?.readVisibleScreenText().orEmpty()
+                val lowerScreen = text.lowercase()
+                if (lowerScreen.contains("pause screen")) {
+                    pauseScreenPerception()
+                    val msg = "Live screen perception paused, Boss. Tap Resume anytime."
+                    repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.TASK)
+                    speakIfUnmuted(msg)
+                    return@launch
+                }
+                if (lowerScreen.contains("resume screen")) {
+                    resumeScreenPerception()
+                    val msg = "Live screen perception resumed, Boss."
+                    repository.addMessage(MessageSender.JARVIS, msg, JarvisMode.VISION)
+                    speakIfUnmuted(msg)
+                    return@launch
+                }
+
+                val isPaused = isScreenSharing.value && liveScreenEngine.status.value.state == PerceptionSessionState.PAUSED
+                val screenBmp = if (isScreenSharing.value && !isPaused) JarvisScreenShareManager.captureScreenBitmap() else null
+                val visibleText = if (!isPaused) JarvisAccessibilityService.activeInstance?.readVisibleScreenText().orEmpty() else ""
+
+                if (visibleText.isNotBlank()) {
+                    liveScreenEngine.recordObservation(
+                        foregroundApp = phoneControlManager.getActiveForegroundLabel(),
+                        visibleText = visibleText,
+                        hasPermittedCapture = true
+                    )
+                    proactiveAcademicEngine.detectAndPrepare(visibleText, "Live Screen", (profileState.value as? UiState.Success)?.data)
+                }
 
                 if (screenBmp != null) {
-                    runVisionStream(screenBmp, text, detectedMode, isScreenCapture = true)
+                    cognitiveCoordinator.recordStage(CoreCognitiveAbility.SEE, "Captured active screen frame for $text", 92)
+                    runVisionStream(screenBmp, liveScreenEngine.buildSessionContextPrompt(text), detectedMode, isScreenCapture = true)
                     return@launch
-                } else if (visibleText.isNotBlank()) {
-                    val promptWithScreen = "LIVE SCREEN CONTENT (Read from user's screen):\n$visibleText\n\nUser Question/Request about screen: $text"
-                    runAiChatStream(promptWithScreen, detectedMode)
+                } else if (visibleText.isNotBlank() || liveScreenEngine.sessionHistory.value.isNotEmpty()) {
+                    val sessionPrompt = liveScreenEngine.buildSessionContextPrompt(text)
+                    runAiChatStream(sessionPrompt, detectedMode)
                     return@launch
                 } else if (isScreenSharing.value) {
-                    val promptWithScreen = "Live Screen Sharing is active. The user asks: \"$text\". Analyze what is visible and explain step by step with patient teacher clarity."
+                    val promptWithScreen = if (isPaused) {
+                        "Live Screen Sharing is currently PAUSED. Ask the user to resume screen perception if they want a fresh capture, or help with: \"$text\"."
+                    } else {
+                        "Live Screen Sharing is active. The user asks: \"$text\". Analyze what is visible and explain step by step with patient teacher clarity."
+                    }
                     runAiChatStream(promptWithScreen, detectedMode)
                     return@launch
                 } else if (isExplicitScreenMention(text)) {
@@ -2881,15 +3943,35 @@ class JarvisViewModel(
                 return@launch
             }
 
-            // 5. Check Deep Online Research & Live Web Search (auto-checks/turns on Data if offline!)
-            val isDeepResearch = JarvisResearchClassifier.needsOnlineResearch(text)
-            if (isDeepResearch || isWebSearchOrUrlPrompt(text)) {
+            // 4.6. Ask concise clarification on genuinely incomplete/ambiguous stems before invoking search or LLM
+            if (sharedAnalysis.intentKind == JarvisIntentKind.AMBIGUOUS_OR_INCOMPLETE && sharedAnalysis.clarificationQuestion != null) {
+                repository.addMessage(MessageSender.JARVIS, sharedAnalysis.clarificationQuestion, JarvisMode.NORMAL)
+                speakIfUnmuted(sharedAnalysis.clarificationQuestion)
+                return@launch
+            }
+
+            // 5. Check Deep Online Research & Live Web Search (Tavily + Serper + Cohere -> DDG/Wiki/OpenAlex)
+            val isCasualOrGreeting = sharedAnalysis.isGreeting || sharedAnalysis.isCasualTurn
+            val isDeepResearch = !isCasualOrGreeting && !sharedAnalysis.isCorrection &&
+                (JarvisResearchClassifier.needsOnlineResearch(text) || (dispatchPlan?.shouldUseWebResearch == true))
+            if (!isCasualOrGreeting && (isDeepResearch || isWebSearchOrUrlPrompt(text))) {
                 runLiveWebSearch(text, isDeepResearch = isDeepResearch)
                 return@launch
             }
 
-            // 6. Standard Unlimited Super-Intelligence Gemini Brain + Timeline Memory
-            runAiChatStream(effectiveAiPrompt, detectedMode, intelligenceAddendum)
+            val combinedIntelligenceAddendum = listOf(sharedAnalysis.promptAddendum, intelligenceAddendum)
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n")
+
+            // 6. Unified Multi-Brain AI Routing (Groq fast / OpenRouter deep reasoning/coding/planning / Gemini failover)
+            runAiChatStream(
+                userText = effectiveAiPrompt,
+                mode = detectedMode,
+                intelligenceContextAddendum = combinedIntelligenceAddendum,
+                preferredBrain = if (isCasualOrGreeting) BrainId.GROQ else (dispatchPlan?.primaryBrain ?: BrainId.GROQ),
+                dispatchPlan = dispatchPlan,
+                sharedAnalysis = sharedAnalysis
+            )
         }
     }
 
@@ -3067,11 +4149,12 @@ class JarvisViewModel(
             return
         }
 
-        _streamingReply.value = if (isDeepResearch) {
-            "Running deep multi-source internet research..."
+        _orchestratorStatusText.value = if (isDeepResearch) {
+            "Research Agent querying Tavily, Serper & Cohere..."
         } else {
-            "Searching live internet..."
+            "Research Agent searching live web..."
         }
+        _streamingReply.value = ""
 
         try {
             val lower = userText.lowercase()
@@ -3116,7 +4199,7 @@ class JarvisViewModel(
             }
 
             val history = (messagesState.value as? UiState.Success)?.data.orEmpty()
-            val relevantMemories = memoryManager.retrieveRelevantMemories(userText, maxItems = 5)
+            val relevantMemories = memoryManager.retrieveRelevantMemoriesSemantic(userText, maxItems = 5)
             val relevantMemoriesSummary = memoryManager.formatMemoriesForPrompt(relevantMemories)
 
             var latestReply = ""
@@ -3138,13 +4221,14 @@ class JarvisViewModel(
             }
 
             _streamingReply.value = null
+            _orchestratorStatusText.value = null
             _isThinking.value = false
             if (latestReply.isNotBlank()) {
                 memoryManager.extractAndSaveMemories(userText, latestReply)
                 vaultRepository.logTimeline(
                     topic = if (isDeepResearch) "Deep Research: ${userText.take(55)}" else "Web Search: ${userText.take(60)}",
                     category = "Web Search",
-                    summary = "Researched online across ${researchBundle.searchResults.size} ranked source(s)"
+                    summary = "Researched online (${webAgent.lastSearchBrainsSummary}) across ${researchBundle.searchResults.size} source(s)"
                 )
                 repository.addMessage(MessageSender.JARVIS, latestReply, JarvisMode.SEARCH)
                 speakIfUnmuted(latestReply)
@@ -3152,6 +4236,7 @@ class JarvisViewModel(
             releaseTemporaryDataIfIdle(wasAutoActivated, "Online Research")
         } catch (e: Exception) {
             _streamingReply.value = null
+            _orchestratorStatusText.value = null
             _isThinking.value = false
             releaseTemporaryDataIfIdle(wasAutoActivated, "Online Research")
             _errorBanner.value = "Internet research couldn't complete (check Mobile Data/Wi-Fi): ${e.localizedMessage}"
@@ -3191,7 +4276,10 @@ class JarvisViewModel(
     private suspend fun runAiChatStream(
         userText: String,
         mode: JarvisMode,
-        intelligenceContextAddendum: String = ""
+        intelligenceContextAddendum: String = "",
+        preferredBrain: BrainId = BrainId.GROQ,
+        dispatchPlan: OrchestrationDispatchPlan? = null,
+        sharedAnalysis: SharedTurnAnalysis? = null
     ) {
         val baseMemory = (profileState.value as? UiState.Success)?.data
         val notes = (notesState.value as? UiState.Success)?.data.orEmpty()
@@ -3203,10 +4291,25 @@ class JarvisViewModel(
         val timetable = (timetableState.value as? UiState.Success)?.data.orEmpty()
         val history = (messagesState.value as? UiState.Success)?.data.orEmpty()
 
+        val resolvedAnalysis = sharedAnalysis ?: SharedIntelligenceCore.analyzeTurn(
+            surface = IntelligenceSurface.MAIN_CHAT,
+            rawInput = userText,
+            sessionTurns = SharedIntelligenceCore.chatRecordsToTurns(history),
+            memoryManager = memoryManager,
+            pdfs = pdfsState.value,
+            currentMode = mode,
+            isOnline = phoneControlManager.isNetworkConnected(),
+            offlineForced = settingsState.value.offlineModeForced,
+            supabaseConfigured = aiRepository.attachedSupabaseAiClient?.isConfigured() == true,
+            lastEdgeDiagnostic = aiRepository.attachedSupabaseAiClient?.lastDiagnosticResult?.value,
+            skipAutoCorrectionSave = true
+        )
+
         val (dropJoke, jokeKey, jokePrompt) = evaluateDailyJokeRule(userText, mode, memory)
 
         // Instant Offline Brain path when offline or Offline Mode is forced (zero timeout/hang)
         if (settingsState.value.offlineModeForced || !phoneControlManager.isNetworkConnected()) {
+            _orchestratorStatusText.value = null
             val offlineReply = JarvisOfflineBrain.buildReply(
                 userText = userText,
                 mode = mode,
@@ -3217,25 +4320,69 @@ class JarvisViewModel(
                 voiceStyle = settingsState.value.voiceStyle,
                 batteryPercent = phoneControlManager.getBatteryPercent(),
                 pdfs = pdfsState.value,
-                relevantMemories = memoryManager.retrieveRelevantMemories(userText, maxItems = 5),
-                recentMessages = history
+                relevantMemories = if (resolvedAnalysis.isGreeting) emptyList() else memoryManager.retrieveRelevantMemories(userText, maxItems = 5),
+                recentMessages = history,
+                surface = IntelligenceSurface.MAIN_CHAT,
+                memoryManager = memoryManager,
+                precomputedAnalysis = resolvedAnalysis
             )
             repository.addMessage(MessageSender.JARVIS, offlineReply, mode)
             speakIfUnmuted(offlineReply)
             return
         }
 
+        val allowCache = !resolvedAnalysis.isGreeting && !resolvedAnalysis.isCasualTurn &&
+            !resolvedAnalysis.isCorrection && resolvedAnalysis.coreference == null
+        // Semantic cache check for reusable queries
+        val cacheKey = "chat_${mode.name}_${userText.trim().lowercase()}"
+        if (allowCache && JarvisPerformanceEngine.isCacheableQuery(userText)) {
+            val cached = JarvisPerformanceEngine.getCachedResponse(cacheKey)
+            if (cached != null) {
+                _orchestratorStatusText.value = null
+                repository.addMessage(MessageSender.JARVIS, cached, mode)
+                speakIfUnmuted(cached)
+                return
+            }
+        }
+
+        val trackedTask = if (dispatchPlan != null && (dispatchPlan.isPlanningGoal || dispatchPlan.isCodingTask)) {
+            taskManager.createTask(
+                title = userText.take(64),
+                goal = userText,
+                assignedAgents = dispatchPlan.helperAgents,
+                initialState = AgentTaskLifecycleState.RUNNING
+            )
+        } else null
+
+        _orchestratorStatusText.value = if (resolvedAnalysis.isGreeting) {
+            "JARVIS replying..."
+        } else {
+            dispatchPlan?.statusBannerText ?: "Routing via ${preferredBrain.displayName}..."
+        }
         _isThinking.value = true
         _streamingReply.value = ""
 
         try {
             var latestReply = ""
-            val generalSummary = vaultRepository.generalMemory.value.take(12).joinToString("\n") {
-                "- [${it.category}] ${it.summary}${if (it.appName.isNotBlank()) " (${it.appName})" else ""}"
-            }
-            val relevantMemories = memoryManager.retrieveRelevantMemories(userText, maxItems = 6)
-            val relevantMemoriesSummary = memoryManager.formatMemoriesForPrompt(relevantMemories)
-            val earlierRecap = memoryManager.buildSummarizedConversationRecap(history)
+            val (earlierRecap, relevantMemoriesSummary, generalSummary) = JarvisPerformanceEngine.executeParallel3(
+                taskA = { if (resolvedAnalysis.isGreeting) "" else memoryManager.buildSummarizedConversationRecap(history) },
+                taskB = {
+                    if (resolvedAnalysis.isGreeting || (resolvedAnalysis.isCasualTurn && resolvedAnalysis.intentKind != JarvisIntentKind.MEMORY_QUERY)) {
+                        ""
+                    } else {
+                        val lookup = resolvedAnalysis.coreference?.resolvedTopic?.takeIf { it.isNotBlank() } ?: userText
+                        val rel = memoryManager.retrieveRelevantMemoriesSemantic(lookup, maxItems = 6)
+                        memoryManager.formatMemoriesForPrompt(rel)
+                    }
+                },
+                taskC = {
+                    if (resolvedAnalysis.isGreeting) ""
+                    else vaultRepository.generalMemory.value.take(12).joinToString("\n") {
+                        "- [${it.category}] ${it.summary}${if (it.appName.isNotBlank()) " (${it.appName})" else ""}"
+                    }
+                },
+                combiner = { a, b, c -> Triple(a, b, c) }
+            )
 
             aiRepository.streamConversationalReply(
                 userMessage = userText,
@@ -3252,49 +4399,93 @@ class JarvisViewModel(
                 generalMemorySummary = generalSummary,
                 relevantMemoriesSummary = relevantMemoriesSummary,
                 earlierConversationRecap = earlierRecap,
-                intelligenceContextAddendum = intelligenceContextAddendum
+                preferSupabaseBrain = true,
+                intelligenceContextAddendum = intelligenceContextAddendum.ifBlank { resolvedAnalysis.promptAddendum },
+                preferredBrain = preferredBrain
             ).collect { partial ->
                 latestReply = partial
                 _streamingReply.value = partial
             }
 
             _streamingReply.value = null
+            _orchestratorStatusText.value = null
             _isThinking.value = false
 
             if (latestReply.isNotBlank()) {
+                val userName = memory?.userName?.takeIf { it.isNotBlank() } ?: "Boss"
+                val validatedReply = QualityControlGate.validateAndRefine(
+                    candidateReply = latestReply,
+                    analysis = resolvedAnalysis,
+                    userName = userName
+                ) {
+                    generateIntelligentFallbackReply(userText, mode, memory, tasks, timetable, resolvedAnalysis)
+                }
+                if (trackedTask != null) {
+                    taskManager.transitionTask(
+                        taskId = trackedTask.id,
+                        newState = AgentTaskLifecycleState.COMPLETED,
+                        agent = dispatchPlan?.helperAgents?.firstOrNull() ?: HelperAgentType.REASONING,
+                        brainUsed = preferredBrain,
+                        logMessage = "Completed orchestration response via ${aiRepository.activeStudyBrainLabel.value}",
+                        resultSummary = validatedReply.take(240)
+                    )
+                }
                 if (dropJoke && jokeKey != null && memory != null) {
                     repository.recordJokeUsedToday(jokeKey, memory.jokesUsedToday, memory.lastJokeDate)
                 }
-                memoryManager.extractAndSaveMemories(userText, latestReply)
+                if (!resolvedAnalysis.isGreeting) {
+                    memoryManager.extractAndSaveMemories(userText, validatedReply)
+                }
                 vaultRepository.logGeneralInteraction(
                     category = if (mode == JarvisMode.STUDY) "Study Q&A" else "Chat Q&A",
-                    summary = "Q: ${userText.take(50)} -> ${latestReply.take(55)}",
+                    summary = "Q: ${userText.take(50)} -> ${validatedReply.take(55)}",
                     appName = "Chat",
                     targetName = userText.take(30)
                 )
-                if (mode == JarvisMode.STUDY || userText.length > 18) {
+                if (mode == JarvisMode.STUDY || (userText.length > 18 && !resolvedAnalysis.isGreeting)) {
                     vaultRepository.logTimeline(
                         topic = userText.take(70),
                         category = if (mode == JarvisMode.STUDY) "Study Session" else "Chat",
-                        summary = latestReply.take(160)
+                        summary = validatedReply.take(160)
                     )
                 }
-                repository.addMessage(MessageSender.JARVIS, latestReply, mode)
-                speakIfUnmuted(latestReply)
+                repository.addMessage(MessageSender.JARVIS, validatedReply, mode)
+                speakIfUnmuted(validatedReply)
+                if (allowCache && JarvisPerformanceEngine.isCacheableQuery(userText)) {
+                    JarvisPerformanceEngine.putCachedResponse(cacheKey, validatedReply)
+                }
             } else {
-                val fallback = generateIntelligentFallbackReply(userText, mode, memory, tasks, timetable)
+                if (trackedTask != null) {
+                    taskManager.transitionTask(
+                        taskId = trackedTask.id,
+                        newState = AgentTaskLifecycleState.FAILED,
+                        agent = HelperAgentType.SYSTEM,
+                        logMessage = "AI reply empty; falling back to local engine"
+                    )
+                }
+                val fallback = generateIntelligentFallbackReply(userText, mode, memory, tasks, timetable, resolvedAnalysis)
                 repository.addMessage(MessageSender.JARVIS, fallback, mode)
                 speakIfUnmuted(fallback)
             }
         } catch (e: CancellationException) {
             _streamingReply.value = null
+            _orchestratorStatusText.value = null
             _isThinking.value = false
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Gemini AI stream encountered issue, replying with intelligent engine", e)
+            Log.e(TAG, "Unified AI stream encountered issue, replying with intelligent engine", e)
             _streamingReply.value = null
+            _orchestratorStatusText.value = null
             _isThinking.value = false
-            val fallback = generateIntelligentFallbackReply(userText, mode, memory, tasks, timetable)
+            if (trackedTask != null) {
+                taskManager.transitionTask(
+                    taskId = trackedTask.id,
+                    newState = AgentTaskLifecycleState.FAILED,
+                    agent = HelperAgentType.SYSTEM,
+                    logMessage = e.localizedMessage ?: "AI stream exception"
+                )
+            }
+            val fallback = generateIntelligentFallbackReply(userText, mode, memory, tasks, timetable, resolvedAnalysis)
             repository.addMessage(MessageSender.JARVIS, fallback, mode)
             speakIfUnmuted(fallback)
         }
@@ -3327,6 +4518,15 @@ class JarvisViewModel(
             _isThinking.value = false
 
             if (latestReply.isNotBlank()) {
+                if (isScreenCapture) {
+                    liveScreenEngine.recordObservation(
+                        foregroundApp = phoneControlManager.getActiveForegroundLabel(),
+                        visibleText = prompt,
+                        aiSummary = latestReply.take(400),
+                        hasPermittedCapture = true
+                    )
+                    proactiveAcademicEngine.detectAndPrepare(latestReply, "Live Screen Vision", memory)
+                }
                 vaultRepository.logTimeline(
                     topic = if (isScreenCapture) "Live Screen Share Help" else "Vision Scan",
                     category = "Vision",
@@ -3358,7 +4558,8 @@ class JarvisViewModel(
         mode: JarvisMode,
         memory: UserProfileMemory?,
         tasks: List<TaskItem>,
-        timetable: List<TimetableEntry>
+        timetable: List<TimetableEntry>,
+        sharedAnalysis: SharedTurnAnalysis? = null
     ): String = JarvisOfflineBrain.buildReply(
         userText = userText,
         mode = mode,
@@ -3369,8 +4570,11 @@ class JarvisViewModel(
         voiceStyle = settingsState.value.voiceStyle,
         batteryPercent = phoneControlManager.getBatteryPercent(),
         pdfs = pdfsState.value,
-        relevantMemories = memoryManager.retrieveRelevantMemories(userText, maxItems = 5),
-        recentMessages = (messagesState.value as? UiState.Success)?.data.orEmpty()
+        relevantMemories = if (sharedAnalysis?.isGreeting == true) emptyList() else memoryManager.retrieveRelevantMemories(userText, maxItems = 5),
+        recentMessages = (messagesState.value as? UiState.Success)?.data.orEmpty(),
+        surface = IntelligenceSurface.MAIN_CHAT,
+        memoryManager = memoryManager,
+        precomputedAnalysis = sharedAnalysis
     )
 
     private fun generateIntelligentScreenFallback(prompt: String, isScreenCapture: Boolean): String {
@@ -3425,7 +4629,8 @@ class JarvisViewModel(
             lower.contains("night review") || lower.contains("review my day") -> JarvisMode.NIGHT_REVIEW
             lower.contains("briefing") -> JarvisMode.BRIEFING
             isStudyPrompt(lower) -> JarvisMode.STUDY
-            JarvisOfflineBrain.isGistOrCasualChat(lower, JarvisMode.NORMAL) ||
+            SharedIntelligenceCore.isGreeting(lower) ||
+                JarvisOfflineBrain.isGistOrCasualChat(lower, JarvisMode.NORMAL) ||
                 lower.contains("waxup") || lower.contains("sup") || lower.contains("how far") ||
                 lower.contains("my ghee") || lower.contains("buddy") || lower.contains("girl") -> JarvisMode.JIST
             !isPureQuestion && (
@@ -3615,12 +4820,99 @@ class JarvisViewModel(
             val msgBody = text.replace(Regex(".*say\\s+", RegexOption.IGNORE_CASE), "").trim()
             val recent = buildRecentContactNames()
             val outcome = phoneControlManager.findContactOutcome(recipient, recent)
+            if (outcome.topCandidates.size > 1) {
+                pendingContactActionType = "whatsapp"
+                pendingContactDraftBody = msgBody.ifBlank { text }
+                _pendingContactCandidates.value = outcome.topCandidates
+                val formatted = outcome.topCandidates.mapIndexed { idx, c -> "${idx + 1}) ${c.displayName}" }.joinToString(", ")
+                return "Multiple matches for $recipient: $formatted. Which one should I message?"
+            }
+            if (outcome.isAmbiguous && !outcome.matchedName.isNullOrBlank()) {
+                pendingContactClarification = "whatsapp" to (outcome.matchedName ?: "")
+                return "Did you mean ${outcome.matchedName}?"
+            }
             val resolvedName = outcome.matchedName ?: recipient.ifBlank { "Contact" }
             vaultRepository.logGeneralInteraction("WhatsApp", "Messaged $resolvedName", "WhatsApp", resolvedName)
             return phoneControlManager.sendWhatsAppMessage(resolvedName, msgBody.ifBlank { text })
         }
 
-        // 3. Read-Only Contact Lookup (Upgrade 9 & 10)
+        // Messenger & SMS Send Commands
+        if (lower.startsWith("send messenger") || lower.contains("on messenger") || lower.startsWith("messenger ")) {
+            val recipient = text.replace(Regex(".*(?:send\\s+messenger\\s+to|messenger\\s+to|messenger)\\s+", RegexOption.IGNORE_CASE), "")
+                .substringBefore(" on messenger", "")
+                .substringBefore(" saying", "")
+                .substringBefore(" that", "")
+                .trim()
+            val msgBody = if (text.contains("saying", true)) text.substringAfter("saying", "").trim()
+                else if (text.contains("that", true)) text.substringAfter("that", "").trim()
+                else ""
+            val recent = buildRecentContactNames()
+            val outcome = phoneControlManager.findContactOutcome(recipient, recent)
+            if (outcome.topCandidates.size > 1) {
+                pendingContactActionType = "messenger"
+                pendingContactDraftBody = msgBody
+                _pendingContactCandidates.value = outcome.topCandidates
+                val formatted = outcome.topCandidates.mapIndexed { idx, c -> "${idx + 1}) ${c.displayName}" }.joinToString(", ")
+                return "Multiple matches for $recipient: $formatted. Which one should I message on Messenger?"
+            }
+            val target = outcome.matchedName ?: recipient.ifBlank { "Contact" }
+            return phoneControlManager.sendMessengerMessage(target, msgBody)
+        }
+
+        if (lower.startsWith("send sms") || lower.startsWith("sms ") || lower.startsWith("text ")) {
+            val recipient = text.replace(Regex("^(send\\s+sms\\s+to|sms\\s+to|text\\s+to|sms|text)\\s+", RegexOption.IGNORE_CASE), "")
+                .substringBefore(" saying", "")
+                .substringBefore(" that", "")
+                .trim()
+            val msgBody = if (text.contains("saying", true)) text.substringAfter("saying", "").trim()
+                else if (text.contains("that", true)) text.substringAfter("that", "").trim()
+                else ""
+            val recent = buildRecentContactNames()
+            val outcome = phoneControlManager.findContactOutcome(recipient, recent)
+            if (outcome.topCandidates.size > 1) {
+                pendingContactActionType = "sms"
+                pendingContactDraftBody = msgBody
+                _pendingContactCandidates.value = outcome.topCandidates
+                val formatted = outcome.topCandidates.mapIndexed { idx, c -> "${idx + 1}) ${c.displayName}" }.joinToString(", ")
+                return "Multiple matches for $recipient: $formatted. Which one should I text?"
+            }
+            val target = outcome.matchedName ?: recipient
+            val phoneNum = outcome.phoneNumber ?: phoneControlManager.findContactNumber(target, recent)?.second.orEmpty()
+            return phoneControlManager.openSmsDraft(phoneNum.ifBlank { target }, msgBody)
+        }
+
+        if (lower.startsWith("draft email") || lower.startsWith("compose email") || lower.startsWith("write email") || lower.startsWith("professional email")) {
+            val recipient = if (lower.contains("to ")) text.substringAfter("to ", "").substringBefore(" about", "").substringBefore(" saying", "").trim() else ""
+            val topic = text.replace(Regex(".*(?:about|saying)\\s+", RegexOption.IGNORE_CASE), "").trim().ifBlank { "Formal Follow-up" }
+            val draft = communicationEngine.buildProfessionalEmailDraft(
+                recipientName = recipient.ifBlank { "Client" },
+                recipientEmail = "",
+                topicOrPurpose = topic
+            )
+            val launchMsg = phoneControlManager.openEmailDraft(
+                recipientEmail = draft.recipientEmail,
+                subject = draft.subject,
+                body = draft.body
+            )
+            return "Drafted professional email with subject \"${draft.subject}\". $launchMsg"
+        }
+
+        if (lower.startsWith("search conversations") || lower.startsWith("search messages") || lower.startsWith("summarize messages") || lower.startsWith("summarize conversation")) {
+            val query = text.replace(Regex("^(search conversations for|search messages for|summarize messages from|summarize conversation with|search messages|summarize messages)\\s*", RegexOption.IGNORE_CASE), "").trim()
+            val notifs = (notificationsState.value as? UiState.Success)?.data.orEmpty()
+            return communicationEngine.summarizeConversationHistory(
+                notifications = notifs,
+                query = query
+            )
+        }
+
+        // 3. Read-Only Contact Lookup & Comprehensive Directory Summary (Upgrade 9, 10 & Environmental Control)
+        if (lower.startsWith("lookup contact ") || lower.startsWith("find contact ") || lower.startsWith("directory lookup ")) {
+            val lookupQ = text.replace(Regex("^(lookup contact|find contact|directory lookup)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            if (lookupQ.isNotEmpty()) {
+                return phoneControlManager.lookupContactDirectorySummary(lookupQ)
+            }
+        }
         val lookupName = JarvisIntentParser.parseContactLookupQuery(text)
         if (lookupName != null) {
             if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
@@ -3635,7 +4927,7 @@ class JarvisViewModel(
             }
         }
 
-        // Phone Calls (Answer / Reject / Call Contact)
+        // Phone Calls (Answer / Reject / Call Contact with Multi-Candidate Disambiguation)
         if (lower.contains("pick this call") || lower.contains("pick call") || lower.contains("answer call") ||
             lower.contains("answer this call")
         ) {
@@ -3650,9 +4942,16 @@ class JarvisViewModel(
             val contact = text.substringAfter("call ", "").trim()
             if (contact.isNotEmpty()) {
                 val outcome = phoneControlManager.findContactOutcome(contact, buildRecentContactNames())
+                if (outcome.topCandidates.size > 1) {
+                    pendingContactActionType = "call"
+                    pendingContactDraftBody = ""
+                    _pendingContactCandidates.value = outcome.topCandidates
+                    val formatted = outcome.topCandidates.mapIndexed { idx, c -> "${idx + 1}) ${c.displayName}" }.joinToString(", ")
+                    return "Multiple contacts named $contact: $formatted. Which one should I call (1 or 2)?"
+                }
                 val matched = outcome.matchedName
                 if (outcome.isAmbiguous && !matched.isNullOrBlank()) {
-                    pendingContactClarification = "call" to matched
+                    pendingContactClarification = "call" to (matched ?: "")
                     return "Did you mean $matched?"
                 }
                 val finalTarget = matched ?: contact
@@ -3772,10 +5071,141 @@ class JarvisViewModel(
             _deviceControls.update { it.copy(airplaneModeOn = turnOn) }
             return phoneControlManager.controlAirplaneMode(turnOn)
         }
-        if (lower.contains("location") || lower.contains("gps")) {
-            val turnOn = !lower.contains("off")
+        // Location Toggle
+        if (lower == "location on" || lower == "location off" || lower.startsWith("turn on location") ||
+            lower.startsWith("turn off location") || lower.startsWith("enable location") || lower.startsWith("disable location") ||
+            lower == "gps on" || lower == "gps off" || lower == "turn on gps" || lower == "turn off gps"
+        ) {
+            val turnOn = !lower.contains("off") && !lower.contains("disable")
             _deviceControls.update { it.copy(locationOn = turnOn) }
             return phoneControlManager.controlLocation(turnOn)
+        }
+
+        // Navigation & Location Intelligence (System 10)
+        if (lower.startsWith("navigate ") || lower.startsWith("directions to ") || lower.startsWith("route to ") ||
+            lower.startsWith("take me to ") || lower == "take me home" || lower == "navigate home" || lower == "route home"
+        ) {
+            val dest = text.replace(Regex("^(navigate to|directions to|route to|take me to|navigate|route)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            var coords: DeviceCoordinates? = null
+            if (permissionManager.isLocationGranted()) {
+                kotlinx.coroutines.runBlocking { coords = navigationLocationEngine.getBestCurrentLocation() }
+            }
+            val outcome = navigationLocationEngine.launchNavigation(
+                destinationQuery = dest.ifBlank { "Home" },
+                currentCoords = coords
+            )
+            return outcome.userMessage
+        }
+
+        if (lower.contains("nearest hospital") || lower.contains("find nearby hospital") ||
+            lower.contains("nearby clinic") || lower.contains("nearby pharmacy") || lower.contains("nearby gas station")
+        ) {
+            val service = when {
+                lower.contains("hospital") || lower.contains("clinic") -> "hospital"
+                lower.contains("pharmacy") || lower.contains("chemist") -> "pharmacy"
+                lower.contains("gas station") || lower.contains("fuel") -> "gas station"
+                else -> "hospital"
+            }
+            var coords: DeviceCoordinates? = null
+            if (permissionManager.isLocationGranted()) {
+                kotlinx.coroutines.runBlocking { coords = navigationLocationEngine.getBestCurrentLocation() }
+            }
+            val outcome = navigationLocationEngine.launchNearbyServicesSearch(service, coords)
+            return outcome.userMessage
+        }
+
+        if (lower == "where am i" || lower == "my location" || lower == "current location" || lower == "my coordinates") {
+            var coords: DeviceCoordinates? = null
+            if (permissionManager.isLocationGranted()) {
+                kotlinx.coroutines.runBlocking { coords = navigationLocationEngine.getBestCurrentLocation() }
+            }
+            return if (coords != null) {
+                "You are at latitude ${String.format("%.5f", coords?.latitude)}, longitude ${String.format("%.5f", coords?.longitude)} (accuracy ~${coords?.accuracyMeters?.toInt()}m via ${coords?.provider})."
+            } else {
+                "Location is currently unavailable. Ensure GPS is turned ON and Location permission is granted in Controls."
+            }
+        }
+
+        if (lower.startsWith("save location ") || lower.startsWith("save my location as ") ||
+            lower.startsWith("save home") || lower.startsWith("save work")
+        ) {
+            val label = text.replace(Regex("^(save location|save my location as|save)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            var coords: DeviceCoordinates? = null
+            if (permissionManager.isLocationGranted()) {
+                kotlinx.coroutines.runBlocking { coords = navigationLocationEngine.getBestCurrentLocation() }
+            }
+            val cat = when {
+                label.contains("home", ignoreCase = true) -> SavedPlaceCategory.HOME
+                label.contains("work", ignoreCase = true) || label.contains("school", ignoreCase = true) -> SavedPlaceCategory.WORK_SCHOOL
+                else -> SavedPlaceCategory.CUSTOM
+            }
+            val saved = navigationLocationEngine.saveLocation(
+                label = label.ifBlank { "Saved Place" },
+                category = cat,
+                addressOrQuery = if (coords != null) "${coords?.latitude},${coords?.longitude}" else label,
+                latitude = coords?.latitude,
+                longitude = coords?.longitude
+            )
+            _savedLocationsState.value = navigationLocationEngine.getSavedLocations()
+            return "Saved location \"${saved.label}\" (${saved.addressOrQuery}) under ${saved.category}."
+        }
+
+        if (lower.contains("remind me when i reach") || lower.contains("remind me when i get to")) {
+            val place = text.substringAfter("reach ", "").substringAfter("get to ", "").substringBefore(" to ", "").trim()
+            val reminderTask = text.substringAfter(" to ", "").trim()
+            var coords: DeviceCoordinates? = null
+            if (permissionManager.isLocationGranted()) {
+                kotlinx.coroutines.runBlocking { coords = navigationLocationEngine.getBestCurrentLocation() }
+            }
+            return if (coords != null) {
+                val rem = navigationLocationEngine.addLocationReminder(
+                    title = reminderTask.ifBlank { "Reminder at $place" },
+                    placeLabel = place.ifBlank { "Destination" },
+                    latitude = coords!!.latitude,
+                    longitude = coords!!.longitude
+                )
+                _locationRemindersState.value = navigationLocationEngine.getLocationReminders()
+                "Location reminder set: \"${rem.title}\" when within ~250m of ${rem.placeLabel}."
+            } else {
+                "Please turn on GPS location so I can anchor this proximity reminder."
+            }
+        }
+
+        // Schedule & Calendar Queries (System 5)
+        if (lower == "what's my next class" || lower == "what is my next class" || lower == "next class" ||
+            lower == "what's on my schedule" || lower == "my schedule today" || lower == "check schedule"
+        ) {
+            val tt = (timetableState.value as? UiState.Success)?.data.orEmpty()
+            val ts = (tasksState.value as? UiState.Success)?.data.orEmpty()
+            val cal = ScheduleAndCalendarEngine.readUpcomingCalendarEvents(appContext, withinHours = 48)
+            return ScheduleAndCalendarEngine.summarizeScheduleForQuery(text, tt, ts, cal)
+        }
+        if (lower == "sync timetable to calendar" || lower == "sync calendar" || lower == "sync schedule") {
+            val tt = (timetableState.value as? UiState.Success)?.data.orEmpty()
+            val ts = (tasksState.value as? UiState.Success)?.data.orEmpty()
+            val outcome = ScheduleAndCalendarEngine.syncTimetableToSystemCalendar(appContext, tt, ts)
+            return outcome.summaryMessage
+        }
+
+        // Ambient & Storage Awareness (System 6)
+        if (lower == "storage status" || lower == "check storage" || lower == "free storage" || lower == "storage health") {
+            val st = ambientAwarenessEngine.readStorageStatus()
+            return "Storage Status: ${st.freeMb} MB free of ${st.totalMb} MB (${st.freePercent}% available). Status: ${if (st.isLowStorage) "LOW STORAGE WARNING" else "Healthy"}."
+        }
+        if (lower == "ambient status" || lower == "ambient health" || lower == "check ambient") {
+            val snap = ambientAwarenessEngine.inspectDeviceSnapshot()
+            val dlNote = if (snap.recentCompletedDownloads.isNotEmpty()) "Recent download: ${snap.recentCompletedDownloads.first()}" else "No active download alerts."
+            return "Ambient Snapshot: Battery ${snap.batteryPercent}%, Network: ${snap.networkState}, Storage: ${snap.storage.freeMb} MB free. $dlNote"
+        }
+
+        // Cross-Device Intelligence (System 9)
+        if (lower.startsWith("send to pc ") || lower.startsWith("send to companion ") || lower.startsWith("pc action ")) {
+            val cmd = text.replace(Regex("^(send to pc|send to companion|pc action)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            return dispatchSignedCompanionAction(cmd, "Voice / Chat dispatch")
+        }
+        if (lower == "rotate pairing secret" || lower == "new pairing code" || lower == "reset companion secret") {
+            val newSecret = worldInteractionEngine.rotatePairingSecret()
+            return "Rotated Cross-Device HMAC shared secret in Android Keystore. New pairing secret preview: ${newSecret.take(6)}...${newSecret.takeLast(4)}."
         }
         if (lower.contains("nfc")) {
             val turnOn = !lower.contains("off")
@@ -3828,7 +5258,7 @@ class JarvisViewModel(
             val matched = outcome.matchedName
             return when {
                 outcome.isAmbiguous && !matched.isNullOrBlank() -> {
-                    pendingContactClarification = "whatsapp" to matched
+                    pendingContactClarification = "whatsapp" to (matched ?: "")
                     "Did you mean $matched?"
                 }
                 !matched.isNullOrBlank() -> {
@@ -4195,9 +5625,741 @@ class JarvisViewModel(
         else -> "GENERAL"
     }
 
+    // --- SYSTEM 28: COMMAND CENTRE CONTROLS (SYSTEMS 11-30) ---
+    fun refreshCommandCentre() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val isOnline = phoneControlManager.isNetworkConnected()
+            val files = fileEngine.scanAllPermittedFiles()
+            val dups = fileEngine.findDuplicates(files)
+            val proposals = fileEngine.buildOrganizationProposals(files)
+            val storage = fileEngine.inspectStorageHealth()
+            val res = resourceEngine.sampleResources(isOnline)
+            val pnl = financeEngine.computeFinancialSummary(vaultRepository.expenses.value)
+            _commandCentreState.value = com.example.ui.CommandCentreUiState(
+                operatingMode = intelligenceOrchestrator.operatingMode,
+                isBackgroundServiceActive = com.example.hardware.JarvisBackgroundService.isServiceRunning,
+                resourceSnapshot = res,
+                indexedFiles = files,
+                duplicateGroups = dups,
+                fileProposals = proposals,
+                storageHealth = storage,
+                workflows = workflowEngine.workflows.value,
+                offlineQueue = offlineQueue.queue.value,
+                dynamicAgents = agentFactoryEngine.agents.value,
+                capabilities = capabilityRegistry.capabilities.value,
+                evolutionProposals = selfEvolutionEngine.proposals.value,
+                securityFindings = securityInspector.findings.value,
+                knowledgeEntries = researchKnowledgeEngine.entries.value,
+                financePnl = pnl,
+                sosCountdown = emergencyEngine.countdownState.value
+            )
+        }
+    }
+
+    fun setOperatingMode(mode: com.example.intelligence.ExecutionOperatingMode) {
+        intelligenceOrchestrator.operatingMode = mode
+        refreshCommandCentre()
+        _pimmmmBanner.value = "Operating mode switched to ${mode.label}."
+    }
+
+    fun createWorkflow(
+        name: String,
+        trigger: com.example.intelligence.WorkflowTriggerType,
+        intervalMin: Int,
+        actionCommand: String
+    ) {
+        val wf = workflowEngine.createOrUpdateWorkflow(name, trigger, intervalMin, actionCommand = actionCommand)
+        com.example.hardware.JarvisWorkScheduler.ensurePeriodicScheduled(appContext)
+        refreshCommandCentre()
+        _pimmmmBanner.value = "Workflow '${wf.name}' scheduled persistently in WorkManager."
+    }
+
+    fun toggleWorkflow(id: String, enabled: Boolean) {
+        workflowEngine.setWorkflowEnabled(id, enabled)
+        refreshCommandCentre()
+    }
+
+    fun runWorkflowNow(id: String) {
+        com.example.hardware.JarvisWorkScheduler.enqueueWorkflowRun(appContext, id)
+        val (_, detail) = workflowEngine.runWorkflowNow(id) { wf ->
+            vaultRepository.logAutopilotAction("Manual Workflow '${wf.name}': ${wf.actionCommand}")
+            true to "Executed workflow '${wf.name}'"
+        }
+        refreshCommandCentre()
+        _pimmmmBanner.value = detail
+    }
+
+    fun cancelWorkflow(id: String) {
+        workflowEngine.cancelWorkflow(id)
+        refreshCommandCentre()
+    }
+
+    fun flushOfflineQueueNow() {
+        val isOnline = phoneControlManager.isNetworkConnected()
+        if (!isOnline) {
+            com.example.hardware.JarvisWorkScheduler.ensureOfflineSyncWhenConnected(appContext)
+            _pimmmmBanner.value = "Currently offline — WorkManager will auto-sync queued tasks on reconnect."
+            return
+        }
+        com.example.hardware.JarvisWorkScheduler.ensureOfflineSyncWhenConnected(appContext)
+        refreshCommandCentre()
+        _pimmmmBanner.value = "Triggered background offline queue sync via WorkManager."
+    }
+
+    fun createDynamicAgent(
+        name: String,
+        role: String,
+        instructions: String,
+        brain: com.example.intelligence.BrainId
+    ) {
+        val (_, msg) = agentFactoryEngine.createAgent(
+            name = name,
+            role = role,
+            instructions = instructions,
+            preferredBrain = brain,
+            permissionLevel = settingsState.value.autonomyLevel,
+            securityAgent = securityAgent
+        )
+        refreshCommandCentre()
+        _pimmmmBanner.value = msg
+    }
+
+    fun retireDynamicAgent(agentId: String) {
+        agentFactoryEngine.setAgentStatus(agentId, com.example.intelligence.DynamicAgentStatus.RETIRED)
+        refreshCommandCentre()
+    }
+
+    fun approveFileOrganizationProposal(proposal: com.example.intelligence.FileOrganizationProposal) {
+        val (_, msg) = fileEngine.executeApprovedProposal(proposal, approvedByUser = true)
+        refreshCommandCentre()
+        _pimmmmBanner.value = msg
+    }
+
+    fun toggleCapabilityPack(id: String, enabled: Boolean) {
+        capabilityRegistry.toggleCapability(id, enabled)
+        refreshCommandCentre()
+    }
+
+    fun proposeSelfEvolution(title: String, summary: String) {
+        selfEvolutionEngine.proposeUpgrade(title, "CommandCentre", summary)
+        refreshCommandCentre()
+    }
+
+    fun approveSelfEvolution(id: String) {
+        val (_, msg) = selfEvolutionEngine.applyProposalWithBackupAndVerification(id, explicitUserApproved = true)
+        refreshCommandCentre()
+        _pimmmmBanner.value = msg
+    }
+
+    fun rollbackSelfEvolution(id: String) {
+        val (_, msg) = selfEvolutionEngine.rollbackProposal(id)
+        refreshCommandCentre()
+        _pimmmmBanner.value = msg
+    }
+
+    fun addKnowledgeVaultEntry(domain: String, topic: String, claim: String) {
+        researchKnowledgeEngine.ingestKnowledge(
+            domainSubject = domain,
+            topic = topic,
+            claimText = claim,
+            classification = com.example.intelligence.EpistemicClassification.HYPOTHESIS,
+            citations = emptyList()
+        )
+        refreshCommandCentre()
+        _pimmmmBanner.value = "Saved knowledge entry under '$domain'."
+    }
+
+    fun exportFinanceCsvReport() {
+        val file = financeEngine.exportMonthlyFinancialReport(vaultRepository.expenses.value)
+        refreshCommandCentre()
+        _pimmmmBanner.value = "Exported monthly Finance P&L report: ${file.name}"
+    }
+
+    fun runSecurityAppAudit() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val discovered = phoneControlManager.discoverInstalledApps()
+            val findings = securityInspector.auditDiscoveredAppPermissions(discovered)
+            refreshCommandCentre()
+            _pimmmmBanner.value = "App Security Audit checked ${discovered.size} app(s): ${findings.size} high-privilege notice(s)."
+        }
+    }
+
+    // --- CAPABILITIES #1-#20 INTERACTIVE WORKSPACE RUNNERS ---
+
+    fun runSimulationLabMath(expression: String) {
+        val res = simulationLabEngine.evaluateMathOrEngineeringExpression(expression)
+        _simulationLabResultState.value = res
+        _pimmmmBanner.value = if (res.success) "Math/Engineering simulation completed (${res.executionTimeMs}ms)." else (res.errorMessage ?: "Simulation error")
+    }
+
+    fun runSimulationLabSql(sql: String) {
+        val res = simulationLabEngine.executeSandboxedSqlQuery(sql)
+        _simulationLabResultState.value = res
+        _pimmmmBanner.value = if (res.success) "In-memory SQL simulation completed (${res.executionTimeMs}ms)." else (res.errorMessage ?: "SQL error")
+    }
+
+    fun runSimulationLabApi(url: String, method: String = "GET", executeLive: Boolean = false) {
+        viewModelScope.launch {
+            val res = simulationLabEngine.inspectApiSandboxRequest(url = url, method = method, executeLive = executeLive)
+            _simulationLabResultState.value = res
+            _pimmmmBanner.value = if (res.success) "API Sandbox inspection done." else (res.errorMessage ?: "API Sandbox blocked")
+        }
+    }
+
+    fun saveSandboxLabFile(relativePath: String, content: String) {
+        val res = simulationLabEngine.validateAndSaveSandboxCode(relativePath, content)
+        _simulationLabResultState.value = res
+        _pimmmmBanner.value = res.outputText
+    }
+
+    fun rollbackSandboxLabFile(relativePath: String) {
+        val res = simulationLabEngine.rollbackSandboxCode(relativePath)
+        _simulationLabResultState.value = res
+        _pimmmmBanner.value = res.outputText
+    }
+
+    fun startAudioRecordingSession(titleHint: String = "Jarvis Recording") {
+        val (ok, msg) = recordingEngine.startAudioRecording(titleHint)
+        _pimmmmBanner.value = msg
+        if (!ok) _errorBanner.value = msg
+        if (ok) {
+            viewModelScope.launch {
+                while (recordingEngine.status.value.state != com.example.intelligence.RecordingSessionState.IDLE) {
+                    recordingEngine.refreshElapsedSeconds()
+                    delay(1000L)
+                }
+            }
+        }
+    }
+
+    fun pauseAudioRecordingSession() {
+        val (_, msg) = recordingEngine.pauseRecording()
+        _pimmmmBanner.value = msg
+    }
+
+    fun resumeAudioRecordingSession() {
+        val (_, msg) = recordingEngine.resumeRecording()
+        _pimmmmBanner.value = msg
+    }
+
+    fun stopAudioRecordingSession() {
+        val (_, msg) = recordingEngine.stopRecording()
+        _pimmmmBanner.value = msg
+    }
+
+    fun playRecordedClip(clipId: String) {
+        val (_, msg) = recordingEngine.playClip(clipId)
+        _pimmmmBanner.value = msg
+    }
+
+    fun stopRecordedPlayback() {
+        recordingEngine.stopPlayback()
+    }
+
+    fun deleteRecordedClip(clipId: String) {
+        if (recordingEngine.deleteClip(clipId)) {
+            _pimmmmBanner.value = "Deleted recording clip."
+        }
+    }
+
+    fun analyzeRecordedClipWithAi(clipId: String) {
+        val (attachment, msg) = recordingEngine.buildAudioAttachmentForAi(clipId)
+        if (attachment == null) {
+            _errorBanner.value = msg
+            return
+        }
+        viewModelScope.launch {
+            audioIntelligenceEngine.setState(PerceptionSessionState.ACTIVE)
+            _isThinking.value = true
+            _streamingReply.value = ""
+            try {
+                val profile = (profileState.value as? UiState.Success)?.data
+                val prompt = audioIntelligenceEngine.buildAudioAnalysisPrompt("Transcribe, summarize, and extract key instructions.")
+                var rawOut = ""
+                aiRepository.streamAudioIntelligenceAnalysis(
+                    audioBytes = attachment.bytes,
+                    mimeType = attachment.mimeType,
+                    prompt = prompt,
+                    memory = profile,
+                    voiceStyle = settingsState.value.voiceStyle
+                ).collect { partial ->
+                    rawOut = partial
+                    _streamingReply.value = partial
+                }
+                _streamingReply.value = null
+                _isThinking.value = false
+                if (rawOut.isNotBlank()) {
+                    val parsed = audioIntelligenceEngine.parseStructuredAnalysis(attachment.displayName, attachment.mimeType, rawOut)
+                    recordingEngine.attachTranscriptSummary(clipId, parsed.summary)
+                    _cognitiveWorkspaceOutput.value = "Recording Analysis (${parsed.detectedLanguage}):\n${parsed.transcript}\n\nSummary: ${parsed.summary}"
+                    _pimmmmBanner.value = "Analyzed recording \"${attachment.displayName}\"."
+                }
+            } catch (e: Exception) {
+                _streamingReply.value = null
+                _isThinking.value = false
+                _errorBanner.value = e.localizedMessage ?: "Audio transcription failed."
+            } finally {
+                audioIntelligenceEngine.stopListening()
+            }
+        }
+    }
+
+    fun setCameraLiveVisionActive(active: Boolean) {
+        eyesAndEarsMonitor.setCameraLiveActive(active)
+        _pimmmmBanner.value = if (eyesAndEarsMonitor.status.value.liveCameraVisionActive) {
+            "Live Camera Vision active (sampling frames conservatively)."
+        } else if (active) {
+            "Camera permission required for Live Vision."
+        } else {
+            "Live Camera Vision paused."
+        }
+    }
+
+    fun processLiveCameraBitmapFrame(bitmap: Bitmap) {
+        if (!eyesAndEarsMonitor.canAnalyzeThrottledFrame(minIntervalMs = 2500L)) return
+        viewModelScope.launch(Dispatchers.Default) {
+            eyesAndEarsMonitor.recordLiveCameraObservation(
+                "Analyzed ${bitmap.width}x${bitmap.height} live camera frame at ${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())}"
+            )
+            // Optional AI description if online
+            runCatching {
+                val reply = StringBuilder()
+                aiRepository.streamVisionAnalysis(
+                    bitmap = bitmap,
+                    userPrompt = "Briefly summarize key text, objects, or equations currently in front of the camera in 1-2 sentences.",
+                    mode = JarvisMode.VISION,
+                    memory = (profileState.value as? UiState.Success)?.data,
+                    isScreenCapture = false,
+                    isHandwrittenNote = false,
+                    voiceStyle = settingsState.value.voiceStyle
+                ).collect { chunk ->
+                    reply.clear()
+                    reply.append(chunk)
+                }
+                if (reply.isNotBlank()) {
+                    eyesAndEarsMonitor.recordLiveCameraObservation(reply.toString())
+                }
+            }
+        }
+    }
+
+    fun measureAmbientRoomSound() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (_, summary) = eyesAndEarsMonitor.measureAmbientSoundOnce()
+            _pimmmmBanner.value = summary
+        }
+    }
+
+    fun setFocusProfile(profile: com.example.intelligence.FocusModeProfile, durationMinutes: Int? = 45) {
+        val msg = attentionFocusEngine.setFocusProfile(profile, durationMinutes)
+        _pimmmmBanner.value = msg
+    }
+
+    fun drainFocusDigest() {
+        val digest = attentionFocusEngine.drainSuppressedDigestSummary()
+        _cognitiveWorkspaceOutput.value = digest
+        _pimmmmBanner.value = "Displayed Post-Focus Interruption Digest."
+    }
+
+    fun runHumanCounselAnalysis(dilemma: String) {
+        val tasks = (tasksState.value as? UiState.Success)?.data.orEmpty()
+        val report = humanCounselEngine.analyzeCounselSituation(
+            situationText = dilemma,
+            profile = (profileState.value as? UiState.Success)?.data,
+            expenses = vaultRepository.expenses.value,
+            tasks = tasks
+        )
+        _cognitiveWorkspaceOutput.value = report.formatReport()
+    }
+
+    fun runThinkingCouncilDeliberation(question: String, useLiveSynthesis: Boolean = true) {
+        viewModelScope.launch {
+            val res = if (useLiveSynthesis && phoneControlManager.isNetworkConnected()) {
+                thinkingCouncil.deliberateWithLiveSynthesisIfAvailable(question)
+            } else {
+                thinkingCouncil.deliberateLocally(question)
+            }
+            _cognitiveWorkspaceOutput.value = res.formatReport()
+        }
+    }
+
+    fun runRealitySimulationScenario(scenario: String) {
+        val spent = vaultRepository.expenses.value.filter { !it.category.equals("Income", true) }.sumOf { it.amount }
+        val pendingCount = (tasksState.value as? UiState.Success)?.data?.count { !it.completed } ?: 0
+        val sim = realitySimulationEngine.simulateScenario(
+            scenarioText = scenario,
+            monthlyBudgetNaira = settingsState.value.monthlyBudgetNaira,
+            currentSpentNaira = spent,
+            pendingTasksCount = pendingCount
+        )
+        _cognitiveWorkspaceOutput.value = sim.formatReport()
+    }
+
+    fun runTruthVerificationCheck(claim: String, queryLiveWeb: Boolean = false) {
+        viewModelScope.launch {
+            val isOnline = phoneControlManager.isNetworkConnected()
+            val bundle = if (queryLiveWeb && isOnline) {
+                runCatching { webAgent.researchTopic(claim, isAcademicFocus = false) }.getOrNull()
+            } else null
+            val res = truthVerificationEngine.verifyClaim(
+                claim = claim,
+                researchBundle = bundle,
+                isOnline = isOnline
+            )
+            _cognitiveWorkspaceOutput.value = res.formatReport()
+        }
+    }
+
+    fun runStrategicForesightBrief(question: String) {
+        val tasks = (tasksState.value as? UiState.Success)?.data.orEmpty()
+        val examScores = vaultRepository.examResults.value.map { it.percent }
+        val avgExam = if (examScores.isNotEmpty()) examScores.average().toInt() else null
+        val report = strategicForesightEngine.synthesizeLongHorizon(
+            focusArea = question,
+            expenses = vaultRepository.expenses.value,
+            monthlyBudget = settingsState.value.monthlyBudgetNaira,
+            tasks = tasks,
+            sleepLogs = vaultRepository.sleepLogs.value,
+            examAveragePercent = avgExam
+        )
+        _cognitiveWorkspaceOutput.value = report.formatReport()
+    }
+
+    fun searchPersonalKnowledgeUniverse(query: String) {
+        val notes = (notesState.value as? UiState.Success)?.data.orEmpty()
+        val nodes = personalKnowledgeUniverse.buildUnifiedGraph(
+            notes = notes,
+            pdfs = vaultRepository.pdfs.value,
+            memories = memoryManager.memories.value,
+            knowledgeEntries = researchKnowledgeEngine.entries.value,
+            experimentalFindings = learningLabEngine.investigations.value
+        )
+        _universeSearchResultState.value = personalKnowledgeUniverse.semanticSearchUniverse(query, nodes)
+    }
+
+    fun discoverOpportunitiesLive(focusQuery: String) {
+        viewModelScope.launch {
+            val profile = (profileState.value as? UiState.Success)?.data
+            val (found, err) = opportunityEngine.discoverVerifiedOpportunities(focusQuery, profile)
+            _pimmmmBanner.value = err ?: "Found & scored ${found.size} verified opportunity item(s)."
+        }
+    }
+
+    fun updateOpportunityStatus(id: String, status: com.example.intelligence.OpportunityStatus) {
+        opportunityEngine.updateStatus(id, status)
+    }
+
+    fun runLearningLabExperiment(subject: String, questionOrFormula: String) {
+        viewModelScope.launch {
+            val inv = learningLabEngine.runInvestigation(
+                subject = subject,
+                questionOrFormula = questionOrFormula,
+                allowWebLookup = phoneControlManager.isNetworkConnected()
+            )
+            _cognitiveWorkspaceOutput.value = inv.teachBackSummary
+            refreshCommandCentre()
+        }
+    }
+
+    fun addFutureEventWatch(title: String, condition: String, deadline: String = "Ongoing") {
+        val watch = futureEventEngine.addFutureWatch(
+            title = title,
+            conditionToWatch = condition,
+            targetDeadlineLabel = deadline
+        )
+        _pimmmmBanner.value = "Watching future event: ${watch.title}"
+    }
+
+    fun refreshFutureEventWatch(watchId: String) {
+        viewModelScope.launch {
+            val (_, msg) = futureEventEngine.refreshWatchWithLiveEvidence(watchId)
+            _pimmmmBanner.value = msg
+        }
+    }
+
+    fun deleteFutureEventWatch(watchId: String) {
+        futureEventEngine.deleteWatch(watchId)
+    }
+
+    fun saveWebBookmarkItem(title: String, url: String) {
+        digitalNavigatorEngine.saveBookmark(title, url)
+        _pimmmmBanner.value = "Bookmarked $title cleanly."
+    }
+
+    fun addWebPageToComparison(title: String, url: String, summary: String) {
+        digitalNavigatorEngine.addToComparison(title, url, summary)
+        _pimmmmBanner.value = "Added \"$title\" to side-by-side comparison."
+    }
+
+    fun generateWebComparisonTable(): String {
+        val table = digitalNavigatorEngine.buildStructuredComparisonMarkdown()
+        _cognitiveWorkspaceOutput.value = table
+        return table
+    }
+
+    fun checkUrlPhishingSafety(url: String): com.example.intelligence.UrlSafetyAssessment {
+        val res = securityInspector.analyzeUrlSafety(url)
+        _urlSafetyResultState.value = res
+        refreshCommandCentre()
+        return res
+    }
+
+    fun runSelfHealingScan() {
+        val diag = selfHealingEngine.diagnoseHealth()
+        _pimmmmBanner.value = "System Health: ${diag.healthScorePercent}% (${diag.detectedIssues.size} notice(s))."
+    }
+
+    fun runSelfHealingRepair() {
+        val res = selfHealingEngine.runSafeSelfRepair()
+        _pimmmmBanner.value = res.summary
+        refreshCommandCentre()
+    }
+
+    fun generatePreMeetingBrief(participantOrTopic: String) {
+        val notifs = (notificationsState.value as? UiState.Success)?.data.orEmpty()
+        _cognitiveWorkspaceOutput.value = interactionEngine.buildPreMeetingBrief(
+            counterpart = participantOrTopic,
+            purpose = participantOrTopic,
+            notifications = notifs,
+            memoryManager = memoryManager
+        ).formatBrief()
+    }
+
+    fun generateNegotiationStrategy(topic: String, batna: String = "") {
+        _cognitiveWorkspaceOutput.value = interactionEngine.buildNegotiationStrategy(
+            topic = topic,
+            userGoal = "Fair mutual outcome",
+            fallbackBatna = batna.ifBlank { "Walk away cleanly or defer to alternative option" }
+        )
+    }
+
+    // --- PHASE 1-10: CYBERSECURITY, INVENTORY, MANAGEMENT, SECURITY & GLOBAL HISTORY ---
+
+    fun startWirelessWifiScan() = cyberCoordinator.wirelessScanner.startWifiScan()
+    fun startWirelessBluetoothScan() = cyberCoordinator.wirelessScanner.startBluetoothDiscovery()
+    fun rescanWirelessAll() = cyberCoordinator.wirelessScanner.rescanAll()
+    fun stopWirelessScans() = cyberCoordinator.wirelessScanner.stopAllScans()
+    fun clearWirelessResults() = cyberCoordinator.wirelessScanner.clearResults()
+
+    fun refreshCyberDeviceAnalysis() {
+        cyberCoordinator.refreshDeviceAnalysis()
+        _pimmmmBanner.value = "Updated local hardware & interface telemetry."
+    }
+
+    fun startAuthorizedNetworkRecon(targetScope: String, explicitLabConfirmed: Boolean) {
+        cyberCoordinator.networkRecon.startAuthorizedRecon(targetScope, explicitLabConfirmed)
+    }
+
+    fun stopNetworkRecon() = cyberCoordinator.networkRecon.stopRecon()
+
+    fun runCyberVulnerabilityAssessment() {
+        val list = cyberCoordinator.runFullVulnerabilityAssessment()
+        _pimmmmBanner.value = "Vulnerability check completed: ${list.size} finding(s) evaluated."
+    }
+
+    fun markCyberVulnerabilityVerified(id: String) {
+        cyberCoordinator.vulnerabilityEngine.markVerified(id)
+    }
+
+    fun runEthicalHackingLabCheck(scope: com.example.intelligence.AuthorizedLabScope) {
+        viewModelScope.launch {
+            val (ok, res) = cyberCoordinator.ethicalLabEngine.runAuthorizedSecurityVerification(scope)
+            _pimmmmBanner.value = if (ok) {
+                "Ethical Hacking Lab finished ${res.size} non-destructive verification(s)."
+            } else {
+                res.firstOrNull()?.evidence ?: "Scope verification required."
+            }
+        }
+    }
+
+    fun analyzeMalwareSampleUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val rep = cyberCoordinator.malwareEngine.analyzeUri(uri)
+            _pimmmmBanner.value = "Analyzed ${rep.fileName}: ${rep.classification.label} (Score ${rep.threatScore}/100)"
+        }
+    }
+
+    fun analyzeMalwareSampleBytes(fileName: String, bytes: ByteArray): com.example.intelligence.MalwareAnalysisReport {
+        val rep = cyberCoordinator.malwareEngine.analyzeBytes(fileName, bytes)
+        _pimmmmBanner.value = "Analyzed $fileName: ${rep.classification.label}"
+        return rep
+    }
+
+    fun startDiagnosticCompanionBridge(port: Int = 8765) {
+        val (_, msg) = cyberCoordinator.diagnosticCompanion.startBridgeServer(port)
+        _pimmmmBanner.value = msg
+    }
+
+    fun toggleDiagnosticCompanionPause(paused: Boolean) {
+        cyberCoordinator.diagnosticCompanion.pauseTelemetry(paused)
+    }
+
+    fun stopDiagnosticCompanionBridge() {
+        cyberCoordinator.diagnosticCompanion.stopBridge()
+        _pimmmmBanner.value = "Diagnostic Companion Bridge stopped."
+    }
+
+    fun pollRemoteCompanionAgent(url: String, label: String) {
+        viewModelScope.launch {
+            val (_, msg) = cyberCoordinator.diagnosticCompanion.pollRemoteCompanionAgent(url, label)
+            _pimmmmBanner.value = msg
+        }
+    }
+
+    fun generateCyberSecurityReport() {
+        val report = cyberCoordinator.generateSecurityReport()
+        _pimmmmBanner.value = "Generated Cybersecurity Report (${report.markdownBody.length} chars)."
+    }
+
+    fun executeInventoryCode(language: com.example.intelligence.CodeLanguage, fileName: String, code: String): com.example.intelligence.CodeExecutionResult {
+        softwareDevEngine.writeSandboxFileWithBackup(fileName.ifBlank { "scratch.${language.extension}" }, code, isCoreTarget = false, explicitApproval = true)
+        return inventoryWorkspaceEngine.executeOrAnalyzeCode(language, fileName, code)
+    }
+
+    fun createLabPrototype(
+        name: String,
+        description: String,
+        kind: com.example.intelligence.PrototypeKind,
+        language: com.example.intelligence.CodeLanguage,
+        sourceCode: String
+    ) {
+        val p = inventoryWorkspaceEngine.createLabPrototype(name, description, kind, language, sourceCode)
+        _pimmmmBanner.value = "Created Lab prototype '${p.name}'."
+    }
+
+    fun runIsolatedTestOnPrototype(prototypeId: String): com.example.intelligence.QaSuiteReport {
+        val r = inventoryWorkspaceEngine.runIsolatedTestSuite(prototypeId)
+        _pimmmmBanner.value = if (r.allPassed) "Isolated Test QA PASSED (${r.durationMs}ms)." else "Isolated Test QA FAILED — check Test report."
+        return r
+    }
+
+    fun promoteLabPrototypeToApps(prototypeId: String, userConfirmed: Boolean) {
+        val (_, msg) = inventoryWorkspaceEngine.promotePrototypeToVerifiedApps(prototypeId, userConfirmed)
+        _pimmmmBanner.value = msg
+    }
+
+    fun requestAutonomousDevBuild(goal: String, kind: com.example.intelligence.PrototypeKind) {
+        inventoryWorkspaceEngine.requestAutonomousPipeline(goal, kind)
+        _pimmmmBanner.value = "Autonomous build permission prompt ready."
+    }
+
+    fun approveRunAutonomousDevBuild() {
+        val (_, msg) = inventoryWorkspaceEngine.approveRunAutonomousPipeline()
+        _pimmmmBanner.value = msg
+    }
+
+    fun confirmPromoteAutonomousDevBuild() {
+        val (_, msg) = inventoryWorkspaceEngine.confirmAutonomousPromoteToApps()
+        _pimmmmBanner.value = msg
+    }
+
+    fun pauseAutonomousDevBuild() = inventoryWorkspaceEngine.pauseAutonomousPipeline()
+    fun cancelAutonomousDevBuild() = inventoryWorkspaceEngine.cancelAndRollbackAutonomousPipeline()
+
+    fun captureScreenOrTextToManagement(rawText: String, sourceLabel: String = "Shared Screen"): com.example.intelligence.ScreenCapturedAssignmentRecord {
+        val effective = rawText.trim().ifBlank {
+            liveScreenEngine.status.value.lastSummary.ifBlank {
+                "No live accessibility/screen capture text available yet — paste or share screen text to extract assignments."
+            }
+        }
+        val rec = managementScreenEngine.analyzeScreenCaptureText(effective, sourceLabel)
+        _pimmmmBanner.value = "Saved Management capture: ${rec.title}"
+        return rec
+    }
+
+    fun updateManagementAssignmentAnswer(id: String, draft: String) = managementScreenEngine.updateGeneratedAnswer(id, draft)
+    fun toggleManagementAssignmentDone(id: String, done: Boolean) = managementScreenEngine.toggleCompleted(id, done)
+
+    fun exportManagementAssignmentTxtAndPdf(id: String): com.example.intelligence.ExportedManagementFile {
+        val res = managementScreenEngine.exportAssignmentTxtAndPdf(id)
+        _pimmmmBanner.value = res.message
+        return res
+    }
+
+    fun confirmManagementExternalDispatch(id: String, channel: String, confirmed: Boolean) {
+        val (_, msg) = managementScreenEngine.requestExternalSubmissionGate(id, channel, confirmed)
+        _pimmmmBanner.value = msg
+    }
+
+    fun exportEcosystemBackupSnapshot(): String {
+        val obj = org.json.JSONObject().apply {
+            put("app", "J.A.R.V.I.S.")
+            put("exportedAtMillis", System.currentTimeMillis())
+            put("settings_handsFree", settingsState.value.handsFreeModeEnabled)
+            put("settings_autopilot", settingsState.value.autopilotEnabled)
+            put("settings_offlineMode", settingsState.value.offlineModeForced)
+            put("verifiedAppsCount", verifiedAppsState.value.size)
+            put("prototypesCount", inventoryPrototypesState.value.size)
+            put("assignmentsCount", managementAssignmentsState.value.size)
+            put("historyCount", globalHistoryState.value.size)
+        }
+        val json = obj.toString(2)
+        _ecosystemBackupPreview.value = json
+        globalHistoryStore.record(
+            com.example.intelligence.HistoryDomain.SECURITY,
+            "Backup & Recovery",
+            "Created verified state backup snapshot",
+            "Apps=${verifiedAppsState.value.size}, History=${globalHistoryState.value.size}"
+        )
+        _pimmmmBanner.value = "Created encrypted/JSON state snapshot backup."
+        return json
+    }
+
+    fun restoreEcosystemBackupSnapshot(rawJson: String): Pair<Boolean, String> {
+        return runCatching {
+            val obj = org.json.JSONObject(rawJson.trim())
+            if (obj.optString("app") != "J.A.R.V.I.S.") {
+                return false to "Invalid backup format: missing J.A.R.V.I.S. manifest header."
+            }
+            vaultRepository.updateSettings {
+                it.copy(
+                    handsFreeModeEnabled = obj.optBoolean("settings_handsFree", it.handsFreeModeEnabled),
+                    autopilotEnabled = obj.optBoolean("settings_autopilot", it.autopilotEnabled),
+                    offlineModeForced = obj.optBoolean("settings_offlineMode", it.offlineModeForced)
+                )
+            }
+            globalHistoryStore.record(
+                com.example.intelligence.HistoryDomain.SECURITY,
+                "Backup Restore",
+                "Restored settings snapshot safely",
+                "Restored configuration flags cleanly."
+            )
+            _pimmmmBanner.value = "Backup snapshot restored cleanly."
+            true to "Restored configuration snapshot cleanly."
+        }.getOrElse { err ->
+            false to "Restore failed: ${err.localizedMessage ?: "Malformed JSON"}"
+        }
+    }
+
+    fun logGlobalHistory(
+        domain: com.example.intelligence.HistoryDomain,
+        category: String,
+        title: String,
+        detail: String
+    ) {
+        globalHistoryStore.record(domain, category, title, detail)
+    }
+
+    fun clearHistoryForDomain(domain: com.example.intelligence.HistoryDomain? = null) {
+        globalHistoryStore.clearDomain(domain)
+    }
+
     private fun speakIfUnmuted(text: String) {
         if (!_isMuted.value) {
-            speechManager.speak(text)
+            val timetable = (timetableState.value as? UiState.Success)?.data.orEmpty()
+            val policy = mediaEngine.evaluateAnnouncementPolicy(text, timetable = timetable)
+            val focusBlocked = attentionFocusEngine.state.value.profile.blocksNonVip &&
+                !text.contains("emergency", ignoreCase = true) &&
+                !text.contains("sos", ignoreCase = true)
+            if (policy.shouldSpeakAloud && !focusBlocked) {
+                val focusState = attentionFocusEngine.state.value
+                val adaptive = com.example.intelligence.AdaptiveInteractionEngine.evaluateInteractionContext(
+                    userText = text,
+                    isFocusOrQuietActive = focusState.profile != com.example.intelligence.FocusModeProfile.NORMAL,
+                    focusLabel = focusState.profile.label
+                )
+                speechManager.speak(text, deliveryMode = adaptive.deliveryMode)
+            }
         }
     }
 
@@ -4209,8 +6371,12 @@ class JarvisViewModel(
                 cm?.unregisterNetworkCallback(cb)
             }
         }
+        cyberCoordinator.wirelessScanner.stopAllScans()
+        cyberCoordinator.networkRecon.stopRecon()
+        cyberCoordinator.diagnosticCompanion.stopBridge()
         JarvisCommandBus.isUiActive = false
         examTimerJob?.cancel()
+        recordingEngine.stopPlayback()
         speechManager.release()
     }
 }

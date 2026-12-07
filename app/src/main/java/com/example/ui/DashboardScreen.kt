@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Style
@@ -32,12 +34,27 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.LocalPharmacy
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,6 +63,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -71,6 +89,20 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.hardware.PermissionAuditEntry
+import com.example.intelligence.AcademicAssignmentRecord
+import com.example.intelligence.CommunicationThreadSummary
+import com.example.intelligence.CompanionDeviceBridgeConfig
+import com.example.intelligence.SavedLocationPlace
+import com.example.intelligence.SavedPlaceCategory
+import com.example.intelligence.CoreCognitiveAbility
+import com.example.intelligence.DigitalTwinSnapshot
+import com.example.intelligence.EmailDraftSpec
+import com.example.intelligence.JarvisPerformanceEngine
+import com.example.intelligence.MissionPriority
+import com.example.intelligence.MissionRecord
+import com.example.intelligence.PredictionInsight
+import com.example.intelligence.ProactiveAlertItem
 import com.example.model.CallButlerLog
 import com.example.model.CreationItem
 import com.example.model.EmergencyProfile
@@ -99,13 +131,17 @@ import java.util.Locale
 
 enum class DashboardSection(val label: String, val icon: ImageVector) {
     PDFS("My PDFs", Icons.Filled.PictureAsPdf),
+    MISSIONS("Missions", Icons.Filled.Flag),
+    TWIN("Twin", Icons.Filled.Memory),
     TIMELINE("Timeline", Icons.Filled.History),
     TIMETABLE("Timetable", Icons.Filled.CalendarMonth),
     REMINDERS("Reminders", Icons.Filled.Alarm),
     FAVOURITES("Favourites", Icons.Filled.Favorite),
     MONEY("Money", Icons.Filled.AccountBalanceWallet),
     STUDIO("Studio", Icons.Filled.Brush),
-    GUARD("Guard & SOS", Icons.Filled.Shield)
+    GUARD("Guard & SOS", Icons.Filled.Shield),
+    LABS("Labs & AI", Icons.Filled.AutoAwesome),
+    COMMAND_CENTRE("Command", Icons.Filled.Tune)
 }
 
 @Composable
@@ -150,6 +186,40 @@ fun DashboardScreen(
     onLogSleep: (String, String, Double, String) -> Unit = { _, _, _, _ -> },
     onSaveEmergencyProfile: (EmergencyProfile) -> Unit = {},
     onTriggerSos: () -> Unit = {},
+    onCancelSos: () -> Unit = {},
+    commandCentreState: CommandCentreUiState = CommandCentreUiState(),
+    commandCentreActions: CommandCentreActions = CommandCentreActions(),
+    missions: List<MissionRecord> = emptyList(),
+    academicAssignments: List<AcademicAssignmentRecord> = emptyList(),
+    proactiveAlerts: List<ProactiveAlertItem> = emptyList(),
+    predictions: List<PredictionInsight> = emptyList(),
+    triagedThreads: List<CommunicationThreadSummary> = emptyList(),
+    digitalTwin: DigitalTwinSnapshot? = null,
+    companionBridge: CompanionDeviceBridgeConfig = CompanionDeviceBridgeConfig(),
+    pairedBluetoothDevices: List<String> = emptyList(),
+    onScheduleMission: (String, String, MissionPriority, List<String>) -> Unit = { _, _, _, _ -> },
+    onPauseMission: (String) -> Unit = {},
+    onResumeMission: (String) -> Unit = {},
+    onCancelMission: (String) -> Unit = {},
+    onCycleMissionPriority: (String) -> Unit = {},
+    onRunMissionTick: () -> Unit = {},
+    onRefreshInsights: () -> Unit = {},
+    onDismissProactiveAlert: (String) -> Unit = {},
+    onSolveAssignment: (AcademicAssignmentRecord) -> Unit = {},
+    onLaunchEmailDraft: (EmailDraftSpec) -> Unit = {},
+    onRefreshTwin: () -> Unit = {},
+    onSaveCompanionWebhook: (String, String) -> Unit = { _, _ -> },
+    onDispatchCompanionAction: (String, String) -> Unit = { _, _ -> },
+    revokedPermissions: List<PermissionAuditEntry> = emptyList(),
+    savedLocations: List<SavedLocationPlace> = emptyList(),
+    onSaveLocation: (String, SavedPlaceCategory, String) -> Unit = { _, _, _ -> },
+    onRemoveLocation: (String) -> Unit = {},
+    onNavigateLocation: (String) -> Unit = {},
+    onRotatePairingSecret: () -> Unit = {},
+    pairingSecretPreview: String = "",
+    onOpenPermissionsSettings: () -> Unit = {},
+    advancedState: AdvancedIntelligenceUiState = AdvancedIntelligenceUiState(),
+    advancedActions: AdvancedIntelligenceActions = AdvancedIntelligenceActions(),
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember(initialSection) { mutableStateOf(initialSection) }
@@ -257,6 +327,8 @@ fun DashboardScreen(
                 val selected = activeSection == section
                 val countBadge = when (section) {
                     DashboardSection.PDFS -> pdfs.size
+                    DashboardSection.MISSIONS -> missions.count { !it.isTerminal() } + academicAssignments.count { !it.solved }
+                    DashboardSection.TWIN -> digitalTwin?.realLimitations?.size ?: 0
                     DashboardSection.TIMELINE -> timeline.size
                     DashboardSection.TIMETABLE -> timetable.size
                     DashboardSection.REMINDERS -> tasks.count { !it.completed } + pdfs.count { it.reminderTimeMillis != null && !it.reminderFired }
@@ -264,6 +336,8 @@ fun DashboardScreen(
                     DashboardSection.MONEY -> expenses.size
                     DashboardSection.STUDIO -> creations.size
                     DashboardSection.GUARD -> callButlerLogs.size + scamAlerts.size
+                    DashboardSection.LABS -> advancedState.recordedClips.size + advancedState.opportunities.size + advancedState.futureWatches.size
+                    DashboardSection.COMMAND_CENTRE -> commandCentreState.workflows.count { it.enabled } + commandCentreState.offlineQueue.size
                 }
                 Surface(
                     onClick = { activeSection = section },
@@ -296,6 +370,45 @@ fun DashboardScreen(
 
         // Active Dashboard Section Content
         when (activeSection) {
+            DashboardSection.MISSIONS -> {
+                MissionsAndProactiveSection(
+                    missions = missions,
+                    academicAssignments = academicAssignments,
+                    proactiveAlerts = proactiveAlerts,
+                    predictions = predictions,
+                    triagedThreads = triagedThreads,
+                    onScheduleMission = onScheduleMission,
+                    onPauseMission = onPauseMission,
+                    onResumeMission = onResumeMission,
+                    onCancelMission = onCancelMission,
+                    onCycleMissionPriority = onCycleMissionPriority,
+                    onRunMissionTick = onRunMissionTick,
+                    onRefreshInsights = onRefreshInsights,
+                    onDismissProactiveAlert = onDismissProactiveAlert,
+                    onSolveAssignment = onSolveAssignment,
+                    onLaunchEmailDraft = onLaunchEmailDraft
+                )
+            }
+
+            DashboardSection.TWIN -> {
+                DigitalTwinAndWorldSection(
+                    twin = digitalTwin,
+                    companionBridge = companionBridge,
+                    pairedBluetoothDevices = pairedBluetoothDevices,
+                    onRefreshTwin = onRefreshTwin,
+                    onSaveCompanionWebhook = onSaveCompanionWebhook,
+                    onDispatchCompanionAction = onDispatchCompanionAction,
+                    revokedPermissions = revokedPermissions,
+                    savedLocations = savedLocations,
+                    onSaveLocation = onSaveLocation,
+                    onRemoveLocation = onRemoveLocation,
+                    onNavigateLocation = onNavigateLocation,
+                    onRotatePairingSecret = onRotatePairingSecret,
+                    pairingSecretPreview = pairingSecretPreview,
+                    onOpenPermissionsSettings = onOpenPermissionsSettings
+                )
+            }
+
             DashboardSection.PDFS -> {
                 OutlinedTextField(
                     value = pdfSearchQuery,
@@ -624,9 +737,25 @@ fun DashboardScreen(
                     sleepLogs = sleepLogs,
                     callButlerLogs = callButlerLogs,
                     scamAlerts = scamAlerts,
+                    sosCountdown = commandCentreState.sosCountdown,
                     onSaveEmergencyProfile = onSaveEmergencyProfile,
                     onTriggerSos = onTriggerSos,
+                    onCancelSos = onCancelSos,
                     onLogSleep = onLogSleep
+                )
+            }
+
+            DashboardSection.LABS -> {
+                AdvancedIntelligenceWorkspace(
+                    state = advancedState,
+                    actions = advancedActions
+                )
+            }
+
+            DashboardSection.COMMAND_CENTRE -> {
+                CommandCentreSection(
+                    state = commandCentreState,
+                    actions = commandCentreActions
                 )
             }
         }
@@ -1243,8 +1372,10 @@ private fun GuardAndSosSection(
     sleepLogs: List<HealthSleepLog>,
     callButlerLogs: List<CallButlerLog>,
     scamAlerts: List<ScamAlertItem>,
+    sosCountdown: com.example.intelligence.EmergencyCountdownState = com.example.intelligence.EmergencyCountdownState(),
     onSaveEmergencyProfile: (EmergencyProfile) -> Unit,
     onTriggerSos: () -> Unit,
+    onCancelSos: () -> Unit = {},
     onLogSleep: (String, String, Double, String) -> Unit
 ) {
     var bloodGroup by remember(emergencyProfile) { mutableStateOf(emergencyProfile.bloodGroup) }
@@ -1265,6 +1396,26 @@ private fun GuardAndSosSection(
             OutlinedTextField(value = contacts, onValueChange = { contacts = it }, label = { Text("Emergency Contacts") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("SOS Phone / WhatsApp (+234...)") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = medNotes, onValueChange = { medNotes = it }, label = { Text("Medical Notes / Allergies") }, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            if (sosCountdown.isActive) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "SOS firing in ${sosCountdown.secondsRemaining}s...",
+                        color = AlertCrimson,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Button(
+                        onClick = onCancelSos,
+                        colors = ButtonDefaults.buttonColors(containerColor = StarkGold, contentColor = ObsidianBlack),
+                        modifier = Modifier.testTag("cancel_sos_button")
+                    ) {
+                        Text("CANCEL SOS", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { onSaveEmergencyProfile(EmergencyProfile(bloodGroup, genotype, contacts, phone, medNotes)) },
@@ -1332,5 +1483,615 @@ private fun GuardAndSosSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MissionsAndProactiveSection(
+    missions: List<MissionRecord>,
+    academicAssignments: List<AcademicAssignmentRecord>,
+    proactiveAlerts: List<ProactiveAlertItem>,
+    predictions: List<PredictionInsight>,
+    triagedThreads: List<CommunicationThreadSummary>,
+    onScheduleMission: (String, String, MissionPriority, List<String>) -> Unit,
+    onPauseMission: (String) -> Unit,
+    onResumeMission: (String) -> Unit,
+    onCancelMission: (String) -> Unit,
+    onCycleMissionPriority: (String) -> Unit,
+    onRunMissionTick: () -> Unit,
+    onRefreshInsights: () -> Unit,
+    onDismissProactiveAlert: (String) -> Unit,
+    onSolveAssignment: (AcademicAssignmentRecord) -> Unit,
+    onLaunchEmailDraft: (EmailDraftSpec) -> Unit
+) {
+    var mTitle by remember { mutableStateOf("") }
+    var mGoal by remember { mutableStateOf("") }
+    var mSteps by remember { mutableStateOf("") }
+    var mPriority by remember { mutableStateOf(MissionPriority.HIGH) }
+    var emailTo by remember { mutableStateOf("") }
+    var emailSubject by remember { mutableStateOf("") }
+    var emailBody by remember { mutableStateOf("") }
+    var pendingEmailConfirm by remember { mutableStateOf<EmailDraftSpec?>(null) }
+
+    // 1. Mission Control Scheduler Card
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+        border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("MISSION CONTROL (${missions.count { !it.isTerminal() }} ACTIVE)", style = MaterialTheme.typography.titleSmall, color = ArcCyan, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = onRunMissionTick, border = BorderStroke(1.dp, EmeraldOnline), modifier = Modifier.testTag("mission_run_tick_btn")) {
+                        Text("Step Next", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                    }
+                    OutlinedButton(onClick = onRefreshInsights, border = BorderStroke(1.dp, StarkGold), modifier = Modifier.testTag("refresh_insights_btn")) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh insights", tint = StarkGold, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+            OutlinedTextField(value = mTitle, onValueChange = { mTitle = it }, label = { Text("Mission Title (e.g. MEE 201 Exam Prep)") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth().testTag("mission_title_input"))
+            OutlinedTextField(value = mGoal, onValueChange = { mGoal = it }, label = { Text("Goal / Outcome") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth().testTag("mission_goal_input"))
+            OutlinedTextField(value = mSteps, onValueChange = { mSteps = it }, label = { Text("Ordered Steps (comma-separated, optional)") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MissionPriority.values().forEach { p ->
+                    val sel = mPriority == p
+                    Surface(
+                        onClick = { mPriority = p },
+                        color = if (sel) ArcCyan.copy(alpha = 0.22f) else HudSurface,
+                        border = BorderStroke(1.dp, if (sel) ArcCyan else HudSurfaceBorder),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = p.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sel) ArcCyan else TextSecondary,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                        )
+                    }
+                }
+            }
+            Button(
+                onClick = {
+                    val steps = mSteps.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    onScheduleMission(mTitle, mGoal, mPriority, steps)
+                    mTitle = ""; mGoal = ""; mSteps = ""
+                },
+                enabled = mTitle.isNotBlank() || mGoal.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
+                modifier = Modifier.fillMaxWidth().testTag("mission_schedule_btn")
+            ) {
+                Text("Schedule Mission", fontWeight = FontWeight.Bold)
+            }
+
+            if (missions.isEmpty()) {
+                Text("No missions scheduled yet. Add one above or say 'Schedule mission study MEE 201'.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            } else {
+                missions.take(6).forEach { m ->
+                    Surface(
+                        color = HudSurface,
+                        border = BorderStroke(1.dp, if (m.status == com.example.intelligence.MissionStatus.DELAYED) AlertCrimson else HudSurfaceBorder),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("${m.title} [${m.priority.label}]", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text("${m.status.name} • ${m.progressPercent}%", style = MaterialTheme.typography.labelSmall, color = if (m.status == com.example.intelligence.MissionStatus.COMPLETED) EmeraldOnline else StarkGold)
+                            }
+                            LinearProgressIndicator(progress = { m.progressPercent / 100f }, modifier = Modifier.fillMaxWidth(), color = ArcCyan, trackColor = HudSurfaceElevated)
+                            if (!m.stallDetectedReason.isNullOrBlank()) {
+                                Text("Note: ${m.stallDetectedReason}", style = MaterialTheme.typography.labelSmall, color = AlertCrimson)
+                            }
+                            if (!m.isTerminal()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (m.status == com.example.intelligence.MissionStatus.PAUSED) {
+                                        OutlinedButton(onClick = { onResumeMission(m.id) }, border = BorderStroke(1.dp, EmeraldOnline)) {
+                                            Icon(Icons.Filled.PlayArrow, contentDescription = "Resume", tint = EmeraldOnline, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Resume", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                                        }
+                                    } else {
+                                        OutlinedButton(onClick = { onPauseMission(m.id) }, border = BorderStroke(1.dp, StarkGold)) {
+                                            Icon(Icons.Filled.Pause, contentDescription = "Pause", tint = StarkGold, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Pause", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                                        }
+                                    }
+                                    OutlinedButton(onClick = { onCycleMissionPriority(m.id) }, border = BorderStroke(1.dp, ArcCyan)) {
+                                        Text("Priority", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+                                    }
+                                    OutlinedButton(onClick = { onCancelMission(m.id) }, border = BorderStroke(1.dp, AlertCrimson)) {
+                                        Text("Cancel", style = MaterialTheme.typography.labelSmall, color = AlertCrimson)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Predictive Engine Insights (Evidence + Explicit Uncertainty Caveat)
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+        border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.TrendingUp, contentDescription = null, tint = StarkGold, modifier = Modifier.size(18.dp))
+                Text("PREDICTIVE INTELLIGENCE (${predictions.size})", style = MaterialTheme.typography.titleSmall, color = StarkGold, fontWeight = FontWeight.Bold)
+            }
+            if (predictions.isEmpty()) {
+                Text("No risk spikes forecast from current exams, expenses, sleep logs, or task backlog.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            } else {
+                predictions.forEach { p ->
+                    Surface(color = HudSurface, border = BorderStroke(1.dp, HudSurfaceBorder), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("${p.domain} (${p.likelihoodPercent}% est.)", style = MaterialTheme.typography.labelMedium, color = StarkGold, fontWeight = FontWeight.Bold)
+                            Text(p.forecastHeadline, style = MaterialTheme.typography.bodySmall, color = Color.White)
+                            Text("Evidence: ${p.evidence.joinToString("; ")}", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+                            Text(p.uncertaintyCaveat, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                            Text("Preventive Action: ${p.recommendedPreventiveAction}", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Proactive Academic Assignments & Personal Alerts
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+        border = BorderStroke(1.dp, EmeraldOnline.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("PROACTIVE ACADEMIC & PERSONAL RADAR", style = MaterialTheme.typography.titleSmall, color = EmeraldOnline, fontWeight = FontWeight.Bold)
+            academicAssignments.take(4).forEach { hw ->
+                Surface(color = HudSurface, border = BorderStroke(1.dp, HudSurfaceBorder), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("${hw.courseCode} • Due: ${hw.deadlineLabel}", style = MaterialTheme.typography.labelMedium, color = ArcCyan, fontWeight = FontWeight.Bold)
+                        Text(hw.verifiedSolutionNotes, style = MaterialTheme.typography.bodySmall, color = Color.White)
+                        if (!hw.solved) {
+                            OutlinedButton(onClick = { onSolveAssignment(hw) }, border = BorderStroke(1.dp, EmeraldOnline)) {
+                                Text("Solve with JARVIS", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                            }
+                        }
+                    }
+                }
+            }
+            proactiveAlerts.take(4).forEach { al ->
+                Surface(color = HudSurface, border = BorderStroke(1.dp, HudSurfaceBorder), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(al.title, style = MaterialTheme.typography.labelMedium, color = StarkGold, fontWeight = FontWeight.Bold)
+                            Text("${al.detail} • Action: ${al.suggestedAction}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                        TextButton(onClick = { onDismissProactiveAlert(al.signature) }) {
+                            Text("Dismiss", color = TextMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            if (academicAssignments.isEmpty() && proactiveAlerts.isEmpty()) {
+                Text("All clear — JARVIS automatically captures deadlines & assignments from notifications, screen share, and audio.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+        }
+    }
+
+    // 4. Communication Triage & Confirmed Outbound Email Composer
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+        border = BorderStroke(1.dp, HudSurfaceBorder),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Email, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(16.dp))
+                Text("COMMUNICATION TRIAGE (${triagedThreads.size})", style = MaterialTheme.typography.titleSmall, color = ArcCyan, fontWeight = FontWeight.Bold)
+            }
+            triagedThreads.take(3).forEach { t ->
+                Surface(color = HudSurface, border = BorderStroke(1.dp, HudSurfaceBorder), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("[${t.category.label}] ${t.sender} (${t.appName}) • ${t.unansweredMinutes}m ago", style = MaterialTheme.typography.labelSmall, color = StarkGold, fontWeight = FontWeight.Bold)
+                        Text(t.snippet, style = MaterialTheme.typography.bodySmall, color = Color.White)
+                        Text("Suggested Reply: ${t.suggestedReply}", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                    }
+                }
+            }
+            OutlinedTextField(value = emailTo, onValueChange = { emailTo = it }, label = { Text("Email Recipient (optional)") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = emailSubject, onValueChange = { emailSubject = it }, label = { Text("Email Subject") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = emailBody, onValueChange = { emailBody = it }, label = { Text("Draft Body") }, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            Button(
+                onClick = {
+                    pendingEmailConfirm = EmailDraftSpec(
+                        recipientEmail = emailTo,
+                        subject = emailSubject.ifBlank { "Update from Boss" },
+                        body = emailBody.ifBlank { "Hello, following up respectfully." }
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
+                modifier = Modifier.fillMaxWidth().testTag("prepare_email_draft_btn")
+            ) {
+                Text("Review & Confirm Email Draft", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    if (pendingEmailConfirm != null) {
+        val draft = pendingEmailConfirm!!
+        AlertDialog(
+            onDismissRequest = { pendingEmailConfirm = null },
+            containerColor = HudSurface,
+            title = { Text("Confirm Email Composer Launch", color = StarkGold) },
+            text = {
+                Text("To: ${draft.recipientEmail.ifBlank { "(choose in app)" }}\nSubject: ${draft.subject}\n\n${draft.body}", color = Color.White, style = MaterialTheme.typography.bodySmall)
+            },
+            confirmButton = {
+                Button(onClick = { onLaunchEmailDraft(draft); pendingEmailConfirm = null }, colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack)) {
+                    Text("Open Mail App", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingEmailConfirm = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DigitalTwinAndWorldSection(
+    twin: DigitalTwinSnapshot?,
+    companionBridge: CompanionDeviceBridgeConfig,
+    pairedBluetoothDevices: List<String>,
+    onRefreshTwin: () -> Unit,
+    onSaveCompanionWebhook: (String, String) -> Unit,
+    onDispatchCompanionAction: (String, String) -> Unit,
+    revokedPermissions: List<PermissionAuditEntry> = emptyList(),
+    savedLocations: List<SavedLocationPlace> = emptyList(),
+    onSaveLocation: (String, SavedPlaceCategory, String) -> Unit = { _, _, _ -> },
+    onRemoveLocation: (String) -> Unit = {},
+    onNavigateLocation: (String) -> Unit = {},
+    onRotatePairingSecret: () -> Unit = {},
+    pairingSecretPreview: String = "",
+    onOpenPermissionsSettings: () -> Unit = {}
+) {
+    var webhookUrl by remember(companionBridge.webhookUrl) { mutableStateOf(companionBridge.webhookUrl) }
+    var deviceLabel by remember(companionBridge.deviceLabel) { mutableStateOf(companionBridge.deviceLabel) }
+    var bridgeCommand by remember { mutableStateOf("open_study_notes") }
+    var pendingBridgeDispatch by remember { mutableStateOf(false) }
+
+    // 1. Revoked Permissions Alert Card (if any detected)
+    if (revokedPermissions.isNotEmpty()) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = AlertCrimson.copy(alpha = 0.15f)),
+            border = BorderStroke(1.dp, AlertCrimson),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.Warning, contentDescription = null, tint = AlertCrimson, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "REVOKED PERMISSIONS DETECTED (${revokedPermissions.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = AlertCrimson,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "Android or user revoked previously granted permissions. Features like SMS dispatch, Call Butler, or Location will be limited.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White
+                )
+                revokedPermissions.forEach { entry ->
+                    Text(
+                        text = "• ${entry.label}: ${entry.capabilityImpact}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AlertCrimson
+                    )
+                }
+                Button(
+                    onClick = onOpenPermissionsSettings,
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertCrimson, contentColor = Color.White),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fix_permissions_btn")
+                ) {
+                    Text("Re-grant in Device Settings", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    // 2. Jarvis Live Digital Twin Card
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+        border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("JARVIS LIVE DIGITAL TWIN", style = MaterialTheme.typography.titleSmall, color = ArcCyan, fontWeight = FontWeight.Bold)
+                OutlinedButton(onClick = onRefreshTwin, border = BorderStroke(1.dp, ArcCyan), modifier = Modifier.testTag("twin_refresh_btn")) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh Twin", tint = ArcCyan, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Sync", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+                }
+            }
+
+            if (twin == null) {
+                Text("Tap Sync to capture live verified runtime readiness.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            } else {
+                Text(
+                    text = "Battery ${twin.deviceBatteryPercent}% • ${if (twin.isNetworkConnected) "Online" else "Offline"} • App: ${twin.activeForegroundApp} • ${twin.installedAppsCount} apps",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White
+                )
+                Text(
+                    text = "Screen=${twin.screenPerception.state.name} (${twin.screenPerception.snapshotCount} frames) • Audio=${twin.audioPerceptionState.name} • Missions=${twin.activeMissions.size} • Autonomy=${twin.autonomyLevel.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ArcCyan
+                )
+                Text(
+                    text = "6 Core Abilities: " + CoreCognitiveAbility.entries.joinToString(" | ") { "${it.label}:${twin.coreAbilitiesCoverage[it] ?: 0}" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = EmeraldOnline
+                )
+                twin.permissionStatuses.forEach { p ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(p.name, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text(p.status, style = MaterialTheme.typography.labelSmall, color = if (p.ok) EmeraldOnline else StarkGold, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text("Turbo Performance & Circuits:", style = MaterialTheme.typography.labelMedium, color = StarkGold, fontWeight = FontWeight.Bold)
+                Text(JarvisPerformanceEngine.getTurboDiagnosticsReport(), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+
+                if (twin.realLimitations.isNotEmpty()) {
+                    Text("Honest Active Limitations (${twin.realLimitations.size}):", style = MaterialTheme.typography.labelMedium, color = AlertCrimson, fontWeight = FontWeight.Bold)
+                    twin.realLimitations.forEach { lim ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+                            Icon(Icons.Filled.Warning, contentDescription = null, tint = AlertCrimson, modifier = Modifier.size(14.dp))
+                            Text(lim, style = MaterialTheme.typography.labelSmall, color = AlertCrimson)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Saved Locations & Proximity Navigation Card
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+        border = BorderStroke(1.dp, HudSurfaceBorder),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.LocationOn, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(16.dp))
+                Text("SAVED LOCATIONS & NEARBY INTELLIGENCE", style = MaterialTheme.typography.titleSmall, color = ArcCyan, fontWeight = FontWeight.Bold)
+            }
+
+            if (savedLocations.isEmpty()) {
+                Text(
+                    text = "No saved locations. Add Home, Campus/Work, or custom places below for rapid navigation & ETA.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            } else {
+                savedLocations.forEach { place ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(HudSurface)
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${place.label} [${place.category}]", style = MaterialTheme.typography.labelMedium, color = StarkGold)
+                            Text(place.addressOrQuery, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { onNavigateLocation(place.addressOrQuery) },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("nav_location_${place.id}")
+                            ) {
+                                Icon(Icons.Filled.Navigation, contentDescription = "Navigate", tint = ArcCyan)
+                            }
+                            IconButton(
+                                onClick = { onRemoveLocation(place.id) },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("delete_location_${place.id}")
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = TextMuted)
+                            }
+                        }
+                    }
+                }
+            }
+
+            var newLabel by remember { mutableStateOf("") }
+            var newAddress by remember { mutableStateOf("") }
+            var newCategory by remember { mutableStateOf(SavedPlaceCategory.CUSTOM) }
+
+            OutlinedTextField(
+                value = newLabel,
+                onValueChange = { newLabel = it },
+                label = { Text("Place Name (e.g. Campus Library, Dorm, Mom)") },
+                singleLine = true,
+                colors = hudTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("new_loc_label_input")
+            )
+            OutlinedTextField(
+                value = newAddress,
+                onValueChange = { newAddress = it },
+                label = { Text("Address or Lat,Lng (e.g. Faculty of Engineering)") },
+                singleLine = true,
+                colors = hudTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("new_loc_address_input")
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SavedPlaceCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = newCategory == cat,
+                        onClick = { newCategory = cat },
+                        label = { Text(cat.name, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("loc_cat_chip_${cat.name}")
+                    )
+                }
+            }
+            Button(
+                onClick = {
+                    if (newLabel.isNotBlank() && newAddress.isNotBlank()) {
+                        onSaveLocation(newLabel, newCategory, newAddress)
+                        newLabel = ""
+                        newAddress = ""
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("save_location_btn")
+            ) {
+                Text("Save Place", fontWeight = FontWeight.SemiBold)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onNavigateLocation("hospital") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("find_hospital_btn"),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Filled.LocalHospital, contentDescription = null, modifier = Modifier.size(14.dp), tint = AlertCrimson)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Find Hospital", style = MaterialTheme.typography.labelSmall, color = AlertCrimson)
+                }
+                OutlinedButton(
+                    onClick = { onNavigateLocation("pharmacy") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("find_pharmacy_btn"),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Filled.LocalPharmacy, contentDescription = null, modifier = Modifier.size(14.dp), tint = EmeraldOnline)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Find Pharmacy", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                }
+            }
+        }
+    }
+
+    // 4. World Interaction: Bluetooth Devices + HMAC-SHA256 Signed Companion PC/IoT Bridge
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+        border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Bluetooth, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(16.dp))
+                Text("WORLD BRIDGE & COMPANION ENDPOINT", style = MaterialTheme.typography.titleSmall, color = StarkGold, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = if (pairedBluetoothDevices.isEmpty()) "Paired Bluetooth: None visible (or Bluetooth Connect permission needed)." else "Paired Bluetooth: ${pairedBluetoothDevices.joinToString(", ")}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            // HMAC Pairing Secret Preview and Rotation
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(HudSurface)
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("HMAC-SHA256 PAIRING SECRET", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+                    Text(
+                        text = if (pairingSecretPreview.isNotBlank()) pairingSecretPreview else "(Keystore hardware-backed)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRotatePairingSecret,
+                    modifier = Modifier.testTag("rotate_secret_btn"),
+                    border = BorderStroke(1.dp, StarkGold)
+                ) {
+                    Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(12.dp), tint = StarkGold)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Rotate", color = StarkGold, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
+            OutlinedTextField(value = deviceLabel, onValueChange = { deviceLabel = it }, label = { Text("Target Label (e.g. Lab PC)") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = webhookUrl, onValueChange = { webhookUrl = it }, label = { Text("Companion PC / IoT Webhook URL (http(s)://...)") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth().testTag("companion_webhook_input"))
+            OutlinedTextField(value = bridgeCommand, onValueChange = { bridgeCommand = it }, label = { Text("Action Command") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
+            if (companionBridge.lastDispatchStatus.isNotBlank()) {
+                Text("Last Bridge Status: ${companionBridge.lastDispatchStatus}", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onSaveCompanionWebhook(webhookUrl, deviceLabel) },
+                    border = BorderStroke(1.dp, ArcCyan),
+                    modifier = Modifier.weight(1f).testTag("save_companion_webhook_btn")
+                ) {
+                    Text("Save Endpoint", color = ArcCyan)
+                }
+                Button(
+                    onClick = { pendingBridgeDispatch = true },
+                    enabled = webhookUrl.startsWith("http"),
+                    colors = ButtonDefaults.buttonColors(containerColor = StarkGold, contentColor = ObsidianBlack),
+                    modifier = Modifier.weight(1f).testTag("dispatch_companion_btn")
+                ) {
+                    Text("Send Action", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    if (pendingBridgeDispatch) {
+        AlertDialog(
+            onDismissRequest = { pendingBridgeDispatch = false },
+            containerColor = HudSurface,
+            title = { Text("Confirm Signed Companion Dispatch", color = StarkGold) },
+            text = { Text("Send HMAC-SHA256 signed action \"$bridgeCommand\" to $deviceLabel ($webhookUrl)?", color = Color.White, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingBridgeDispatch = false
+                        onDispatchCompanionAction(bridgeCommand, "Triggered from Digital Twin")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StarkGold, contentColor = ObsidianBlack)
+                ) {
+                    Text("Confirm Send", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBridgeDispatch = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 }

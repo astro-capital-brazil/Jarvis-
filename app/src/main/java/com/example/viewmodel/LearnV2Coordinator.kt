@@ -33,6 +33,30 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.example.data.JarvisMathEngine
+import com.example.data.SupabaseAiClient
+import com.example.intelligence.AdaptiveLearningEngine
+import com.example.intelligence.AgentTaskLifecycleState
+import com.example.intelligence.AutonomyLevel
+import com.example.intelligence.BrainId
+import com.example.intelligence.ContextAndNluEngine
+import com.example.intelligence.ExecutionMonitor
+import com.example.intelligence.HelperAgentType
+import com.example.intelligence.HelperAgentsEngine
+import com.example.intelligence.IntelligenceOrchestrator
+import com.example.intelligence.IntelligenceSurface
+import com.example.intelligence.JarvisIntentKind
+import com.example.intelligence.JarvisPerformanceEngine
+import com.example.intelligence.JarvisTaskManager
+import com.example.intelligence.PerformanceMetricReport
+import com.example.intelligence.QualityControlGate
+import com.example.intelligence.SecurityAgent
+import com.example.intelligence.SharedIntelligenceCore
+import com.example.intelligence.ToolCategory
+import com.example.intelligence.OrchestratorOutcome
+import com.example.model.JarvisMode
+import com.example.model.MemoryCategory
+import com.example.model.UserProfileMemory
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,10 +69,19 @@ class LearnV2Coordinator(
     private val aiRepository: JarvisAiRepository,
     private val phoneControlManager: PhoneControlManager,
     private val scope: CoroutineScope,
-    private val webAgent: JarvisWebAgent = JarvisWebAgent()
+    private val webAgent: JarvisWebAgent = JarvisWebAgent(),
+    val adaptiveLearningEngine: AdaptiveLearningEngine? = null,
+    val executionMonitor: ExecutionMonitor? = null,
+    val intelligenceOrchestrator: IntelligenceOrchestrator? = null,
+    val profileMemoryProvider: () -> UserProfileMemory? = { null },
+    private val securityAgent: SecurityAgent? = null,
+    private val taskManager: JarvisTaskManager? = null,
+    private val supabaseAiClient: SupabaseAiClient? = null
 ) {
     val repository = LearnV2Repository(appContext)
-    val memoryManager: JarvisMemoryManager = JarvisMemoryManager.getInstance(appContext)
+    val memoryManager: JarvisMemoryManager = JarvisMemoryManager.getInstance(appContext).also {
+        it.attachSupabaseAiClient(supabaseAiClient)
+    }
 
     private val _learnRoute = MutableStateFlow(LearnRoute.HOME)
     val learnRoute: StateFlow<LearnRoute> = _learnRoute.asStateFlow()
@@ -75,6 +108,9 @@ class LearnV2Coordinator(
 
     private val _studyStreamingReply = MutableStateFlow<String?>(null)
     val studyStreamingReply: StateFlow<String?> = _studyStreamingReply.asStateFlow()
+
+    private val _studyOrchestratorStatus = MutableStateFlow<String?>(null)
+    val studyOrchestratorStatus: StateFlow<String?> = _studyOrchestratorStatus.asStateFlow()
 
     private val _navigateToLearnSignal = MutableStateFlow(0)
     val navigateToLearnSignal: StateFlow<Int> = _navigateToLearnSignal.asStateFlow()
@@ -287,11 +323,113 @@ class LearnV2Coordinator(
         }
 
         scope.launch {
+            val startedAtMs = System.currentTimeMillis()
             vaultRepository.logGeneralInteraction("Study", "Study: ${text.take(70)}", "Learn", text.take(40))
             var session = ensureActiveStudySession()
-            val isCasualTurn = JarvisOfflineBrain.isGreeting(text) || JarvisOfflineBrain.isGistOrCasualChat(text)
+
+            // 0. Zero-Trust Security Agent Gate (prompt injection & secret hygiene)
+            val secEval = securityAgent?.evaluateUserInput(text)
+            if (secEval != null && !secEval.allowed) {
+                val blocked = StudyMessage(
+                    id = UUID.randomUUID().toString(),
+                    isFromUser = false,
+                    text = secEval.blockMessage ?: "Blocked unsafe study instruction."
+                )
+                repository.upsertStudySession(
+                    session.copy(messages = session.messages + StudyMessage(id = UUID.randomUUID().toString(), isFromUser = true, text = displayMsg) + blocked)
+                )
+                return@launch
+            }
+
+            // 1. Natural Language & Colloquial Intent Normalization
+            val normalizedText = ContextAndNluEngine.normalizeNaturalText(text)
+            val cleanInput = normalizedText.trim().ifBlank { text }
+            val dispatchPlan = HelperAgentsEngine.classifyAndRoute(
+                rawInput = cleanInput,
+                hasAttachedImage = effectiveBitmap != null,
+                inStudyMode = true
+            )
+
+            // 2. Personality, Wit & Provocation Guard (JARVIS remains witty in Study Mode!)
+            com.example.viewmodel.JarvisPersonalityEngine.handleProvocation(cleanInput)?.let { jokeReply ->
+                val jokeMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = jokeReply)
+                repository.upsertStudySession(session.copy(messages = session.messages + StudyMessage(id = UUID.randomUUID().toString(), isFromUser = true, text = displayMsg) + jokeMsg))
+                JarvisPerformanceEngine.recordMetric(
+                    PerformanceMetricReport("StudyProvocation", 0L, System.currentTimeMillis() - startedAtMs, true, "LOCAL_OFFLINE")
+                )
+                return@launch
+            }
+
+            // 3. System / Diagnostics / Device Actions right from Study Mode (100% shared brain!)
+            val analysis = ContextAndNluEngine.analyze(
+                rawInput = cleanInput,
+                activeForegroundApp = phoneControlManager.getActiveForegroundLabel()
+            )
+            val shouldInterceptDirect = intelligenceOrchestrator != null && effectiveBitmap == null && (
+                analysis.selectedTools.contains(ToolCategory.DEVICE_APP_LAUNCH) ||
+                    dispatchPlan.isBrainInventoryQuery ||
+                    dispatchPlan.isToolsInventoryQuery ||
+                    dispatchPlan.isSystemDiagnosticsQuery ||
+                    dispatchPlan.isRememberProjectRequest
+                )
+            if (shouldInterceptDirect && intelligenceOrchestrator != null) {
+                _studyOrchestratorStatus.value = dispatchPlan.statusBannerText
+                val orchestratorResult = intelligenceOrchestrator.processCommandAsync(
+                    rawInput = cleanInput,
+                    autonomyLevel = AutonomyLevel.LEVEL_3_APPROVED,
+                    hasActivePdfOrStudyTopic = session.pdfId != null,
+                    onOpenStudyWorkspace = { "Study Workspace" },
+                    onRunFullDiagnosticsText = { liveStatuses ->
+                        com.example.intelligence.SelfDiagnosticEngine.formatUnifiedDiagnosticReport(
+                            intelChecks = com.example.intelligence.SelfDiagnosticEngine.buildIntelligenceChecks(
+                                devicePort = phoneControlManager,
+                                executionMonitor = executionMonitor ?: ExecutionMonitor(appContext, adaptiveLearningEngine ?: AdaptiveLearningEngine(appContext)),
+                                learningEngine = adaptiveLearningEngine ?: AdaptiveLearningEngine(appContext),
+                                memoryManager = memoryManager,
+                                speechManager = com.example.hardware.JarvisSpeechManager(appContext),
+                                permissionManager = com.example.hardware.JarvisPermissionManager(appContext),
+                                autonomyLevel = AutonomyLevel.LEVEL_3_APPROVED,
+                                autopilotEnabled = vaultRepository.settings.value.autopilotEnabled,
+                                isOnline = phoneControlManager.isNetworkConnected()
+                            ),
+                            brainStatuses = liveStatuses,
+                            changelog = HelperAgentsEngine.SYSTEM_CHANGELOG,
+                            securitySummary = securityAgent?.buildAuditSummary().orEmpty(),
+                            edgeDiagnostic = supabaseAiClient?.lastDiagnosticResult?.value
+                        )
+                    }
+                )
+                _studyOrchestratorStatus.value = null
+                if (orchestratorResult is OrchestratorOutcome.ExecutedReply) {
+                    val execMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = orchestratorResult.replyText)
+                    repository.upsertStudySession(session.copy(messages = session.messages + StudyMessage(id = UUID.randomUUID().toString(), isFromUser = true, text = displayMsg) + execMsg))
+                    JarvisPerformanceEngine.recordMetric(
+                        PerformanceMetricReport("StudyOrchestratorAction", 0L, System.currentTimeMillis() - startedAtMs, true, "ORCHESTRATOR")
+                    )
+                    return@launch
+                }
+            }
+
+            val priorTurns = SharedIntelligenceCore.studyMessagesToTurns(session.messages)
+            val preOnline = !vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected()
+            val earlyPdf = session.pdfId?.let { id -> vaultRepository.pdfs.value.firstOrNull { it.id == id } }
+            val sharedAnalysis = SharedIntelligenceCore.analyzeTurn(
+                surface = IntelligenceSurface.STUDY_TUTOR,
+                rawInput = cleanInput,
+                sessionTurns = priorTurns,
+                memoryManager = memoryManager,
+                attachedPdf = earlyPdf,
+                pdfs = vaultRepository.pdfs.value,
+                currentMode = JarvisMode.STUDY,
+                isOnline = preOnline,
+                offlineForced = vaultRepository.settings.value.offlineModeForced,
+                supabaseConfigured = supabaseAiClient?.isConfigured() == true,
+                lastEdgeDiagnostic = supabaseAiClient?.lastDiagnosticResult?.value
+            )
+
+            val isCasualTurn = sharedAnalysis.isGreeting || sharedAnalysis.isCasualTurn
             val updatedTitle = if ((session.title == "New Study" || session.title == "Study Session") && !isCasualTurn) {
-                session.pdfTitle ?: text.take(40)
+                session.pdfTitle ?: cleanInput.take(40)
             } else {
                 session.title
             }
@@ -307,42 +445,108 @@ class LearnV2Coordinator(
             )
             repository.upsertStudySession(session)
 
-            val attachedPdf = session.pdfId?.let { id -> vaultRepository.pdfs.value.firstOrNull { it.id == id } }
-                ?: resolveOrScanPdfByHint(text).also { found ->
+            val attachedPdf = earlyPdf
+                ?: resolveOrScanPdfByHint(cleanInput).also { found ->
                     if (found != null) {
                         session = session.copy(pdfId = found.id, pdfTitle = found.title)
                         repository.upsertStudySession(session)
                     }
                 }
 
+            // 3b. Ask concise clarification on genuinely incomplete/ambiguous stems (when not answering a Socratic confirmation)
+            if (effectiveBitmap == null &&
+                !session.awaitingUnderstandConfirm &&
+                sharedAnalysis.intentKind == JarvisIntentKind.AMBIGUOUS_OR_INCOMPLETE &&
+                sharedAnalysis.clarificationQuestion != null
+            ) {
+                val clarifyMsg = StudyMessage(
+                    id = UUID.randomUUID().toString(),
+                    isFromUser = false,
+                    text = sharedAnalysis.clarificationQuestion
+                )
+                repository.upsertStudySession(session.copy(messages = session.messages + clarifyMsg, awaitingUnderstandConfirm = false))
+                return@launch
+            }
+
+            // 4. Semantic Caching for general stateless study queries in Jarvis 1.0 mode
+            if (effectiveBitmap == null && !isCasualTurn && sharedAnalysis.coreference == null &&
+                session.persona == StudyPersona.JARVIS_1_0 && JarvisPerformanceEngine.isCacheableQuery(cleanInput)
+            ) {
+                val cached = JarvisPerformanceEngine.getCachedResponse(cleanInput)
+                if (!cached.isNullOrBlank()) {
+                    val jMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = cached)
+                    repository.upsertStudySession(session.copy(messages = session.messages + jMsg))
+                    JarvisPerformanceEngine.recordMetric(
+                        PerformanceMetricReport("StudyCacheHit", 0L, System.currentTimeMillis() - startedAtMs, true, "CACHE")
+                    )
+                    return@launch
+                }
+            }
+
+            // 5. Gather Student Past Weak Areas & Adaptive Learning Context
+            val lowScoreAttempts = learnHistory.value.filter { it.percent < 65 }.take(4)
+            val weakAreasSummary = if (lowScoreAttempts.isNotEmpty()) {
+                "Recent Student Weak Areas: " + lowScoreAttempts.joinToString("; ") { "${it.pdfTitle} (${it.percent}%)" }
+            } else ""
+            val adaptiveContext = adaptiveLearningEngine?.buildAdaptiveContextSummary().orEmpty()
+            val studentPerfCombined = listOf(weakAreasSummary, adaptiveContext).filter { it.isNotBlank() }.joinToString(" • ")
+
             val isOnline = !vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected()
             if (isOnline) {
                 _isStudyThinking.value = true
-                val shouldResearch = JarvisResearchClassifier.needsStudyResearch(text) ||
-                    JarvisResearchClassifier.needsOnlineResearch(text)
-                _studyStreamingReply.value = if (shouldResearch) {
-                    "Researching academic & engineering references..."
-                } else {
-                    ""
-                }
-                val pageBitmaps = attachedPdf?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
-                    pdfManager.renderDistributedPdfPages(path, maxPages = 4)
-                }.orEmpty()
-                val relevantMemories = memoryManager.retrieveRelevantMemories(text, maxItems = 4)
-                val relevantMemoriesFormatted = memoryManager.formatMemoriesForPrompt(relevantMemories)
-                val researchContext = if (shouldResearch) {
-                    runCatching {
-                        val bundle = webAgent.researchTopic(text, isAcademicFocus = true)
-                        if (bundle.hasVerifiedData || bundle.unavailableSources.isNotEmpty() || bundle.searchErrors.isNotEmpty()) {
-                            JarvisPromptEngine.formatResearchBundleForPrompt(bundle)
-                        } else {
-                            ""
+                val shouldResearch = !isCasualTurn && !sharedAnalysis.isCorrection && (
+                    dispatchPlan.shouldUseWebResearch ||
+                        JarvisResearchClassifier.needsStudyResearch(cleanInput) ||
+                        JarvisResearchClassifier.needsOnlineResearch(cleanInput)
+                    )
+                _studyOrchestratorStatus.value = if (sharedAnalysis.isGreeting) "JARVIS replying..." else dispatchPlan.statusBannerText
+                _studyStreamingReply.value = ""
+
+                // 6. Parallel Pre-Fetching via JarvisPerformanceEngine (PDF bitmaps + Cohere semantic memory + Tavily/Serper research)
+                val (pageBitmaps, relevantMemoriesFormatted, researchContext) = JarvisPerformanceEngine.executeParallel3(
+                    taskA = {
+                        attachedPdf?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
+                            pdfManager.renderDistributedPdfPages(path, maxPages = 4)
+                        }.orEmpty()
+                    },
+                    taskB = {
+                        if (isCasualTurn) ""
+                        else {
+                            val relevantMemories = memoryManager.retrieveRelevantMemoriesSemantic(cleanInput, maxItems = 4)
+                            memoryManager.formatMemoriesForPrompt(relevantMemories)
                         }
-                    }.getOrDefault("")
-                } else {
-                    ""
-                }
+                    },
+                    taskC = {
+                        if (shouldResearch) {
+                            runCatching {
+                                val bundle = webAgent.researchTopic(cleanInput, isAcademicFocus = true)
+                                if (bundle.hasVerifiedData || bundle.unavailableSources.isNotEmpty() || bundle.searchErrors.isNotEmpty()) {
+                                    JarvisPromptEngine.formatResearchBundleForPrompt(bundle)
+                                } else ""
+                            }.getOrDefault("")
+                        } else ""
+                    },
+                    combiner = { a, b, c -> Triple(a, b, c) }
+                )
+
+                val incompleteTasks = taskManager?.getIncompleteTasks().orEmpty()
+                val agentAddendum = HelperAgentsEngine.buildAgentInstructionsAddendum(dispatchPlan, incompleteTasks)
+                val intelligenceAddendum = buildString {
+                    append(sharedAnalysis.promptAddendum)
+                    if (agentAddendum.isNotBlank()) append("\n").append(agentAddendum)
+                    analysis.ambiguityQuestion?.let { append("\nClarification Note: $it") }
+                }.trim()
+                val trackedTask = if (!isCasualTurn && (dispatchPlan.isPlanningGoal || dispatchPlan.isCodingTask || dispatchPlan.shouldUseWebResearch)) {
+                    taskManager?.createTask(
+                        title = "Study: ${cleanInput.take(56)}",
+                        goal = cleanInput,
+                        assignedAgents = dispatchPlan.helperAgents,
+                        initialState = AgentTaskLifecycleState.RUNNING
+                    )
+                } else null
+
                 val sb = StringBuilder()
+
                 runCatching {
                     aiRepository.streamStudyV2Reply(
                         userMessage = promptForAi,
@@ -353,7 +557,10 @@ class LearnV2Coordinator(
                         attachedImage = effectiveBitmap,
                         awaitingUnderstandConfirm = session.awaitingUnderstandConfirm,
                         relevantMemoriesSummary = relevantMemoriesFormatted,
-                        researchContext = researchContext
+                        researchContext = researchContext,
+                        intelligenceContextAddendum = intelligenceAddendum,
+                        studentPerformanceSummary = studentPerfCombined,
+                        preferredBrain = dispatchPlan.primaryBrain
                     ).collect { partial ->
                         sb.clear()
                         sb.append(partial)
@@ -361,11 +568,43 @@ class LearnV2Coordinator(
                     }
                 }
                 _studyStreamingReply.value = null
+                _studyOrchestratorStatus.value = null
                 _isStudyThinking.value = false
-                val aiText = sb.toString().trim()
+                val rawAiText = sb.toString().trim()
+                val aiText = if (rawAiText.isNotBlank()) {
+                    QualityControlGate.validateAndRefine(
+                        candidateReply = rawAiText,
+                        analysis = sharedAnalysis,
+                        userName = profileMemoryProvider()?.userName ?: "Boss"
+                    ) {
+                        LearnV2Engine.buildOfflineStudyReply(
+                            session = session,
+                            userText = cleanInput,
+                            attachedPdf = attachedPdf,
+                            weakAreaNote = weakAreasSummary,
+                            precomputedAnalysis = sharedAnalysis
+                        ).replyText
+                    }
+                } else ""
+
                 if (aiText.isNotBlank()) {
-                    memoryManager.extractAndSaveMemories(text, aiText)
-                    val lower = text.lowercase()
+                    if (trackedTask != null) {
+                        taskManager?.transitionTask(
+                            taskId = trackedTask.id,
+                            newState = AgentTaskLifecycleState.COMPLETED,
+                            agent = dispatchPlan.helperAgents.firstOrNull() ?: HelperAgentType.REASONING,
+                            brainUsed = dispatchPlan.primaryBrain,
+                            logMessage = "Completed Study orchestration reply",
+                            resultSummary = aiText.take(240)
+                        )
+                    }
+                    memoryManager.extractAndSaveMemories(cleanInput, aiText)
+                    if (effectiveBitmap == null && !isCasualTurn && sharedAnalysis.coreference == null &&
+                        session.persona == StudyPersona.JARVIS_1_0 && JarvisPerformanceEngine.isCacheableQuery(cleanInput)
+                    ) {
+                        JarvisPerformanceEngine.putCachedResponse(cleanInput, aiText)
+                    }
+                    val lower = cleanInput.lowercase()
                     val advancedIdx = if (session.awaitingUnderstandConfirm &&
                         (lower == "yes" || lower.contains("understand") || lower.contains("got it") || lower == "ok")
                     ) session.currentConceptIndex + 1 else session.currentConceptIndex
@@ -374,15 +613,28 @@ class LearnV2Coordinator(
                         session.copy(
                             messages = session.messages + jMsg,
                             currentConceptIndex = advancedIdx,
-                            awaitingUnderstandConfirm = aiText.contains("Do you understand this part?", ignoreCase = true)
+                            awaitingUnderstandConfirm = !isCasualTurn && aiText.contains("Do you understand this part?", ignoreCase = true)
                         )
                     )
                     return@launch
+                } else if (trackedTask != null) {
+                    taskManager?.transitionTask(
+                        taskId = trackedTask.id,
+                        newState = AgentTaskLifecycleState.FAILED,
+                        agent = HelperAgentType.SYSTEM,
+                        logMessage = "Online study stream empty; falling back to offline Study engine"
+                    )
                 }
             }
 
-            // Clean offline teacher (supports Jarvis 1.0 full direct & Jarvis 2.1 bit-by-bit Socratic YES/NO)
-            val socratic = LearnV2Engine.buildOfflineStudyReply(session, text, attachedPdf)
+            // Clean offline teacher powered by SharedIntelligenceCore (supports Jarvis 1.0 full direct & Jarvis 2.1 bit-by-bit Socratic YES/NO)
+            val socratic = LearnV2Engine.buildOfflineStudyReply(
+                session = session,
+                userText = cleanInput,
+                attachedPdf = attachedPdf,
+                weakAreaNote = weakAreasSummary,
+                precomputedAnalysis = sharedAnalysis
+            )
             val jMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = socratic.replyText)
             repository.upsertStudySession(
                 session.copy(
@@ -442,6 +694,7 @@ class LearnV2Coordinator(
             val totalSecs = current.timeMinutes.coerceIn(1, 180) * 60
             val isOnline = !vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected()
 
+            val weakAreas = learnHistory.value.filter { it.percent < 65 }.take(3).map { it.pdfTitle }.joinToString(", ")
             val aiQuestions = if (isOnline) {
                 val pages = pdf?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
                     pdfManager.renderDistributedPdfPages(path, maxPages = 6)
@@ -452,7 +705,8 @@ class LearnV2Coordinator(
                         pdfItem = pdf,
                         pageBitmaps = pages,
                         questionCount = qCount,
-                        level = current.level
+                        level = current.level,
+                        studentWeakAreasSummary = weakAreas
                     )
                 }.getOrDefault("")
                 LearnV2Engine.parseGeneratedAssessmentJson(rawJson, current.type, pdf?.pageCount ?: 1)
@@ -560,6 +814,26 @@ class LearnV2Coordinator(
                 targetName = current.selectedPdfLabel
             )
 
+            val coachSummary = LearnV2Engine.buildAssessmentCoachSummary(
+                type = current.type,
+                score = score,
+                totalMarks = feedbacks.size,
+                feedbacks = feedbacks,
+                pdfTitle = current.selectedPdfLabel
+            )
+
+            // If user struggled, save weak topic note so future study/assessments adapt
+            if (pct < 65) {
+                val missedDetails = feedbacks.filter { !it.isCorrect }.take(3).joinToString("; ") { "Q${it.questionIndex}: ${it.prompt.take(30)}" }
+                memoryManager.saveMemory(
+                    MemoryCategory.EDUCATION_LEARNING,
+                    "AssessmentWeak_${current.type.name}_${current.selectedPdfLabel.take(16)}",
+                    "Struggled on $missedDetails (${current.selectedPdfLabel})"
+                )
+                adaptiveLearningEngine?.recordUserCorrection("Weak on $missedDetails for ${current.selectedPdfLabel}")
+            }
+            JarvisPerformanceEngine.invalidateUserDataCaches()
+
             _assessmentState.update {
                 it.copy(
                     isGenerating = false,
@@ -568,7 +842,7 @@ class LearnV2Coordinator(
                     feedbacks = feedbacks,
                     score = score,
                     totalMarks = feedbacks.size,
-                    statusNote = null
+                    statusNote = coachSummary
                 )
             }
         }

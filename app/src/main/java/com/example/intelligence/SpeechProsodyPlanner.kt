@@ -1,12 +1,30 @@
 package com.example.intelligence
 
 /**
- * Splits spoken JARVIS text into punctuation-aware prosodic segments so Android TextToSpeech
- * delivers expressive rising questions (?), crisp exclamations (!), calm sentence drops (.),
- * quoted vocal emphasis ("), anticipatory colons (:), natural comma pauses (,), and clean
- * labiodental consonant articulation (f / v transitions).
+ * Capability #13: Punctuation-aware & context-aware prosody planner for Android TextToSpeech.
+ *
+ * Modulates pitch, rate, clause pausing, articulation diction, and delivery mode
+ * (Warm Counsel, Playful Wit, Urgent Alert, Focused Study, Normal) using real Android
+ * TextToSpeech parameters (`setPitch`, `setSpeechRate`, `playSilentUtterance`).
+ *
+ * Honest Engine Note: Android's native `TextToSpeech` API does NOT reliably render
+ * third-party SSML emotion tags across OEM voices; therefore we modulate real Android
+ * segment-by-segment acoustic timing and pitch contours rather than injecting fake SSML tags.
  */
 object SpeechProsodyPlanner {
+
+    enum class VocalDeliveryMode(
+        val label: String,
+        val pitchFactor: Float,
+        val rateFactor: Float,
+        val pauseMultiplier: Float
+    ) {
+        BALANCED("Calm British Clarity", 1.00f, 1.00f, 1.0f),
+        WARM_COUNSEL("Warm Measured Counsel", 0.96f, 0.93f, 1.18f),
+        FOCUSED_BRIEF("Crisp Executive Brief", 0.99f, 1.04f, 0.85f),
+        SERIOUS_URGENT("Serious / Urgent Alert", 0.95f, 1.01f, 1.12f),
+        PLAYFUL_WIT("Light Witty Cadence", 1.03f, 1.03f, 0.95f)
+    }
 
     data class SpeechSegment(
         val text: String,
@@ -23,33 +41,53 @@ object SpeechProsodyPlanner {
         Regex("\\bPDF\\b") to "P D F",
         Regex("\\bAPI\\b") to "A P I",
         Regex("\\bAPK\\b") to "A P K",
+        Regex("\\bSQL\\b") to "S Q L",
+        Regex("\\bHTML\\b") to "H T M L",
+        Regex("\\bBT\\b") to "Bluetooth",
+        Regex("\\bETA\\b") to "estimated time of arrival",
         Regex("\\bvs\\.?\\b", RegexOption.IGNORE_CASE) to "versus",
         Regex("\\be\\.g\\.\\b", RegexOption.IGNORE_CASE) to "for example,",
         Regex("\\bi\\.e\\.\\b", RegexOption.IGNORE_CASE) to "that is,"
     )
 
-    /**
-     * Improves diction clarity, particularly around clipped labiodental consonant transitions (f/v)
-     * and crowded abbreviations, without altering ordinary words awkwardly.
-     */
     fun applyLabiodentalAndDictionClarity(cleanText: String): String {
         var out = cleanText.trim()
         if (out.isBlank()) return ""
+        // Strip any stray SSML tags so TTS never speaks raw XML brackets literally
+        out = out.replace(Regex("</?(?:speak|prosody|break|emphasis|say-as)[^>]*>", RegexOption.IGNORE_CASE), " ")
         for ((pattern, replacement) in LABIODENTAL_DICTION_REPLACEMENTS) {
             out = out.replace(pattern, replacement)
         }
-        // Ensure a subtle articulatory breath around slashes between f/v or dense technical pairs
+        out = out.replace(Regex("\\s*[—–]\\s*"), ", ")
         out = out.replace(Regex("\\s*/\\s*"), ", or ")
-        // Keep punctuation tight before symbols while preserving pause signals
         out = out.replace(Regex("\\s+([.,?!:])"), "$1")
         out = out.replace(Regex("\\s+"), " ")
         return out.trim()
     }
 
-    /**
-     * Converts sanitized reply text into ordered prosody segments keyed off '.', ',', '?', '"', ':', '!'.
-     */
-    fun planSegments(sanitizedText: String): List<SpeechSegment> {
+    fun inferDeliveryMode(sanitizedText: String): VocalDeliveryMode {
+        val lower = sanitizedText.lowercase()
+        return when {
+            lower.contains("warning") || lower.contains("security alert") ||
+                lower.contains("blocked") || lower.contains("sos") || lower.contains("critical") ->
+                VocalDeliveryMode.SERIOUS_URGENT
+            lower.contains("consider the downside") || lower.contains("verified facts") ||
+                lower.contains("sorry to hear") || lower.contains("take a breather") ||
+                lower.contains("next practical step") ->
+                VocalDeliveryMode.WARM_COUNSEL
+            lower.contains("hahaha") || lower.contains("well played") ||
+                lower.contains("bravo") || lower.contains("arc reactor") ->
+                VocalDeliveryMode.PLAYFUL_WIT
+            sanitizedText.length < 95 && !sanitizedText.contains("?") ->
+                VocalDeliveryMode.FOCUSED_BRIEF
+            else -> VocalDeliveryMode.BALANCED
+        }
+    }
+
+    fun planSegments(
+        sanitizedText: String,
+        deliveryMode: VocalDeliveryMode = inferDeliveryMode(sanitizedText)
+    ): List<SpeechSegment> {
         val prepared = applyLabiodentalAndDictionClarity(sanitizedText)
         if (prepared.isBlank()) return emptyList()
 
@@ -63,49 +101,48 @@ object SpeechProsodyPlanner {
             buffer.clear()
             if (textChunk.isBlank()) return
 
-            // Remove stray outer quotes while retaining expressive contour for quoted speech
             val spokenChunk = textChunk.replace("\"", "").trim()
             if (spokenChunk.isBlank()) return
 
             val baseSeg = when {
                 punct == '?' -> SpeechSegment(
                     text = spokenChunk,
-                    pitchMultiplier = if (quoted) 1.16f else 1.13f,
+                    pitchMultiplier = if (quoted) 1.15f else 1.12f,
                     rateMultiplier = 0.98f,
                     pauseAfterMs = 280L,
                     contourLabel = "RISING_QUESTION"
                 )
                 punct == '!' -> SpeechSegment(
                     text = spokenChunk,
-                    pitchMultiplier = if (quoted) 1.14f else 1.11f,
-                    rateMultiplier = 1.05f,
-                    pauseAfterMs = 260L,
+                    pitchMultiplier = if (quoted) 1.16f else 1.15f,
+                    rateMultiplier = 1.04f,
+                    pauseAfterMs = 250L,
                     contourLabel = "EMPHATIC_EXCLAMATION"
                 )
                 punct == ':' -> SpeechSegment(
                     text = spokenChunk,
-                    pitchMultiplier = if (quoted) 1.07f else 1.04f,
+                    pitchMultiplier = if (quoted) 1.06f else 1.03f,
                     rateMultiplier = 0.96f,
-                    pauseAfterMs = 220L,
+                    pauseAfterMs = 230L,
                     contourLabel = "ANTICIPATORY_COLON"
                 )
                 punct == ',' -> SpeechSegment(
                     text = spokenChunk,
-                    pitchMultiplier = if (quoted) 1.07f else 1.02f,
+                    pitchMultiplier = if (quoted) 1.06f else 1.02f,
                     rateMultiplier = 1.00f,
-                    pauseAfterMs = 145L,
+                    pauseAfterMs = 150L,
                     contourLabel = "CLAUSE_COMMA"
                 )
                 quoted -> SpeechSegment(
                     text = spokenChunk,
-                    pitchMultiplier = 1.06f,
+                    pitchMultiplier = 1.07f,
                     rateMultiplier = 0.95f,
                     pauseAfterMs = 150L,
                     contourLabel = "QUOTED_EMPHASIS"
                 )
                 punct == '.' -> SpeechSegment(
                     text = spokenChunk,
-                    pitchMultiplier = 0.92f,
+                    pitchMultiplier = 0.93f,
                     rateMultiplier = 0.97f,
                     pauseAfterMs = 290L,
                     contourLabel = "FALLING_STATEMENT"
@@ -119,16 +156,28 @@ object SpeechProsodyPlanner {
                 )
             }
 
-            // Slight diction boost on crisp labiodental starts ('f'/'v') for articulation clarity
+            // Natural hesitation cues ("Hmm,", "Ah,", "Well,") get deliberate conversational breathing room
+            val lowerSeg = spokenChunk.lowercase()
+            val extraHesitationMs = if (
+                lowerSeg in setOf("hmm", "ah", "well", "right", "wait", "actually", "bravo", "good")
+            ) 120L else 0L
+
             val hasCrispLabiodental = spokenChunk.contains('f', ignoreCase = true) ||
                 spokenChunk.contains('v', ignoreCase = true)
-            val adjustedRate = if (hasCrispLabiodental && baseSeg.rateMultiplier > 1.0f) {
+            val rawRate = if (hasCrispLabiodental && baseSeg.rateMultiplier > 1.0f) {
                 (baseSeg.rateMultiplier * 0.98f).coerceAtLeast(0.85f)
             } else {
                 baseSeg.rateMultiplier
             }
 
-            result.add(baseSeg.copy(rateMultiplier = adjustedRate))
+            result.add(
+                baseSeg.copy(
+                    pitchMultiplier = (baseSeg.pitchMultiplier * deliveryMode.pitchFactor).coerceIn(0.75f, 1.35f),
+                    rateMultiplier = (rawRate * deliveryMode.rateFactor).coerceIn(0.75f, 1.35f),
+                    pauseAfterMs = ((baseSeg.pauseAfterMs * deliveryMode.pauseMultiplier).toLong() + extraHesitationMs)
+                        .coerceIn(0L, 650L)
+                )
+            )
         }
 
         while (idx < prepared.length) {
@@ -143,15 +192,14 @@ object SpeechProsodyPlanner {
                         insideQuotes = true
                     }
                 }
-                '.', ',', '?', ':', '!' -> {
-                    // Don't split decimal numbers like 3.14 or times like 10:30
+                '.', ',', '?', ':', '!', ';' -> {
                     val prevIsDigit = idx > 0 && prepared[idx - 1].isDigit()
                     val nextIsDigit = idx + 1 < prepared.length && prepared[idx + 1].isDigit()
                     if ((ch == '.' || ch == ':' || ch == ',') && prevIsDigit && nextIsDigit) {
                         buffer.append(ch)
                     } else {
                         if (ch == '?' || ch == '!') buffer.append(ch)
-                        flushSegment(punct = ch, quoted = insideQuotes)
+                        flushSegment(punct = if (ch == ';') ':' else ch, quoted = insideQuotes)
                     }
                 }
                 else -> buffer.append(ch)

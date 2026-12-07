@@ -182,12 +182,14 @@ class JarvisUpgradeVerificationTest {
                 }
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("nav_tab_learn").assertIsDisplayed().performClick()
+            composeRule.onNodeWithTag("main_more_menu_btn").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("menu_item_study_learn").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
 
-            // Outer header/notifier/tabs hidden in full-screen Learn
+            // Outer header/notifier hidden in full-screen Learn
             composeRule.onNodeWithTag("diag_notifier_bar").assertDoesNotExist()
-            composeRule.onNodeWithTag("nav_tab_chat").assertDoesNotExist()
+            composeRule.onNodeWithTag("chat_text_input").assertDoesNotExist()
 
             // Clean 4-button Learn Home + exit arrow displayed
             composeRule.onNodeWithTag("learn_exit_button").assertIsDisplayed()
@@ -199,7 +201,7 @@ class JarvisUpgradeVerificationTest {
             // Tapping exit returns cleanly to Chat
             composeRule.onNodeWithTag("learn_exit_button").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("nav_tab_chat").assertIsDisplayed()
+            composeRule.onNodeWithTag("chat_text_input").assertIsDisplayed()
         } finally {
             speech.release()
         }

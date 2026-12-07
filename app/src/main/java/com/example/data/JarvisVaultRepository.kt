@@ -50,6 +50,7 @@ class JarvisVaultRepository(context: Context) {
         private const val KEY_HANDS_FREE = "setting_hands_free"
         private const val KEY_LAST_GREETED_DATE = "setting_last_greeted_date"
         private const val KEY_ALWAYS_LISTENING = "setting_always_listening"
+        private const val KEY_FLOATING_ORB = "setting_floating_orb_enabled"
         private const val KEY_SIRI_WAKE_OVERLAY = "setting_siri_wake_overlay"
         private const val KEY_CALL_BUTLER = "setting_call_butler"
         private const val KEY_AUTOPILOT_SILENT = "setting_autopilot_class_silent"
@@ -68,6 +69,20 @@ class JarvisVaultRepository(context: Context) {
         private const val KEY_SILENT_HUD = "setting_silent_hud"
         private const val KEY_GENERAL_MEMORY = "vault_general_memory_json"
         private const val KEY_AUTONOMY_LEVEL = "setting_autonomy_level"
+        private const val KEY_REMINDER_LEAD_MINUTES = "setting_reminder_lead_minutes"
+        private const val KEY_AMBIENT_ALERTS = "setting_ambient_alerts"
+        private const val KEY_AMBIENT_STORAGE = "setting_ambient_storage"
+        private const val KEY_CROSS_DEVICE_RELAY = "setting_cross_device_relay"
+        private const val KEY_FIRED_REMINDER_KEYS = "fired_schedule_reminder_keys"
+        private const val KEY_LAST_USER_ID = "last_authenticated_user_id"
+
+        @Volatile
+        private var instance: JarvisVaultRepository? = null
+
+        fun getInstance(context: Context): JarvisVaultRepository =
+            instance ?: synchronized(this) {
+                instance ?: JarvisVaultRepository(context.applicationContext).also { instance = it }
+            }
     }
 
     typealias GeneralInteractionRecord = com.example.model.GeneralInteractionRecord
@@ -173,6 +188,28 @@ class JarvisVaultRepository(context: Context) {
             }
         }.getOrDefault(emptyList())
     }
+
+    fun loadTimetableSnapshot(): List<com.example.model.TimetableEntry> = getCachedTimetableSnapshot()
+
+    fun loadFiredReminderKeys(): Set<String> {
+        val raw = prefs.getString(KEY_FIRED_REMINDER_KEYS, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.toSet()
+        }.getOrDefault(emptySet())
+    }
+
+    fun saveFiredReminderKeys(keys: Set<String>) {
+        val arr = JSONArray()
+        keys.toList().takeLast(200).forEach { arr.put(it) }
+        prefs.edit().putString(KEY_FIRED_REMINDER_KEYS, arr.toString()).apply()
+    }
+
+    fun saveLastUserId(uid: String) {
+        if (uid.isNotBlank()) prefs.edit().putString(KEY_LAST_USER_ID, uid).apply()
+    }
+
+    fun loadLastUserId(): String = prefs.getString(KEY_LAST_USER_ID, "").orEmpty()
 
     // --- PDF VAULT ---
     fun upsertPdf(item: PdfVaultItem) {
@@ -339,6 +376,7 @@ class JarvisVaultRepository(context: Context) {
             .putBoolean(KEY_HANDS_FREE, next.handsFreeModeEnabled)
             .putString(KEY_LAST_GREETED_DATE, next.lastMorningGreetingDate)
             .putBoolean(KEY_ALWAYS_LISTENING, next.alwaysListeningEnabled)
+            .putBoolean(KEY_FLOATING_ORB, next.floatingOrbEnabled)
             .putBoolean(KEY_SIRI_WAKE_OVERLAY, next.siriWakeOverlayEnabled)
             .putBoolean(KEY_CALL_BUTLER, next.callButlerEnabled)
             .putBoolean(KEY_AUTOPILOT_SILENT, next.autopilotClassSilentEnabled)
@@ -349,6 +387,10 @@ class JarvisVaultRepository(context: Context) {
             .putBoolean(KEY_OFFLINE_MODE_FORCED, next.offlineModeForced)
             .putString(KEY_VOICE_LOCK_PHRASE, next.voiceLockPassphrase)
             .putFloat(KEY_MONTHLY_BUDGET, next.monthlyBudgetNaira.toFloat())
+            .putString(KEY_REMINDER_LEAD_MINUTES, next.reminderLeadMinutes.sortedDescending().joinToString(","))
+            .putBoolean(KEY_AMBIENT_ALERTS, next.ambientAlertsEnabled)
+            .putBoolean(KEY_AMBIENT_STORAGE, next.ambientStorageAlertsEnabled)
+            .putBoolean(KEY_CROSS_DEVICE_RELAY, next.crossDeviceRelayEnabled)
             .apply()
     }
 
@@ -450,7 +492,7 @@ class JarvisVaultRepository(context: Context) {
     }
 
     // --- JSON SERIALIZATION ---
-    private fun loadSettings(): JarvisSettingsState = JarvisSettingsState(
+    fun loadSettings(): JarvisSettingsState = JarvisSettingsState(
         morningGreetingEnabled = prefs.getBoolean(KEY_MORNING_ENABLED, true),
         greetingStartHour = prefs.getInt(KEY_MORNING_HOUR, 6),
         greetingStartMinute = prefs.getInt(KEY_MORNING_MIN, 0),
@@ -470,6 +512,7 @@ class JarvisVaultRepository(context: Context) {
         handsFreeModeEnabled = prefs.getBoolean(KEY_HANDS_FREE, false),
         lastMorningGreetingDate = prefs.getString(KEY_LAST_GREETED_DATE, "") ?: "",
         alwaysListeningEnabled = prefs.getBoolean(KEY_ALWAYS_LISTENING, false),
+        floatingOrbEnabled = prefs.getBoolean(KEY_FLOATING_ORB, true),
         siriWakeOverlayEnabled = prefs.getBoolean(KEY_SIRI_WAKE_OVERLAY, true),
         silentHudEnabled = prefs.getBoolean(KEY_SILENT_HUD, true),
         callButlerEnabled = prefs.getBoolean(KEY_CALL_BUTLER, true),
@@ -480,8 +523,21 @@ class JarvisVaultRepository(context: Context) {
         autoOffUnusedRadiosEnabled = prefs.getBoolean(KEY_AUTO_OFF_UNUSED_RADIOS, true),
         offlineModeForced = prefs.getBoolean(KEY_OFFLINE_MODE_FORCED, false),
         voiceLockPassphrase = prefs.getString(KEY_VOICE_LOCK_PHRASE, "") ?: "",
-        monthlyBudgetNaira = prefs.getFloat(KEY_MONTHLY_BUDGET, 45000f).toDouble()
+        monthlyBudgetNaira = prefs.getFloat(KEY_MONTHLY_BUDGET, 45000f).toDouble(),
+        reminderLeadMinutes = parseLeadMinutes(prefs.getString(KEY_REMINDER_LEAD_MINUTES, "60,30,15,10,5")),
+        ambientAlertsEnabled = prefs.getBoolean(KEY_AMBIENT_ALERTS, true),
+        ambientStorageAlertsEnabled = prefs.getBoolean(KEY_AMBIENT_STORAGE, true),
+        crossDeviceRelayEnabled = prefs.getBoolean(KEY_CROSS_DEVICE_RELAY, false)
     )
+
+    private fun parseLeadMinutes(raw: String?): Set<Int> {
+        val parsed = raw.orEmpty()
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..180 }
+            .toSet()
+        return parsed.ifEmpty { setOf(60, 30, 15, 10, 5) }
+    }
 
     private fun savePdfs(list: List<PdfVaultItem>) {
         val arr = JSONArray()

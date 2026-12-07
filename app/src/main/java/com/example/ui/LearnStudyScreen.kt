@@ -60,6 +60,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -109,6 +110,7 @@ fun LearnStudyScreen(
     allSessions: List<StudySession>,
     isThinking: Boolean,
     streamingReply: String?,
+    orchestratorStatusText: String? = null,
     pendingStudyImage: PendingImageAttachment? = null,
     replyTarget: StudyMessage? = null,
     isVoiceListening: Boolean = false,
@@ -439,7 +441,7 @@ fun LearnStudyScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "J is thinking...",
+                                    text = orchestratorStatusText?.takeIf { it.isNotBlank() } ?: "J is thinking...",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -616,6 +618,36 @@ fun LearnStudyScreen(
             )
 
             Spacer(modifier = Modifier.width(6.dp))
+
+            Surface(
+                onClick = onVoiceMicClick,
+                shape = CircleShape,
+                color = if (isVoiceListening) StarkGold else ArcCyan.copy(alpha = 0.22f),
+                border = BorderStroke(1.5.dp, if (isVoiceListening) StarkGold else ArcCyan),
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("tiny_jarvis_orb_btn")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isVoiceListening) {
+                        Icon(
+                            imageVector = Icons.Filled.Mic,
+                            contentDescription = "Listening...",
+                            tint = ObsidianBlack,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Text(
+                            text = "J",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            color = ArcCyan
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
 
             IconButton(
                 onClick = onVoiceMicClick,

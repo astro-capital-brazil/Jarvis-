@@ -1,14 +1,22 @@
 package com.example.viewmodel
 
 import com.example.data.JarvisQuizBank
+import com.example.intelligence.EngineeredLocalReasoningProvider
+import com.example.intelligence.IntelligenceSurface
+import com.example.intelligence.JarvisIntentKind
+import com.example.intelligence.QualityControlGate
+import com.example.intelligence.SharedIntelligenceCore
+import com.example.intelligence.SharedTurnAnalysis
 import com.example.model.AssessmentType
 import com.example.model.DifficultyLevel
+import com.example.model.JarvisMode
 import com.example.model.LearnPendingVoiceSetup
 import com.example.model.LearnQuestionFeedback
 import com.example.model.LearnQuestionItem
 import com.example.model.PdfVaultItem
 import com.example.model.StudyPersona
 import com.example.model.StudySession
+import com.example.model.VoiceStyle
 import java.util.UUID
 import kotlin.math.min
 
@@ -183,15 +191,30 @@ object LearnV2Engine {
 
     /**
      * Builds rich offline teaching output supporting both Jarvis 1.0 (complete full direct explanation)
-     * and Jarvis 2.1 (bit-by-bit Socratic teaching like teaching a child, with everyday examples).
+     * and Jarvis 2.1 (bit-by-bit Socratic teaching like teaching a child, with everyday examples),
+     * powered by SharedIntelligenceCore so greetings, casual chat, ambiguity, and coreference are
+     * handled naturally without forcing textbook lectures.
      */
     fun buildOfflineStudyReply(
         session: StudySession,
         userText: String,
-        attachedPdf: PdfVaultItem?
+        attachedPdf: PdfVaultItem?,
+        weakAreaNote: String = "",
+        precomputedAnalysis: SharedTurnAnalysis? = null
     ): SocraticStepResponse {
-        val clean = userText.trim()
+        val normalized = com.example.intelligence.ContextAndNluEngine.normalizeNaturalText(userText)
+        val clean = normalized.trim().ifBlank { userText.trim() }
         val lower = clean.lowercase()
+
+        // Provocation & teasing: answer with personality instead of academic lecture
+        com.example.viewmodel.JarvisPersonalityEngine.handleProvocation(clean)?.let { joke ->
+            return SocraticStepResponse(
+                replyText = joke,
+                nextConceptIndex = session.currentConceptIndex,
+                awaitingUnderstandConfirm = false,
+                activeConceptTitle = session.activeConceptTitle
+            )
+        }
 
         // 1. Socratic YES / NO continuation MUST run first when awaiting confirmation
         val isYes = session.awaitingUnderstandConfirm && (
@@ -205,26 +228,41 @@ object LearnV2Engine {
                 lower.contains("again") || lower.contains("not clear") || lower.contains("no sir")
             )
 
-        // 2. Greetings & casual gist in Study Mode should converse naturally instead of "Core Idea of hi"
-        if (!isYes && !isNo && JarvisOfflineBrain.isGreeting(clean)) {
+        val sessionTurns = SharedIntelligenceCore.studyMessagesToTurns(session.messages)
+        val analysis = precomputedAnalysis ?: SharedIntelligenceCore.analyzeTurn(
+            surface = IntelligenceSurface.STUDY_TUTOR,
+            rawInput = clean,
+            sessionTurns = sessionTurns,
+            attachedPdf = attachedPdf,
+            pdfs = listOfNotNull(attachedPdf),
+            currentMode = JarvisMode.STUDY,
+            isOnline = false,
+            offlineForced = true,
+            skipAutoCorrectionSave = true
+        )
+
+        // 2. Greetings & casual gist in Study Mode converse naturally (covers "hi man", "hello dude", etc.)
+        if (!isYes && !isNo && analysis.isGreeting) {
             val greetingMsg = if (attachedPdf != null) {
-                "Hey Boss! Ready to study \"${attachedPdf.title}\" with you. Ask me any question from it, tell me which page/topic to explain step by step, or let's gist!"
+                "Hey Boss! Ready to study \"${attachedPdf.title}\" with you. Ask any question from it, tell me which page or topic to break down step by step, or just chat!"
             } else {
-                "Hey Boss! Study with J is ready — drop any topic you want us to break down step by step, ask a question, upload a PDF (+), or just gist with me."
+                QualityControlGate.buildCleanGreetingFallback(analysis, "Boss")
             }
             return SocraticStepResponse(
                 replyText = greetingMsg,
-                nextConceptIndex = 0,
+                nextConceptIndex = session.currentConceptIndex,
                 awaitingUnderstandConfirm = false,
                 activeConceptTitle = session.activeConceptTitle
             )
         }
 
-        if (!isYes && !isNo && JarvisOfflineBrain.isGistOrCasualChat(clean)) {
+        if (!isYes && !isNo && analysis.isCasualTurn) {
             val gistReply = JarvisOfflineBrain.buildReply(
                 userText = clean,
-                mode = com.example.model.JarvisMode.JIST,
-                pdfs = listOfNotNull(attachedPdf)
+                mode = JarvisMode.JIST,
+                pdfs = listOfNotNull(attachedPdf),
+                surface = IntelligenceSurface.STUDY_TUTOR,
+                precomputedAnalysis = analysis
             )
             return SocraticStepResponse(
                 replyText = gistReply,
@@ -232,6 +270,37 @@ object LearnV2Engine {
                 awaitingUnderstandConfirm = false,
                 activeConceptTitle = session.activeConceptTitle
             )
+        }
+
+        // 2b. Ambiguous / incomplete stems ("explain", "compare") ask for clarification instead of inventing lessons
+        if (!isYes && !isNo && analysis.intentKind == JarvisIntentKind.AMBIGUOUS_OR_INCOMPLETE && analysis.clarificationQuestion != null) {
+            return SocraticStepResponse(
+                replyText = analysis.clarificationQuestion,
+                nextConceptIndex = session.currentConceptIndex,
+                awaitingUnderstandConfirm = false,
+                activeConceptTitle = session.activeConceptTitle
+            )
+        }
+
+        // 2c. Explicit corrections or coreference follow-ups ("explain the second one", "make it simpler", "what did we discuss earlier")
+        if (!isYes && !isNo && (analysis.isCorrection || analysis.intentKind == JarvisIntentKind.FOLLOW_UP_REFERENCE)) {
+            val reasoned = EngineeredLocalReasoningProvider.tryGenerateStructuredReply(
+                analysis = analysis,
+                sessionTurns = sessionTurns,
+                profile = null,
+                pdfs = listOfNotNull(attachedPdf),
+                tasks = emptyList(),
+                timetable = emptyList(),
+                voiceStyle = VoiceStyle.ENGLISH
+            )
+            if (reasoned != null) {
+                return SocraticStepResponse(
+                    replyText = reasoned,
+                    nextConceptIndex = session.currentConceptIndex,
+                    awaitingUnderstandConfirm = false,
+                    activeConceptTitle = session.activeConceptTitle
+                )
+            }
         }
 
         // 3. Direct Math/Unit computation or direct PDF/Domain question (unless explicitly asking to teach/explain step-by-step)
@@ -261,8 +330,10 @@ object LearnV2Engine {
             if (attachedPdf != null && JarvisOfflineBrain.isInformationalQuestion(clean)) {
                 val pdfReply = JarvisOfflineBrain.buildReply(
                     userText = clean,
-                    mode = com.example.model.JarvisMode.STUDY,
-                    pdfs = listOf(attachedPdf)
+                    mode = JarvisMode.STUDY,
+                    pdfs = listOf(attachedPdf),
+                    surface = IntelligenceSurface.STUDY_TUTOR,
+                    precomputedAnalysis = analysis
                 )
                 return SocraticStepResponse(
                     replyText = pdfReply,
@@ -275,8 +346,10 @@ object LearnV2Engine {
             if (JarvisOfflineBrain.isInformationalQuestion(clean) && !lower.startsWith("explain ")) {
                 val directAnswer = JarvisOfflineBrain.buildReply(
                     userText = clean,
-                    mode = com.example.model.JarvisMode.STUDY,
-                    pdfs = listOfNotNull(attachedPdf)
+                    mode = JarvisMode.STUDY,
+                    pdfs = listOfNotNull(attachedPdf),
+                    surface = IntelligenceSurface.STUDY_TUTOR,
+                    precomputedAnalysis = analysis
                 )
                 return SocraticStepResponse(
                     replyText = directAnswer,
@@ -293,7 +366,7 @@ object LearnV2Engine {
 
         val bits = extractConceptBits(topicLabel, attachedPdf, clean)
 
-        if (session.persona == StudyPersona.JARVIS_1_0) {
+        val rawSocratic = if (session.persona == StudyPersona.JARVIS_1_0) {
             val fullSummary = buildString {
                 append("$topicLabel — Complete Guide ⚙️\n\n")
                 bits.forEachIndexed { idx, bit ->
@@ -303,67 +376,75 @@ object LearnV2Engine {
                 }
                 append("Got it? Ask any follow-up or send a past question.")
             }.trim()
-            return SocraticStepResponse(
+            SocraticStepResponse(
                 replyText = fullSummary,
                 nextConceptIndex = 0,
                 awaitingUnderstandConfirm = false,
                 activeConceptTitle = topicLabel
             )
-        }
+        } else {
+            // Jarvis 2.1 — Teach bit-by-bit with real-life example + "Do you understand this part?"
+            val currentIdx = session.currentConceptIndex.coerceIn(0, (bits.size - 1).coerceAtLeast(0))
 
-        // Jarvis 2.1 — Teach bit-by-bit with real-life example + "Do you understand this part?"
-        val currentIdx = session.currentConceptIndex.coerceIn(0, (bits.size - 1).coerceAtLeast(0))
-
-        if (isNo) {
-            val currentBit = bits[currentIdx]
-            val text = "No stress. Let's make \"${currentBit.title}\" even simpler 🧊\n\n" +
-                "Think of it like this: ${currentBit.simplerReExplain}\n\n" +
-                "Real-life picture: ${currentBit.altEverydayExample}\n\n" +
-                "Do you understand this part?"
-            return SocraticStepResponse(
-                replyText = text,
-                nextConceptIndex = currentIdx,
-                awaitingUnderstandConfirm = true,
-                activeConceptTitle = currentBit.title
-            )
-        }
-
-        if (isYes) {
-            val nextIdx = currentIdx + 1
-            if (nextIdx >= bits.size) {
-                return SocraticStepResponse(
-                    replyText = "🔥 Nice work! You finished all parts of $topicLabel.\n\nWant to test yourself in Quiz or Test, or ask another topic?",
+            if (isNo) {
+                val currentBit = bits[currentIdx]
+                val text = "No stress. Let's make \"${currentBit.title}\" even simpler 🧊\n\n" +
+                    "Think of it like this: ${currentBit.simplerReExplain}\n\n" +
+                    "Real-life picture: ${currentBit.altEverydayExample}\n\n" +
+                    "Do you understand this part?"
+                SocraticStepResponse(
+                    replyText = text,
+                    nextConceptIndex = currentIdx,
+                    awaitingUnderstandConfirm = true,
+                    activeConceptTitle = currentBit.title
+                )
+            } else if (isYes) {
+                val nextIdx = currentIdx + 1
+                if (nextIdx >= bits.size) {
+                    SocraticStepResponse(
+                        replyText = "🔥 Nice work! You finished all parts of $topicLabel.\n\nWant to test yourself in Quiz or Test, or ask another topic?",
+                        nextConceptIndex = 0,
+                        awaitingUnderstandConfirm = false,
+                        activeConceptTitle = topicLabel
+                    )
+                } else {
+                    val nextBit = bits[nextIdx]
+                    val text = "Nice! Moving to Part ${nextIdx + 1}: ${nextBit.title} ⚙️\n\n" +
+                        "${nextBit.simpleIntro}\n\n" +
+                        "Everyday example: ${nextBit.everydayExample}\n\n" +
+                        "Do you understand this part?"
+                    SocraticStepResponse(
+                        replyText = text,
+                        nextConceptIndex = nextIdx,
+                        awaitingUnderstandConfirm = true,
+                        activeConceptTitle = nextBit.title
+                    )
+                }
+            } else {
+                // Start Part 1 cleanly when studying an actual topic or PDF
+                val firstBit = bits.first()
+                val introText = "Alright, let's break \"$topicLabel\" down step by step 🔥\n\n" +
+                    "Part 1 — ${firstBit.title}:\n" +
+                    "${firstBit.simpleIntro}\n\n" +
+                    "Everyday example: ${firstBit.everydayExample}\n\n" +
+                    "Do you understand this part?"
+                SocraticStepResponse(
+                    replyText = introText,
                     nextConceptIndex = 0,
-                    awaitingUnderstandConfirm = false,
-                    activeConceptTitle = topicLabel
+                    awaitingUnderstandConfirm = true,
+                    activeConceptTitle = firstBit.title
                 )
             }
-            val nextBit = bits[nextIdx]
-            val text = "Nice! Moving to Part ${nextIdx + 1}: ${nextBit.title} ⚙️\n\n" +
-                "${nextBit.simpleIntro}\n\n" +
-                "Everyday example: ${nextBit.everydayExample}\n\n" +
-                "Do you understand this part?"
-            return SocraticStepResponse(
-                replyText = text,
-                nextConceptIndex = nextIdx,
-                awaitingUnderstandConfirm = true,
-                activeConceptTitle = nextBit.title
-            )
         }
 
-        // Start Part 1 cleanly when studying an actual topic or PDF
-        val firstBit = bits.first()
-        val introText = "Alright, let's break \"$topicLabel\" down step by step 🔥\n\n" +
-            "Part 1 — ${firstBit.title}:\n" +
-            "${firstBit.simpleIntro}\n\n" +
-            "Everyday example: ${firstBit.everydayExample}\n\n" +
-            "Do you understand this part?"
-        return SocraticStepResponse(
-            replyText = introText,
-            nextConceptIndex = 0,
-            awaitingUnderstandConfirm = true,
-            activeConceptTitle = firstBit.title
-        )
+        val validatedText = QualityControlGate.validateAndRefine(
+            candidateReply = rawSocratic.replyText,
+            analysis = analysis,
+            userName = "Boss"
+        ) {
+            QualityControlGate.buildCleanGreetingFallback(analysis, "Boss")
+        }
+        return rawSocratic.copy(replyText = validatedText)
     }
 
     fun generateOfflineQuestions(
@@ -1118,5 +1199,32 @@ object LearnV2Engine {
                 )
             }
         }.getOrNull()
+    }
+
+    fun buildAssessmentCoachSummary(
+        type: AssessmentType,
+        score: Int,
+        totalMarks: Int,
+        feedbacks: List<LearnQuestionFeedback>,
+        pdfTitle: String
+    ): String {
+        val total = totalMarks.coerceAtLeast(1)
+        val pct = (score * 100) / total
+        val missed = feedbacks.filter { !it.isCorrect }
+        return when {
+            pct >= 85 -> "Outstanding performance Boss! You scored $score/$total ($pct%) on ${type.label}. Your conceptual grasp of \"$pdfTitle\" is razor-sharp. Ready for higher-level exam challenges!"
+            pct >= 65 -> {
+                val reviewCues = missed.take(2).joinToString { it.prompt.take(35) }
+                "Solid effort Boss ($score/$total, $pct%). You've got the foundation down; polish up on: $reviewCues. We'll conquer those in our next study sprint!"
+            }
+            pct >= 50 -> {
+                val reviewCues = missed.take(3).joinToString("; ") { "Q${it.questionIndex} (${it.pageCitation})" }
+                "Passed with $score/$total ($pct%), but let's tighten the loose screws. Review $reviewCues before the actual exam to lock in full marks."
+            }
+            else -> {
+                val reviewCues = missed.take(3).joinToString("; ") { "Q${it.questionIndex}: ${it.prompt.take(30)}" }
+                "Score is $score/$total ($pct%), Boss. Don't sweat it — this is where the real learning happens. Let's head over to Study with J and break down $reviewCues step by step from first principles!"
+            }
+        }
     }
 }

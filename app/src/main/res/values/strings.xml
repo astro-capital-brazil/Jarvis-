@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">Jarvis</string>
     <string name="jarvis_accessibility_desc">Lets JARVIS read active screen content on demand, click buttons inside apps for deep automation, and lock screen on voice command.</string>
+    <string name="title_saved_locations">Saved Locations and Navigation</string>
+    <string name="title_timetable_automation">Timetable Automation and Calendar Sync</string>
+    <string name="title_ambient_control">Ambient and Background Environment Control</string>
+    <string name="title_revoked_permissions">Revoked Permissions Warning</string>
 </resources>

@@ -111,12 +111,14 @@ fun ControlCenterScreen(
     systemConsciousness: SystemConsciousnessState = SystemConsciousnessState(),
     autopilotLogs: List<String> = emptyList(),
     siriWakeOverlayEnabled: Boolean = true,
+    floatingOrbEnabled: Boolean = true,
     silentHudEnabled: Boolean = true,
     autopilotEnabled: Boolean = true,
     autoOffIdleDataEnabled: Boolean = true,
     autoOffUnusedRadiosEnabled: Boolean = true,
     offlineModeForced: Boolean = false,
     onToggleSiriWakeOverlay: (Boolean) -> Unit = {},
+    onToggleFloatingOrb: (Boolean) -> Unit = {},
     onToggleSilentHud: (Boolean) -> Unit = {},
     onToggleAutopilot: (Boolean) -> Unit = {},
     autonomyLevel: com.example.intelligence.AutonomyLevel = com.example.intelligence.AutonomyLevel.LEVEL_3_APPROVED,
@@ -131,6 +133,11 @@ fun ControlCenterScreen(
     onSetScreenTimeout: (Int) -> Unit = {},
     onSetTimerSeconds: (Int, String) -> Unit = { _, _ -> },
     onSystemUiAction: (String) -> Unit = {},
+    onPairBluetooth: (String) -> Unit = {},
+    onConnectBluetooth: (String) -> Unit = {},
+    onDisconnectBluetooth: (String) -> Unit = {},
+    onDiagnoseBluetooth: () -> Unit = {},
+    onShareViaBluetoothOrXender: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showUnlockDataDialog by remember { mutableStateOf(false) }
@@ -241,6 +248,14 @@ fun ControlCenterScreen(
                     checked = siriWakeOverlayEnabled,
                     onCheckedChange = onToggleSiriWakeOverlay,
                     tag = "cc_siri_wake_toggle"
+                )
+                ControlToggleRow(
+                    icon = Icons.Filled.AutoAwesome,
+                    title = "Floating JARVIS Orb (Tap to Speak)",
+                    subtitle = if (floatingOrbEnabled) "Tiny draggable orb active — tap to listen once" else "Disabled — use in-app orb or buttons",
+                    checked = floatingOrbEnabled,
+                    onCheckedChange = onToggleFloatingOrb,
+                    tag = "cc_floating_orb_toggle"
                 )
                 ControlToggleRow(
                     icon = Icons.Filled.VolumeUp,
@@ -387,6 +402,93 @@ fun ControlCenterScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = ArcCyan
                 )
+            }
+        }
+
+        // 2B. UNIVERSAL BLUETOOTH CONNECTIVITY & FILE TRANSFER
+        ControlCategoryHeader("2B. UNIVERSAL BLUETOOTH & DEVICE SHARING")
+        Card(
+            colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+            border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.55f)),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = { onBluetoothToggle(true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("cc_bt_scan_btn")
+                    ) {
+                        Text(if (state.bluetoothScanning) "Scanning..." else "Scan & Inspect BT", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onDiagnoseBluetooth,
+                        border = BorderStroke(1.dp, StarkGold),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("cc_bt_diagnose_btn")
+                    ) {
+                        Text("Diagnose BT", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                    }
+                }
+                if (state.bluetoothDiagnostics.isNotBlank()) {
+                    Text(state.bluetoothDiagnostics, style = MaterialTheme.typography.bodySmall, color = EmeraldOnline)
+                }
+                if (!state.bluetoothTroubleshootingTip.isNullOrBlank()) {
+                    Text(state.bluetoothTroubleshootingTip!!, style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                }
+                state.discoveredDevices.take(5).forEach { dev ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianBlack.copy(alpha = 0.45f))
+                            .border(1.dp, HudSurfaceBorder, RoundedCornerShape(10.dp))
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(dev.name, style = MaterialTheme.typography.labelMedium, color = ArcCyan, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "${dev.deviceClassLabel} • ${dev.bondStateLabel}" + (dev.batteryPercent?.let { " • ${it}%" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (dev.bondStateLabel.contains("Unpaired", ignoreCase = true) || dev.bondStateLabel.contains("Available", ignoreCase = true)) {
+                                OutlinedButton(onClick = { onPairBluetooth(dev.address.ifBlank { dev.name }) }) {
+                                    Text("Pair", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                                }
+                            } else if (dev.isConnected || state.connectedDevice.equals(dev.name, ignoreCase = true)) {
+                                OutlinedButton(onClick = { onDisconnectBluetooth(dev.name) }) {
+                                    Text("Disconnect", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                                }
+                            } else {
+                                OutlinedButton(onClick = { onConnectBluetooth(dev.name) }) {
+                                    Text("Connect", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { onShareViaBluetoothOrXender("bluetooth") },
+                        border = BorderStroke(1.dp, ArcCyan),
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("cc_share_bt_btn")
+                    ) {
+                        Text("Share via BT", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+                    }
+                    OutlinedButton(
+                        onClick = { onShareViaBluetoothOrXender("xender") },
+                        border = BorderStroke(1.dp, EmeraldOnline),
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("cc_share_xender_btn")
+                    ) {
+                        Text("Share via Xender", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                    }
+                }
             }
         }
 

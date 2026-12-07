@@ -23,9 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -35,9 +39,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,7 +61,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.example.intelligence.UrlSafetyAssessment
+import com.example.intelligence.WorldInteractionEngine
 import com.example.model.PortalCredential
+import org.json.JSONArray
+import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.ArcCyan
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.HudSurface
@@ -67,6 +79,12 @@ import com.example.ui.theme.TextSecondary
 fun WebPortalDialog(
     initialUrl: String,
     savedCredentials: List<PortalCredential>,
+    urlSafety: UrlSafetyAssessment? = null,
+    comparisonCount: Int = 0,
+    onAnalyzeUrlSafety: (String) -> Unit = {},
+    onSaveBookmark: (title: String, url: String) -> Unit = { _, _ -> },
+    onAddToComparison: (title: String, url: String, summary: String) -> Unit = { _, _, _ -> },
+    onBuildComparisonTable: () -> String = { "" },
     onDismiss: () -> Unit,
     onSaveCredential: (label: String, url: String, username: String, password: String) -> Unit,
     onDeleteCredential: (String) -> Unit,
@@ -85,6 +103,13 @@ fun WebPortalDialog(
     var credLabel by remember { mutableStateOf("MAU Portal") }
     var credUser by remember { mutableStateOf("") }
     var credPass by remember { mutableStateOf("") }
+    var detectedFormFields by remember { mutableStateOf<List<String>>(emptyList()) }
+    val formDraftValues = remember { mutableStateMapOf<String, String>() }
+    var comparisonModalText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(currentUrl) {
+        onAnalyzeUrlSafety(currentUrl)
+    }
 
     fun authenticateAndRun(onAuthorized: () -> Unit) {
         if (vaultUnlocked) {
@@ -170,12 +195,71 @@ fun WebPortalDialog(
                         onClick = {
                             val clean = urlInput.trim().let { if (it.startsWith("http")) it else "https://$it" }
                             currentUrl = clean
+                            onAnalyzeUrlSafety(clean)
                             webViewRef?.loadUrl(clean)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Go", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (urlSafety != null) {
+                    val badgeColor = when (urlSafety.riskLevel) {
+                        "HIGH" -> AlertCrimson
+                        "MEDIUM" -> StarkGold
+                        else -> EmeraldOnline
+                    }
+                    Surface(
+                        color = badgeColor.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, badgeColor),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("portal_url_safety_badge")
+                    ) {
+                        Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.Shield, contentDescription = "URL Risk", tint = badgeColor, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "Link Safety: ${urlSafety.riskLevel}" +
+                                    (urlSafety.reasons.firstOrNull()?.let { " — $it" } ?: " (No phishing markers)"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeColor
+                            )
+                        }
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { onSaveBookmark(webViewRef?.title ?: currentUrl, currentUrl) },
+                        border = BorderStroke(1.dp, ArcCyan),
+                        modifier = Modifier.weight(1f).testTag("portal_bookmark_btn")
+                    ) {
+                        Icon(Icons.Filled.BookmarkAdd, contentDescription = "Bookmark page", tint = ArcCyan, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Bookmark", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val pageTitle = webViewRef?.title ?: currentUrl
+                            webViewRef?.evaluateJavascript("(function(){ return document.body ? document.body.innerText.slice(0, 400) : ''; })();") { raw ->
+                                val decoded = raw.trim('"').replace("\\n", " ").replace("\\\"", "\"")
+                                onAddToComparison(pageTitle, currentUrl, decoded.ifBlank { pageTitle })
+                            }
+                        },
+                        border = BorderStroke(1.dp, StarkGold),
+                        modifier = Modifier.weight(1f).testTag("portal_add_compare_btn")
+                    ) {
+                        Icon(Icons.Filled.CompareArrows, contentDescription = "Add to compare", tint = StarkGold, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("+ Compare", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                    }
+                    OutlinedButton(
+                        onClick = { comparisonModalText = onBuildComparisonTable() },
+                        border = BorderStroke(1.dp, EmeraldOnline),
+                        modifier = Modifier.weight(1f).testTag("portal_view_compare_btn")
+                    ) {
+                        Text("Table ($comparisonCount)", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
                     }
                 }
 
@@ -251,10 +335,81 @@ fun WebPortalDialog(
                         Spacer(Modifier.width(4.dp))
                         Text("Summarize", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
                     }
+
+                    OutlinedButton(
+                        onClick = {
+                            val js = WorldInteractionEngine.buildBrowserFormInspectionJs()
+                            webViewRef?.evaluateJavascript(js) { rawJson ->
+                                val clean = rawJson.trim('"').replace("\\\"", "\"")
+                                val parsed = runCatching {
+                                    val arr = JSONArray(clean)
+                                    (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }
+                                }.getOrDefault(emptyList())
+                                if (parsed.isEmpty()) {
+                                    statusNote = "No fillable non-password form fields found on this page."
+                                } else {
+                                    formDraftValues.clear()
+                                    parsed.forEach { field -> formDraftValues[field] = "" }
+                                    detectedFormFields = parsed
+                                }
+                            }
+                        },
+                        border = BorderStroke(1.dp, ArcCyan),
+                        modifier = Modifier.weight(1f).testTag("portal_assist_form_btn")
+                    ) {
+                        Text("Assist Form", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+                    }
                 }
 
                 if (!statusNote.isNullOrBlank()) {
                     Text(statusNote!!, style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                }
+
+                if (detectedFormFields.isNotEmpty()) {
+                    AlertDialog(
+                        onDismissRequest = { detectedFormFields = emptyList() },
+                        containerColor = HudSurface,
+                        title = { Text("Assisted Form Fill (No Auto-Submit)", color = ArcCyan, fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("Review or type values before JARVIS populates this webpage:", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                detectedFormFields.take(8).forEach { field ->
+                                    OutlinedTextField(
+                                        value = formDraftValues[field].orEmpty(),
+                                        onValueChange = { formDraftValues[field] = it },
+                                        label = { Text(field) },
+                                        singleLine = true,
+                                        colors = hudTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val nonBlank = formDraftValues.filterValues { it.isNotBlank() }
+                                    val fillJs = WorldInteractionEngine.buildBrowserFormFillJs(nonBlank)
+                                    webViewRef?.evaluateJavascript(fillJs) { res ->
+                                        statusNote = res.trim('"')
+                                    }
+                                    detectedFormFields = emptyList()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
+                                modifier = Modifier.testTag("portal_confirm_fill_btn")
+                            ) {
+                                Text("Confirm & Fill", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { detectedFormFields = emptyList() }) {
+                                Text("Cancel", color = TextSecondary)
+                            }
+                        }
+                    )
                 }
 
                 if (showVaultEditor) {
@@ -313,10 +468,31 @@ fun WebPortalDialog(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(410.dp)
+                        .height(360.dp)
                         .testTag("portal_webview")
                 )
             }
         }
+    }
+
+    if (comparisonModalText != null) {
+        AlertDialog(
+            onDismissRequest = { comparisonModalText = null },
+            containerColor = HudSurface,
+            title = { Text("Side-by-Side Web Comparison", color = EmeraldOnline, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = comparisonModalText.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { comparisonModalText = null }) {
+                    Text("Close", color = ArcCyan)
+                }
+            }
+        )
     }
 }

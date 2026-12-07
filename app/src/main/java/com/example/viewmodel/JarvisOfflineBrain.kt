@@ -1,7 +1,14 @@
 package com.example.viewmodel
 
 import com.example.data.JarvisMathEngine
+import com.example.data.JarvisMemoryManager
 import com.example.hardware.JarvisAccessibilityService
+import com.example.intelligence.EngineeredLocalReasoningProvider
+import com.example.intelligence.IntelligenceSurface
+import com.example.intelligence.JarvisIntentKind
+import com.example.intelligence.QualityControlGate
+import com.example.intelligence.SharedIntelligenceCore
+import com.example.intelligence.SharedTurnAnalysis
 import com.example.model.ChatMessageRecord
 import com.example.model.JarvisMemoryItem
 import com.example.model.JarvisMode
@@ -40,7 +47,10 @@ object JarvisOfflineBrain {
         batteryPercent: Int = 100,
         pdfs: List<PdfVaultItem> = emptyList(),
         relevantMemories: List<JarvisMemoryItem> = emptyList(),
-        recentMessages: List<ChatMessageRecord> = emptyList()
+        recentMessages: List<ChatMessageRecord> = emptyList(),
+        surface: IntelligenceSurface = IntelligenceSurface.OFFLINE_BRAIN,
+        memoryManager: JarvisMemoryManager? = null,
+        precomputedAnalysis: SharedTurnAnalysis? = null
     ): String {
         val raw = userText.trim()
         val lower = stripWakePrefix(raw).lowercase().trim()
@@ -52,12 +62,91 @@ object JarvisOfflineBrain {
             return "I'm listening, $userName. Ask me anything or drop a command."
         }
 
+        val sessionTurns = SharedIntelligenceCore.chatRecordsToTurns(recentMessages)
+        val analysis = precomputedAnalysis ?: SharedIntelligenceCore.analyzeTurn(
+            surface = surface,
+            rawInput = raw,
+            sessionTurns = sessionTurns,
+            memoryManager = memoryManager,
+            pdfs = pdfs,
+            currentMode = mode,
+            isOnline = false,
+            offlineForced = true,
+            skipAutoCorrectionSave = (memoryManager == null)
+        )
+
+        val candidate = buildRawOfflineCandidate(
+            raw = raw,
+            lower = lower,
+            userName = userName,
+            school = school,
+            isCasualMix = isCasualMix,
+            mode = mode,
+            memory = memory,
+            tasks = tasks,
+            timetable = timetable,
+            weatherSummary = weatherSummary,
+            voiceStyle = voiceStyle,
+            visibleScreenText = visibleScreenText,
+            batteryPercent = batteryPercent,
+            pdfs = pdfs,
+            relevantMemories = relevantMemories,
+            recentMessages = recentMessages,
+            sessionTurns = sessionTurns,
+            analysis = analysis
+        )
+
+        return QualityControlGate.validateAndRefine(
+            candidateReply = candidate,
+            analysis = analysis,
+            userName = userName
+        ) {
+            QualityControlGate.buildCleanGreetingFallback(analysis, userName)
+        }
+    }
+
+    private fun buildRawOfflineCandidate(
+        raw: String,
+        lower: String,
+        userName: String,
+        school: String,
+        isCasualMix: Boolean,
+        mode: JarvisMode,
+        memory: UserProfileMemory?,
+        tasks: List<TaskItem>,
+        timetable: List<TimetableEntry>,
+        weatherSummary: String,
+        voiceStyle: VoiceStyle,
+        visibleScreenText: String,
+        batteryPercent: Int,
+        pdfs: List<PdfVaultItem>,
+        relevantMemories: List<JarvisMemoryItem>,
+        recentMessages: List<ChatMessageRecord>,
+        sessionTurns: List<com.example.intelligence.SharedConversationTurn>,
+        analysis: SharedTurnAnalysis
+    ): String {
         // 1. Provocation Comedy First
         JarvisPersonalityEngine.handleProvocation(raw)?.let { return it }
 
-        // 2. Conversational Greeting First (before screen/tool heuristics)
-        if (isGreeting(raw)) {
+        // 2. Conversational Greeting First (supports "hi man", "hello dude", "yo chief", etc.)
+        if (analysis.isGreeting) {
             return buildGreetingReply(raw, userName, isCasualMix, pdfs.size, batteryPercent)
+        }
+
+        // 2b. Corrections & Ambiguity Clarifications handled consistently across surfaces
+        if (analysis.intentKind == JarvisIntentKind.AMBIGUOUS_OR_INCOMPLETE && analysis.clarificationQuestion != null) {
+            return analysis.clarificationQuestion
+        }
+        if (analysis.isCorrection) {
+            EngineeredLocalReasoningProvider.tryGenerateStructuredReply(
+                analysis = analysis,
+                sessionTurns = sessionTurns,
+                profile = memory,
+                pdfs = pdfs,
+                tasks = tasks,
+                timetable = timetable,
+                voiceStyle = voiceStyle
+            )?.let { return it }
         }
 
         // 3. Screen inspection offline
@@ -76,6 +165,19 @@ object JarvisOfflineBrain {
 
         // 4. Uploaded PDF Q&A / Summary / Page Lookup
         searchUploadedPdfs(raw, lower, pdfs)?.let { return it }
+
+        // 4b. Session-scoped "what did we discuss earlier" recap before generic memory fallback
+        if (analysis.coreference?.wantsEarlierRecap == true) {
+            EngineeredLocalReasoningProvider.tryGenerateStructuredReply(
+                analysis = analysis,
+                sessionTurns = sessionTurns,
+                profile = memory,
+                pdfs = pdfs,
+                tasks = tasks,
+                timetable = timetable,
+                voiceStyle = voiceStyle
+            )?.let { return it }
+        }
 
         // 5. Persistent Memory & Short-Term Context Recall
         recallMemoryOrRecentContext(lower, memory, relevantMemories, recentMessages)?.let { return it }
@@ -137,6 +239,24 @@ object JarvisOfflineBrain {
         // 8. Multi-Domain Knowledge Router (Understands Intent First — Never Forces Unrelated Physics!)
         routeMultiDomainKnowledge(lower, school, userName)?.let { return it }
 
+        // 8b. Shared Coreference Follow-Ups, Structured Comparisons, Study/Project Planning & Honest Capability Limits
+        if (analysis.intentKind == JarvisIntentKind.FOLLOW_UP_REFERENCE ||
+            analysis.intentKind == JarvisIntentKind.RESEARCH_WEB ||
+            analysis.intentKind == JarvisIntentKind.DIAGNOSTICS_OR_CAPABILITIES ||
+            lower.startsWith("compare ") || lower.contains(" vs ") || lower.contains("difference between ") ||
+            lower.startsWith("create a study plan") || lower.startsWith("plan ")
+        ) {
+            EngineeredLocalReasoningProvider.tryGenerateStructuredReply(
+                analysis = analysis,
+                sessionTurns = sessionTurns,
+                profile = memory,
+                pdfs = pdfs,
+                tasks = tasks,
+                timetable = timetable,
+                voiceStyle = voiceStyle
+            )?.let { return it }
+        }
+
         // 9. Gist, Casual Chat, Encouragement & Humor Engine
         if (isGistOrCasualChat(raw, mode)) {
             return buildGistReply(raw, lower, mode, userName, school, weatherSummary, isCasualMix, recentMessages)
@@ -151,8 +271,8 @@ object JarvisOfflineBrain {
         if (isInformationalQuestion(raw)) {
             val cleanTopic = raw.replace("?", "").trim()
             return "You asked: \"$cleanTopic\".\n\n" +
-                "I'm currently running in Offline Brain mode, so live web research and full Gemini cloud synthesis need an active online session (or Sign in with Google + Offline toggle OFF).\n\n" +
-                "If this question comes from one of your ${pdfs.size} uploaded PDF(s), include the PDF name or keyword (e.g. \"from <course> pdf\"), or tap the Online pill / Sign in with Google for a complete live answer."
+                "I'm currently running in Offline Brain mode, so live web research and full cloud AI synthesis need an active online session (Offline Mode OFF).\n\n" +
+                "If this question comes from one of your ${pdfs.size} uploaded PDF(s), include the PDF name or keyword (e.g. \"from <course> pdf\"), or go online for a complete live answer."
         }
 
         val reaction = JarvisPersonalityEngine.pickHumanReaction(raw, mode)
@@ -162,81 +282,20 @@ object JarvisOfflineBrain {
             "\nLast topic: \"$recentHint...\""
         } else ""
         return "${reaction}Got you, $userName — I heard \"$raw\". " +
-            "Offline Mode is active right now, so tell me if you want to gist, calculate something, check a saved PDF, manage tasks/controls, or turn Offline Mode OFF for full Gemini cloud AI.$contextNote"
+            "Offline Mode is active right now, so tell me if you want to gist, calculate something, check a saved PDF, manage tasks/controls, or turn Offline Mode OFF for full cloud AI.$contextNote"
     }
 
-    internal fun stripWakePrefix(raw: String): String {
-        return raw.trim()
-            .replace(Regex("^(?:hey\\s+|hi\\s+|ok\\s+|okay\\s+)?(?:jarvis|j\\.a\\.r\\.v\\.i\\.s\\.?)[,!:\\s]*", RegexOption.IGNORE_CASE), "")
-            .trim()
-            .ifBlank { raw.trim() }
-    }
+    internal fun stripWakePrefix(raw: String): String =
+        SharedIntelligenceCore.stripWakePrefix(raw)
 
-    internal fun isGreeting(raw: String): Boolean {
-        val cleaned = stripWakePrefix(raw)
-            .lowercase()
-            .replace(Regex("[!.,?]+"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .removeSuffix(" jarvis")
-            .removeSuffix(" boss")
-            .removeSuffix(" bro")
-            .removeSuffix(" mate")
-            .removeSuffix(" buddy")
-            .removeSuffix(" j")
-            .trim()
+    internal fun isGreeting(raw: String): Boolean =
+        SharedIntelligenceCore.isGreeting(raw)
 
-        val exactGreetings = setOf(
-            "hi", "hii", "hiii", "hello", "helo", "hey", "heyy", "yo", "hola", "greetings",
-            "good morning", "good afternoon", "good evening", "good day", "morning", "evening",
-            "sup", "wassup", "what's up", "whats up", "what up", "waxup", "whassup",
-            "how far", "howfa", "how are you", "how you doing", "how are u", "how u doing",
-            "how's it going", "hows it going", "what's good", "whats good", "you good"
-        )
-        return cleaned in exactGreetings
-    }
+    internal fun isGistOrCasualChat(raw: String, mode: JarvisMode = JarvisMode.NORMAL): Boolean =
+        SharedIntelligenceCore.isCasualChat(raw, mode)
 
-    internal fun isGistOrCasualChat(raw: String, mode: JarvisMode = JarvisMode.NORMAL): Boolean {
-        val cleaned = stripWakePrefix(raw).lowercase().replace(Regex("[!.,?]+"), " ").replace(Regex("\\s+"), " ").trim()
-        if (cleaned.isBlank()) return false
-        // Do not hijack real math/science/PDF questions marked JIST by accident
-        if (isInformationalQuestion(raw) && hasKnowledgeKeyword(cleaned)) return false
-
-        if (mode == JarvisMode.JIST) return true
-
-        val gistPhrases = listOf(
-            "gist", "let's gist", "lets gist", "gist me", "give me gist", "any gist",
-            "cruise", "let's talk", "lets talk", "talk to me", "chat with me", "make we talk",
-            "wetin dey", "wetin happen", "any update", "how's today", "hows today", "how is your day",
-            "how is day", "i'm bored", "im bored", "bored", "i'm tired", "im tired", "stressed",
-            "hype me", "roast me", "tell me a joke", "crack me up", "make me laugh", "joke",
-            "my ghee", "my guy", "buddy", "you try", "well done", "nice one",
-            "lol", "lmao", "haha", "hehe", "thanks", "thank you", "thank u", "tnx", "appreciate",
-            "good night", "goodnight", "cool", "alright", "okay", "ok", "awesome", "great"
-        )
-        return gistPhrases.any { cue ->
-            cleaned == cue ||
-                Regex("\\b${Regex.escape(cue)}\\b").containsMatchIn(cleaned)
-        }
-    }
-
-    internal fun isInformationalQuestion(raw: String): Boolean {
-        val clean = stripWakePrefix(raw).lowercase().trim()
-        if (clean.isBlank()) return false
-        if (isGreeting(raw)) return false
-        if (clean.endsWith("?")) return true
-        return Regex(
-            "^(?:what(?:'s|\\s+is|\\s+are|\\s+was|\\s+were|\\s+does|\\s+do|\\s+did|\\s+causes|\\s+happens)?|" +
-                "who(?:'s|\\s+is|\\s+are|\\s+was|\\s+were|\\s+invented|\\s+discovered|\\s+created)?|" +
-                "where(?:\\s+is|\\s+are|\\s+can|\\s+do)?|" +
-                "when(?:\\s+did|\\s+was|\\s+is|\\s+do)?|" +
-                "why(?:\\s+is|\\s+are|\\s+does|\\s+do|\\s+did|\\s+would)?|" +
-                "how(?:\\s+does|\\s+do|\\s+did|\\s+is|\\s+are|\\s+can|\\s+to|\\s+many|\\s+much|\\s+long)?|" +
-                "which(?:\\s+is|\\s+are|\\s+one)?|" +
-                "define|explain|describe|compare|contrast|differentiate|calculate|compute|solve|derive|prove|" +
-                "state\\s+the|difference\\s+between|meaning\\s+of|formula\\s+for|tell\\s+me\\s+about|gist\\s+me\\s+about)\\b"
-        ).containsMatchIn(clean)
-    }
+    internal fun isInformationalQuestion(raw: String): Boolean =
+        SharedIntelligenceCore.isInformationalQuestion(raw)
 
     internal fun isImperativeDeviceCommand(lower: String): Boolean {
         return Regex(
@@ -263,13 +322,13 @@ object JarvisOfflineBrain {
             lower.contains("morning") -> "Good morning"
             lower.contains("afternoon") -> "Good afternoon"
             lower.contains("evening") -> "Good evening"
-            lower.contains("how far") || lower.contains("waxup") || lower.contains("sup") -> "How far"
+            lower.contains("how far") || lower.contains("waxup") -> "How far"
             else -> "Hey"
         }
         return if (isCasualMix) {
-            "$timeGreeting $userName! Everything dey sharp here ($batteryPercent% battery, $pdfCount PDFs ready). You wan study, solve question, run phone task, or make we gist?"
+            "$timeGreeting $userName! Offline Mode dey active ($batteryPercent% battery, $pdfCount PDFs ready). You wan study, solve question, run phone task, or make we gist?"
         } else {
-            "$timeGreeting $userName! All systems steady ($batteryPercent% battery, $pdfCount PDFs loaded). Want to ask a question, review a PDF, handle a task, or just gist?"
+            "$timeGreeting $userName! Offline Mode is active ($batteryPercent% battery, $pdfCount PDFs loaded). Want to ask a question, review a PDF, handle a task, or just gist?"
         }
     }
 

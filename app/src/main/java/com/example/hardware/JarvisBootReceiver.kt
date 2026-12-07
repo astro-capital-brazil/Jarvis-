@@ -23,24 +23,33 @@ class JarvisBootReceiver : BroadcastReceiver() {
         val alwaysListen = prefs.getBoolean("setting_always_listening", false)
         val autopilotEnabled = prefs.getBoolean("setting_autopilot_enabled", true)
 
+        // Always re-arm durable WorkManager schedules and offline sync queue on boot/update/watchdog
+        runCatching {
+            JarvisWorkScheduler.ensurePeriodicScheduled(context)
+            JarvisWorkScheduler.ensureOfflineSyncWhenConnected(context)
+        }
+
         if (alwaysListen || autopilotEnabled) {
             val hasMic = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
-            if (hasMic) {
-                val serviceIntent = Intent(context, JarvisBackgroundService::class.java).apply {
-                    this.action = JarvisBackgroundService.ACTION_START_LISTENING
+            val targetAction = if (alwaysListen && hasMic) {
+                JarvisBackgroundService.ACTION_START_LISTENING
+            } else {
+                JarvisBackgroundService.ACTION_SYNC_BACKGROUND_AUTOMATION
+            }
+            val serviceIntent = Intent(context, JarvisBackgroundService::class.java).apply {
+                this.action = targetAction
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(serviceIntent)
+                } else {
+                    context.startService(serviceIntent)
                 }
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        context.startForegroundService(serviceIntent)
-                    } else {
-                        context.startService(serviceIntent)
-                    }
-                }.onFailure { e ->
-                    Log.w("JarvisBootReceiver", "Android restricted background FGS start ($action): ${e.message}")
-                }
+            }.onFailure { e ->
+                Log.w("JarvisBootReceiver", "Android restricted background FGS start ($action); WorkManager fallback armed: ${e.message}")
             }
         }
     }

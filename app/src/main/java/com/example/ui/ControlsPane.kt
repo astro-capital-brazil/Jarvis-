@@ -62,17 +62,22 @@ fun ControlsPane(
     onToggleWifi: (openPanel: Boolean) -> Unit = {},
     onToggleData: () -> Unit = {},
     onToggleBluetooth: (scanNow: Boolean) -> Unit = {},
+    onPairBluetooth: (String) -> Unit = {},
     onConnectBluetooth: (String) -> Unit = {},
+    onDisconnectBluetooth: (String) -> Unit = {},
+    onDiagnoseBluetooth: () -> Unit = {},
     onLaunchApp: (String) -> Unit = {},
     isAlwaysListening: Boolean = false,
     onToggleAlwaysListening: (Boolean) -> Unit = {},
     systemConsciousness: SystemConsciousnessState = SystemConsciousnessState(),
     siriWakeOverlayEnabled: Boolean = true,
+    floatingOrbEnabled: Boolean = true,
     autopilotEnabled: Boolean = true,
     autoOffIdleDataEnabled: Boolean = true,
     autoOffUnusedRadiosEnabled: Boolean = true,
     offlineModeForced: Boolean = false,
     onToggleSiriWakeOverlay: (Boolean) -> Unit = {},
+    onToggleFloatingOrb: (Boolean) -> Unit = {},
     onToggleAutopilot: (Boolean) -> Unit = {},
     autonomyLevel: com.example.intelligence.AutonomyLevel = com.example.intelligence.AutonomyLevel.LEVEL_3_APPROVED,
     onSelectAutonomyLevel: (com.example.intelligence.AutonomyLevel) -> Unit = {},
@@ -179,6 +184,34 @@ fun ControlsPane(
                         checked = siriWakeOverlayEnabled,
                         onCheckedChange = onToggleSiriWakeOverlay,
                         modifier = Modifier.testTag("siri_wake_overlay_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianBlack,
+                            checkedTrackColor = ArcCyan
+                        )
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Floating JARVIS Orb (Tap to Speak)", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = if (floatingOrbEnabled) {
+                                "Tiny screen orb active — tap to wake & listen once"
+                            } else {
+                                "Disabled"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (floatingOrbEnabled) ArcCyan else TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = floatingOrbEnabled,
+                        onCheckedChange = onToggleFloatingOrb,
+                        modifier = Modifier.testTag("floating_orb_switch"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = ObsidianBlack,
                             checkedTrackColor = ArcCyan
@@ -439,6 +472,31 @@ fun ControlsPane(
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { onToggleBluetooth(true) },
+                        modifier = Modifier.weight(1f).testTag("pane_bt_scan_btn")
+                    ) {
+                        Text(if (state.bluetoothScanning) "Scanning..." else "Scan BT", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+                    }
+                    OutlinedButton(
+                        onClick = onDiagnoseBluetooth,
+                        modifier = Modifier.weight(1f).testTag("pane_bt_diag_btn")
+                    ) {
+                        Text("BT Diag", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                    }
+                }
+                if (state.bluetoothDiagnostics.isNotBlank()) {
+                    Text(state.bluetoothDiagnostics, style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                }
+                state.discoveredDevices.take(3).forEach { dev ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("${dev.name} (${dev.bondStateLabel})", style = MaterialTheme.typography.labelSmall, color = TextSecondary, modifier = Modifier.weight(1f))
+                        OutlinedButton(onClick = { onConnectBluetooth(dev.name) }) {
+                            Text(if (dev.isConnected) "Connected" else "Connect", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
+                        }
+                    }
+                }
             }
         }
 

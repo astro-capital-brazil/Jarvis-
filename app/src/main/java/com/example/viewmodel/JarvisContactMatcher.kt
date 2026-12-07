@@ -4,23 +4,26 @@ import kotlin.math.min
 
 data class ContactEntryCandidate(
     val displayName: String,
-    val phoneNumber: String
+    val phoneNumber: String = "",
+    val emailAddress: String = ""
 )
 
 data class ContactMatchOutcome(
     val exactMatch: ContactEntryCandidate? = null,
     val ambiguousCandidate: ContactEntryCandidate? = null,
-    val isAmbiguous: Boolean = false
+    val isAmbiguous: Boolean = false,
+    val topCandidates: List<ContactEntryCandidate> = emptyList()
 ) {
     val matchedName: String? get() = (exactMatch ?: ambiguousCandidate)?.displayName
     val matchedContact: String? get() = matchedName
-    val phoneNumber: String? get() = (exactMatch ?: ambiguousCandidate)?.phoneNumber
+    val phoneNumber: String? get() = (exactMatch ?: ambiguousCandidate)?.phoneNumber?.takeIf { it.isNotBlank() }
+    val emailAddress: String? get() = (exactMatch ?: ambiguousCandidate)?.emailAddress?.takeIf { it.isNotBlank() }
 }
 
 /**
  * Fuzzy Nigerian/phonetic contact matcher that resolves STT errors such as
- * "a man" / "ehmam" -> "Imam", prioritizes recent contacts, and supports
- * single silent confirmation on low-confidence ambiguity.
+ * "a man" / "ehmam" -> "Imam", prioritizes recent contacts, supports email + phone lookup,
+ * and returns ranked topCandidates when multiple contacts share a first name or similar score.
  */
 object JarvisContactMatcher {
 
@@ -59,9 +62,7 @@ object JarvisContactMatcher {
         val expandedQueries = buildExpandedVariants(normQuery)
         val recentNorms = recentNames.map { normalize(it) }.filter { it.isNotBlank() }
 
-        var bestScore = Int.MIN_VALUE
-        var bestCandidate: ContactEntryCandidate? = null
-        var exactOrStrong = false
+        val scoredList = mutableListOf<Triple<ContactEntryCandidate, Int, Boolean>>()
 
         for (candidate in contacts) {
             val normName = normalize(candidate.displayName)
@@ -71,7 +72,10 @@ object JarvisContactMatcher {
             var score = 0
             var strong = false
 
-            if (normName == normQuery || words.any { it == normQuery }) {
+            if (normName == normQuery) {
+                score = 105
+                strong = true
+            } else if (words.any { it == normQuery }) {
                 score = 100
                 strong = true
             } else if (expandedQueries.any { eq -> normName == eq || words.any { it == eq } }) {
@@ -116,19 +120,41 @@ object JarvisContactMatcher {
                 score += 12
             }
 
-            if (score > bestScore) {
-                bestScore = score
-                bestCandidate = candidate
-                exactOrStrong = strong
+            if (score >= 60) {
+                scoredList.add(Triple(candidate, score, strong))
             }
         }
 
-        if (bestCandidate == null || bestScore < 60) return ContactMatchOutcome()
+        if (scoredList.isEmpty()) return ContactMatchOutcome()
 
-        return if (exactOrStrong) {
-            ContactMatchOutcome(exactMatch = bestCandidate)
+        val sorted = scoredList
+            .sortedByDescending { it.second }
+            .distinctBy { normalize(it.first.displayName) + "|" + it.first.phoneNumber + "|" + it.first.emailAddress }
+
+        val best = sorted.first()
+        val nearMatches = sorted
+            .filter { it.second >= best.second - 5 && !normalize(it.first.displayName).equals(normalize(best.first.displayName)) }
+            .map { it.first }
+
+        // If user entered a partial/first name matching multiple distinct contacts with nearly identical scores, surface options
+        val hasMultipleDistinctMatches = nearMatches.isNotEmpty() && normalize(best.first.displayName) != normQuery
+        if (hasMultipleDistinctMatches) {
+            val ranked = (listOf(best.first) + nearMatches).distinctBy { it.displayName.lowercase() }.take(4)
+            return ContactMatchOutcome(
+                ambiguousCandidate = best.first,
+                isAmbiguous = true,
+                topCandidates = ranked
+            )
+        }
+
+        return if (best.third) {
+            ContactMatchOutcome(exactMatch = best.first, topCandidates = listOf(best.first))
         } else {
-            ContactMatchOutcome(ambiguousCandidate = bestCandidate, isAmbiguous = true)
+            ContactMatchOutcome(
+                ambiguousCandidate = best.first,
+                isAmbiguous = true,
+                topCandidates = sorted.map { it.first }.distinctBy { it.displayName.lowercase() }.take(4)
+            )
         }
     }
 

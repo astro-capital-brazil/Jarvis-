@@ -10,6 +10,15 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 
+data class PermissionAuditEntry(
+    val id: String,
+    val label: String,
+    val isGranted: Boolean,
+    val wasPreviouslyGranted: Boolean,
+    val newlyRevoked: Boolean,
+    val capabilityImpact: String
+)
+
 class JarvisPermissionManager(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("jarvis_permissions_once", Context.MODE_PRIVATE)
@@ -21,6 +30,17 @@ class JarvisPermissionManager(private val context: Context) {
         private const val KEY_ASKED_BATTERY = "asked_battery"
         private const val KEY_ASKED_ALL_BANNER = "asked_all_banner"
         private const val KEY_ASKED_SCREEN_SHARE = "asked_screen_share"
+        private const val KEY_ASKED_LOCATION = "asked_location"
+        private const val KEY_ASKED_CALENDAR = "asked_calendar"
+        private const val PREFIX_WAS_GRANTED = "was_granted_"
+
+        fun openAppPermissionSettings(context: Context) {
+            val intent = android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = android.net.Uri.fromParts("package", context.packageName, null)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
     }
 
     fun isMicGranted(): Boolean =
@@ -28,6 +48,17 @@ class JarvisPermissionManager(private val context: Context) {
 
     fun isCameraGranted(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    fun isContactsGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+
+    fun isLocationGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    fun isCalendarGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
     fun isNotificationsGranted(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -99,11 +130,64 @@ class JarvisPermissionManager(private val context: Context) {
     fun hasAskedBatteryOnce(): Boolean = prefs.getBoolean(KEY_ASKED_BATTERY, false) || isBatteryOptimizationIgnored()
     fun markBatteryAsked() { prefs.edit().putBoolean(KEY_ASKED_BATTERY, true).apply() }
 
+    fun hasAskedLocationOnce(): Boolean = prefs.getBoolean(KEY_ASKED_LOCATION, false) || isLocationGranted()
+    fun markLocationAsked() { prefs.edit().putBoolean(KEY_ASKED_LOCATION, true).apply() }
+
+    fun hasAskedCalendarOnce(): Boolean = prefs.getBoolean(KEY_ASKED_CALENDAR, false) || isCalendarGranted()
+    fun markCalendarAsked() { prefs.edit().putBoolean(KEY_ASKED_CALENDAR, true).apply() }
+
     fun hasConsentedScreenShareOnce(): Boolean = prefs.getBoolean(KEY_ASKED_SCREEN_SHARE, false)
     fun markScreenShareConsented() { prefs.edit().putBoolean(KEY_ASKED_SCREEN_SHARE, true).apply() }
 
     fun hasDismissedOneTimeBanner(): Boolean = prefs.getBoolean(KEY_ASKED_ALL_BANNER, false)
     fun markOneTimeBannerCompleted() { prefs.edit().putBoolean(KEY_ASKED_ALL_BANNER, true).apply() }
+
+    /**
+     * Audits every sensitive/control permission, persists newly granted states once,
+     * and detects whenever a previously granted permission was revoked by Android or the user.
+     */
+    fun syncAndDetectRevokedPermissions(): List<PermissionAuditEntry> {
+        val snapshotSpecs = listOf(
+            Triple("mic", "Microphone", isMicGranted()) to "Voice commands & speech recognition",
+            Triple("camera", "Camera", isCameraGranted()) to "Live camera vision & flashlight control",
+            Triple("contacts", "Contacts", isContactsGranted()) to "Contact lookup, email & messaging drafts",
+            Triple("location", "Foreground Location", isLocationGranted()) to "Nearby services, route ETA & location reminders",
+            Triple("calendar", "Calendar", isCalendarGranted()) to "Two-way schedule sync & event reminders",
+            Triple("notifications", "Post Notifications", isNotificationsGranted()) to "Proactive schedule, ambient & background alerts",
+            Triple("overlay", "Floating Overlay", isOverlayGranted()) to "Quick wake orb across apps",
+            Triple("notification_listener", "Notification Access", isNotificationListenerEnabled()) to "WhatsApp/Gmail/Messenger/SMS awareness",
+            Triple("accessibility", "Accessibility Control", isAccessibilityServiceEnabled()) to "Assisted UI automation"
+        )
+
+        val editor = prefs.edit()
+        val entries = mutableListOf<PermissionAuditEntry>()
+        for ((spec, impact) in snapshotSpecs) {
+            val (id, label, grantedNow) = spec
+            val prefKey = "$PREFIX_WAS_GRANTED$id"
+            val wasGranted = prefs.getBoolean(prefKey, false)
+            val newlyRevoked = wasGranted && !grantedNow
+            if (grantedNow) {
+                editor.putBoolean(prefKey, true)
+            } else if (newlyRevoked) {
+                editor.putBoolean(prefKey, false)
+            }
+            entries.add(
+                PermissionAuditEntry(
+                    id = id,
+                    label = label,
+                    isGranted = grantedNow,
+                    wasPreviouslyGranted = wasGranted,
+                    newlyRevoked = newlyRevoked,
+                    capabilityImpact = impact
+                )
+            )
+        }
+        editor.apply()
+        return entries
+    }
+
+    fun getRevokedPermissionWarnings(): List<PermissionAuditEntry> =
+        syncAndDetectRevokedPermissions().filter { it.newlyRevoked }
 
     /**
      * Collects only the runtime permissions that have NEVER been asked before and are not yet granted.
@@ -123,7 +207,7 @@ class JarvisPermissionManager(private val context: Context) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
             list.add(Manifest.permission.READ_CALL_LOG)
         }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+        if (!isContactsGranted()) {
             list.add(Manifest.permission.READ_CONTACTS)
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
@@ -134,6 +218,14 @@ class JarvisPermissionManager(private val context: Context) {
         ) {
             list.add(Manifest.permission.ANSWER_PHONE_CALLS)
         }
+        if (!isLocationGranted() && !hasAskedLocationOnce()) {
+            list.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            list.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (!isCalendarGranted() && !hasAskedCalendarOnce()) {
+            list.add(Manifest.permission.READ_CALENDAR)
+            list.add(Manifest.permission.WRITE_CALENDAR)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
                 list.add(Manifest.permission.BLUETOOTH_SCAN)
@@ -141,18 +233,16 @@ class JarvisPermissionManager(private val context: Context) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 list.add(Manifest.permission.BLUETOOTH_CONNECT)
             }
-        } else {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                list.add(Manifest.permission.ACCESS_FINE_LOCATION)
-            }
         }
-        return list.toTypedArray()
+        return list.distinct().toTypedArray()
     }
 
     fun markAllCoreAsked() {
         prefs.edit()
             .putBoolean(KEY_ASKED_MIC, true)
             .putBoolean(KEY_ASKED_NOTIFICATIONS, true)
+            .putBoolean(KEY_ASKED_LOCATION, true)
+            .putBoolean(KEY_ASKED_CALENDAR, true)
             .putBoolean(KEY_ASKED_ALL_BANNER, true)
             .apply()
     }

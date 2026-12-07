@@ -62,6 +62,24 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             recentBuffer.filter { it.isEmail }.take(limit)
 
         @Synchronized
+        fun searchCaptured(
+            query: String = "",
+            appFilter: String? = null,
+            limit: Int = 8
+        ): List<CapturedNotification> {
+            val q = query.trim().lowercase()
+            val f = appFilter?.trim()?.lowercase().orEmpty()
+            return recentBuffer.filter { item ->
+                val appOk = f.isBlank() || item.appName.lowercase().contains(f) || item.appPackage.lowercase().contains(f)
+                val qOk = q.isBlank() ||
+                    item.senderOrTitle.lowercase().contains(q) ||
+                    item.body.lowercase().contains(q) ||
+                    item.appName.lowercase().contains(q)
+                appOk && qOk
+            }.take(limit)
+        }
+
+        @Synchronized
         fun tryOpenLatestNotification(hint: String? = null): CapturedNotification? {
             val query = hint?.trim()?.lowercase().orEmpty()
             val candidate = if (query.isNotBlank()) {
@@ -186,6 +204,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         pkg.contains("android.gm") -> "Gmail"
         pkg.contains("outlook") -> "Outlook"
         pkg.contains("whatsapp") -> "WhatsApp"
+        pkg == "com.facebook.orca" || pkg.contains("orca") -> "Messenger"
         pkg.contains("instagram") -> "Instagram"
         pkg.contains("telegram") -> "Telegram"
         pkg.contains("vending") -> "Play Store"

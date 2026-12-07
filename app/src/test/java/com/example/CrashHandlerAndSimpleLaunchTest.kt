@@ -55,8 +55,9 @@ class CrashHandlerAndSimpleLaunchTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("diag_notifier_bar").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_tab_chat").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_tab_controls").assertIsDisplayed()
+        composeRule.onNodeWithTag("main_more_menu_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_text_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("send_message_button").assertIsDisplayed()
         composeRule.onNodeWithTag("hey_jarvis_mic_button").assertIsDisplayed()
 
         // Expand live diagnostic sheet & test filter pills

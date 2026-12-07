@@ -487,8 +487,9 @@ class JarvisUltimateIntelligenceTest {
             autopilotEnabled = true,
             isOnline = true
         )
-        assertEquals(5, checks.size)
+        assertEquals(6, checks.size)
         assertTrue(checks.first { it.name.contains("App Discovery") }.passed)
+        assertTrue(checks.any { it.name.contains("Speed") })
         assertTrue(SelfDiagnosticEngine.formatConversationalReport(checks).contains("JARVIS Self-Diagnostic Check"))
 
         var pickedLevel: AutonomyLevel? = null
@@ -625,4 +626,118 @@ class JarvisUltimateIntelligenceTest {
             return ActionExecutionResult(true, "WEB_RESEARCH", label, "browser_intent", userMessage = "Opened $label")
         }
     }
+
+    @Test
+    fun testPerformanceEngineSemanticCachingParallelExecutionAndRouting() = kotlinx.coroutines.test.runTest {
+        val prompt = "What is the speed of light in vacuum?"
+        val expected = "Approximately 299,792,458 meters per second."
+
+        // 1. Semantic Cache Put & Get
+        com.example.intelligence.JarvisPerformanceEngine.clearCache()
+        assertNull(com.example.intelligence.JarvisPerformanceEngine.getCachedResponse(prompt))
+
+        com.example.intelligence.JarvisPerformanceEngine.putCachedResponse(prompt, expected)
+        assertEquals(expected, com.example.intelligence.JarvisPerformanceEngine.getCachedResponse(prompt))
+
+        // 2. Intelligent Model Routing
+        assertTrue(com.example.intelligence.JarvisPerformanceEngine.shouldRouteToLocalBrain("25 * 4 + 12"))
+        assertTrue(com.example.intelligence.JarvisPerformanceEngine.shouldRouteToLocalBrain("hello"))
+        assertTrue(com.example.intelligence.JarvisPerformanceEngine.shouldRouteToLocalBrain("what is my battery level"))
+        assertFalse(com.example.intelligence.JarvisPerformanceEngine.shouldRouteToLocalBrain("explain quantum electrodynamics in detail"))
+
+        // 3. Parallel Processing
+        val parallelResult = com.example.intelligence.JarvisPerformanceEngine.executeParallel(
+            taskA = { "Task A result" },
+            taskB = { 42 },
+            combiner = { a, b -> "$a - $b" }
+        )
+        assertEquals("Task A result - 42", parallelResult)
+
+        // 4. Performance Monitoring
+        com.example.intelligence.JarvisPerformanceEngine.recordMetric(
+            com.example.intelligence.PerformanceMetricReport(
+                operationName = "test_op",
+                timeToFirstTokenMs = 15L,
+                totalDurationMs = 120L,
+                success = true,
+                source = "CACHE"
+            )
+        )
+        val summary = com.example.intelligence.JarvisPerformanceEngine.getPerformanceSummary()
+        assertTrue(summary.contains("test_op") || summary.contains("1 operations"))
+    }
+
+    @Test
+    fun testListenOnceDefaultAndFloatingOrbSettings() {
+        val defaultSettings = com.example.model.JarvisSettingsState()
+        // Jarvis must NOT be always listening in background by default
+        assertFalse(defaultSettings.alwaysListeningEnabled)
+        // Tiny floating orb is enabled by default to wake on tap
+        assertTrue(defaultSettings.floatingOrbEnabled)
+
+        val repo = com.example.data.JarvisVaultRepository(context)
+        repo.updateSettings { it.copy(floatingOrbEnabled = true, alwaysListeningEnabled = false) }
+        val loaded = repo.settings.value
+        assertTrue(loaded.floatingOrbEnabled)
+        assertFalse(loaded.alwaysListeningEnabled)
+    }
+
+    @Test
+    fun testFastOneShotListeningThresholdsAndFloatingServiceIntents() {
+        assertEquals("com.example.action.SHOW_FLOATING_ORB", com.example.hardware.JarvisFloatingService.ACTION_SHOW_FLOATING_ORB)
+        assertEquals("com.example.action.HIDE_FLOATING_ORB", com.example.hardware.JarvisFloatingService.ACTION_HIDE_FLOATING_ORB)
+        assertEquals("com.example.action.TAP_LISTEN_ONCE", com.example.hardware.JarvisBackgroundService.ACTION_TAP_LISTEN_ONCE)
+    }
+
+    @Test
+    fun testModelRouteTiersAndCacheInvalidation() {
+        val greetingTier = com.example.intelligence.JarvisPerformanceEngine.classifyQueryComplexity("Good morning Jarvis")
+        assertEquals(com.example.intelligence.ModelRouteTier.FAST_CLOUD, greetingTier)
+
+        val deepTier = com.example.intelligence.JarvisPerformanceEngine.classifyQueryComplexity(
+            "Write a complex python script with step-by-step mathematical proof of Navier-Stokes existence and uniqueness"
+        )
+        assertEquals(com.example.intelligence.ModelRouteTier.DEEP_REASONING, deepTier)
+
+        assertFalse(com.example.intelligence.JarvisPerformanceEngine.isCacheableQuery("what time is it right now?"))
+        assertFalse(com.example.intelligence.JarvisPerformanceEngine.isCacheableQuery("turn on my flashlight"))
+        assertTrue(com.example.intelligence.JarvisPerformanceEngine.isCacheableQuery("what is Newton's second law of motion?"))
+
+        com.example.intelligence.JarvisPerformanceEngine.putCachedResponse("newton_law", "F = ma")
+        assertEquals("F = ma", com.example.intelligence.JarvisPerformanceEngine.getCachedResponse("newton_law"))
+        com.example.intelligence.JarvisPerformanceEngine.invalidateUserDataCaches()
+        assertNull(com.example.intelligence.JarvisPerformanceEngine.getCachedResponse("newton_law"))
+    }
+
+    @Test
+    fun testStudyModeIntelligenceIntentAndCoachTakeaway() {
+        val normalizedPidgin = com.example.intelligence.ContextAndNluEngine.normalizeNaturalText("abeg wetin be thermodynamics")
+        assertTrue(normalizedPidgin.contains("wetin be thermodynamics", ignoreCase = true))
+
+        val wittyComeback = com.example.viewmodel.JarvisPersonalityEngine.handleProvocation("you are stupid and useless")
+        assertNotNull(wittyComeback)
+        assertTrue(wittyComeback?.isNotEmpty() == true)
+
+        val feedbacks = listOf(
+            com.example.model.LearnQuestionFeedback(
+                questionIndex = 1,
+                prompt = "What is entropy?",
+                userAnswer = "Heat",
+                correctAnswer = "Measure of disorder",
+                earnedMark = 0,
+                isCorrect = false,
+                explanation = "Entropy measures unavailable energy and disorder in a closed thermodynamic system."
+            )
+        )
+        val coachSummary = com.example.viewmodel.LearnV2Engine.buildAssessmentCoachSummary(
+            type = com.example.model.AssessmentType.QUIZ,
+            score = 0,
+            totalMarks = 1,
+            feedbacks = feedbacks,
+            pdfTitle = "Thermodynamics"
+        )
+        assertTrue(coachSummary.contains("0/1"))
+        assertTrue(coachSummary.contains("entropy", ignoreCase = true))
+    }
 }
+

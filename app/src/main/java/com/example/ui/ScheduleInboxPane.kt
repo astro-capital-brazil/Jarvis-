@@ -17,18 +17,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Tab
@@ -79,6 +85,10 @@ fun ScheduleInboxPane(
     onSelectNotificationReply: (InboxNotification) -> Unit,
     onUpdateDraftText: (String) -> Unit,
     onSendDraftReply: () -> Unit,
+    reminderLeadMinutes: Set<Int> = setOf(30, 15),
+    onToggleLeadMinute: (Int) -> Unit = {},
+    onImportTimetableText: (String) -> Unit = {},
+    onSyncCalendar: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -138,7 +148,11 @@ fun ScheduleInboxPane(
                 1 -> TimetableSection(
                     entries = timetable,
                     onAddTimetable = onAddTimetable,
-                    onDeleteTimetable = onDeleteTimetable
+                    onDeleteTimetable = onDeleteTimetable,
+                    reminderLeadMinutes = reminderLeadMinutes,
+                    onToggleLeadMinute = onToggleLeadMinute,
+                    onImportTimetableText = onImportTimetableText,
+                    onSyncCalendar = onSyncCalendar
                 )
                 else -> InboxSection(
                     notifications = notifications,
@@ -281,13 +295,139 @@ private fun TasksSection(
 private fun TimetableSection(
     entries: List<TimetableEntry>,
     onAddTimetable: (String, String, String, String, String) -> Unit,
-    onDeleteTimetable: (String) -> Unit
+    onDeleteTimetable: (String) -> Unit,
+    reminderLeadMinutes: Set<Int> = setOf(30, 15),
+    onToggleLeadMinute: (Int) -> Unit = {},
+    onImportTimetableText: (String) -> Unit = {},
+    onSyncCalendar: () -> Unit = {}
 ) {
     var course by remember { mutableStateOf("") }
     var day by remember { mutableStateOf("Monday") }
     var time by remember { mutableStateOf("10:00 AM") }
     var venue by remember { mutableStateOf("LT 4") }
     var lecturer by remember { mutableStateOf("") }
+    var showImportBox by remember { mutableStateOf(false) }
+    var importDocumentText by remember { mutableStateOf("") }
+
+    // Automation Card: Import Text/CSV & Calendar Sync & Configurable Lead Times
+    Card(
+        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+        border = BorderStroke(1.dp, HudSurfaceBorder),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "TIMETABLE AUTOMATION & CALENDAR",
+                style = MaterialTheme.typography.labelSmall,
+                color = ArcCyan
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showImportBox = !showImportBox },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("import_timetable_text_button"),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = if (showImportBox) "Close" else "Import TXT/CSV",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onSyncCalendar,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("sync_to_calendar_button"),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "Sync Calendar",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+            }
+
+            if (showImportBox) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Paste syllabus, schedule CSV, or raw timetable text below. Jarvis will intelligently parse course, day, time, and venue.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = importDocumentText,
+                        onValueChange = { importDocumentText = it },
+                        placeholder = { Text("e.g. MTH 201: Mondays 09:00 AM at Hall B with Prof Adams...") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(100.dp)
+                            .testTag("import_timetable_input"),
+                        colors = hudTextFieldColors()
+                    )
+                    Button(
+                        onClick = {
+                            if (importDocumentText.isNotBlank()) {
+                                onImportTimetableText(importDocumentText)
+                                importDocumentText = ""
+                                showImportBox = false
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("parse_save_timetable_button"),
+                        colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Parse & Save Schedule", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Text(
+                text = "Reminder Lead Times (Alert offsets):",
+                style = MaterialTheme.typography.labelSmall,
+                color = StarkGold,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(60, 30, 15, 10, 5).forEach { min ->
+                    val isSelected = reminderLeadMinutes.contains(min)
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onToggleLeadMinute(min) },
+                        label = { Text("${min}m") },
+                        modifier = Modifier.testTag("lead_time_chip_$min"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = StarkGold.copy(alpha = 0.25f),
+                            selectedLabelColor = StarkGold
+                        )
+                    )
+                }
+            }
+        }
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
@@ -298,7 +438,7 @@ private fun TimetableSection(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("ADD CLASS TO TIMETABLE", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+            Text("ADD CLASS MANUALLY", style = MaterialTheme.typography.labelSmall, color = StarkGold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = course,

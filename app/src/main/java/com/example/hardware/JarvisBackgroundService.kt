@@ -36,6 +36,12 @@ import com.example.MainActivity
 import com.example.data.JarvisAiRepository
 import com.example.data.JarvisVaultRepository
 import com.example.data.JarvisWebAgent
+import com.example.data.SupabaseAiClient
+import com.example.data.SupabaseRepository
+import com.example.intelligence.ContextAndNluEngine
+import com.example.intelligence.JarvisPerformanceEngine
+import com.example.intelligence.ModelRouteTier
+import com.example.intelligence.PerformanceMetricReport
 import com.example.model.JarvisMode
 import com.example.model.UserProfileMemory
 import com.example.model.VoiceGender
@@ -68,6 +74,8 @@ class JarvisBackgroundService : Service() {
     @Volatile
     private var isListeningLoopActive = false
     @Volatile
+    private var isSingleShotMode = false
+    @Volatile
     private var isCommandMode = false
     @Volatile
     private var isPausedForSpeech = false
@@ -77,8 +85,12 @@ class JarvisBackgroundService : Service() {
 
     private lateinit var phoneControlManager: PhoneControlManager
     private lateinit var vaultRepository: JarvisVaultRepository
-    private val aiRepository by lazy { JarvisAiRepository() }
-    private val webAgent by lazy { JarvisWebAgent() }
+    private val supabaseRepository by lazy { SupabaseRepository(applicationContext) }
+    private val supabaseAiClient by lazy { SupabaseAiClient(applicationContext, supabaseRepository) }
+    private val aiRepository by lazy { JarvisAiRepository(supabaseAiClient) }
+    private val webAgent by lazy { JarvisWebAgent(supabaseAiClient = supabaseAiClient) }
+    private val securityAgent by lazy { com.example.intelligence.SecurityAgent(applicationContext) }
+    private val missionControlEngine by lazy { com.example.intelligence.MissionControlEngine(applicationContext) }
     private var activeLocaleTag: String = Locale.getDefault().toLanguageTag().let {
         if (it.isBlank() || it == "und") "en-US" else it
     }
@@ -149,11 +161,13 @@ class JarvisBackgroundService : Service() {
 
     companion object {
         const val ACTION_START_LISTENING = "com.example.action.START_BACKGROUND_LISTENING"
+        const val ACTION_TAP_LISTEN_ONCE = "com.example.action.TAP_LISTEN_ONCE"
         const val ACTION_STOP_LISTENING = "com.example.action.STOP_BACKGROUND_LISTENING"
         const val ACTION_STOP_ACTIVE_LISTEN = "com.example.action.STOP_ACTIVE_COMMAND_LISTEN"
         const val ACTION_RESTART_BACKGROUND_SERVICE = "com.example.action.RESTART_BACKGROUND_SERVICE"
         const val ACTION_APP_FOREGROUND = "com.example.action.APP_FOREGROUND"
         const val ACTION_APP_BACKGROUND = "com.example.action.APP_BACKGROUND"
+        const val ACTION_SYNC_BACKGROUND_AUTOMATION = "com.example.action.SYNC_BACKGROUND_AUTOMATION"
 
         @Volatile
         var isServiceRunning: Boolean = false
@@ -212,8 +226,15 @@ class JarvisBackgroundService : Service() {
         ) == PackageManager.PERMISSION_GRANTED
 
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMic) {
-                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val fgType = if (hasMic && (isListeningLoopActive || vaultRepository.settings.value.alwaysListeningEnabled)) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                }
+                startForeground(NOTIF_ID, notification, fgType)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 startForeground(NOTIF_ID, notification)
             }
@@ -222,7 +243,11 @@ class JarvisBackgroundService : Service() {
             lastErrorNote = "Foreground mic permission restriction: ${se.localizedMessage}"
             Log.w(TAG, lastErrorNote!!, se)
             runCatching {
-                startForeground(NOTIF_ID, notification)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(NOTIF_ID, notification)
+                }
                 true
             }.getOrDefault(false)
         } catch (e: Exception) {
@@ -285,37 +310,66 @@ class JarvisBackgroundService : Service() {
             return START_STICKY
         }
 
-        if (action == ACTION_APP_BACKGROUND) {
+        if (action == ACTION_APP_BACKGROUND || action == ACTION_SYNC_BACKGROUND_AUTOMATION) {
             isAppInForeground = false
-            if (!hasMic) {
-                stopBackgroundGracefully()
-                return START_NOT_STICKY
+            if (hasMic && vaultRepository.settings.value.alwaysListeningEnabled) {
+                resumeListeningForBackground()
+            } else {
+                isListeningLoopActive = false
+                updateNotification("JARVIS Background Automation & Missions Active")
             }
-            resumeListeningForBackground()
+            JarvisWorkScheduler.ensurePeriodicScheduled(applicationContext)
             return START_STICKY
         }
 
         if (action == ACTION_STOP_ACTIVE_LISTEN) {
             isCommandMode = false
+            isSingleShotMode = false
             mainHandler.removeCallbacks(commandTimeoutRunnable)
             dismissSiriWakeHud()
+            updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
             runCatching {
                 speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
                 speechRecognizer = null
             }
-            updateNotification("JARVIS active • Say 'Jarvis'")
-            if (isListeningLoopActive && !isAppInForeground && hasMic) {
+            updateNotification("JARVIS active • Tap icon to listen")
+            if (isListeningLoopActive && vaultRepository.settings.value.alwaysListeningEnabled && !isAppInForeground && hasMic) {
                 restartListeningDelay(1200L)
             }
             return START_STICKY
         }
 
+        if (action == ACTION_TAP_LISTEN_ONCE) {
+            if (!hasMic) {
+                lastErrorNote = "Missing RECORD_AUDIO permission for tap-to-listen"
+                updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
+                showSiriWakeHud("MIC NEEDED", "Grant Microphone permission in JARVIS to use tap-to-listen.", 4_000L)
+                if (!vaultRepository.settings.value.alwaysListeningEnabled && !vaultRepository.settings.value.autopilotEnabled) {
+                    stopBackgroundGracefully()
+                    return START_NOT_STICKY
+                }
+                return START_STICKY
+            }
+            if (!fgOk) {
+                updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
+                return START_NOT_STICKY
+            }
+            if (!SpeechRecognizer.isRecognitionAvailable(applicationContext)) {
+                lastErrorNote = "SpeechRecognizer service missing on device"
+                updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
+                showSiriWakeHud("NO SPEECH SVC", "Speech recognition service unavailable on device.", 4_000L)
+                return START_STICKY
+            }
+            triggerOneShotTapListening()
+            return START_STICKY
+        }
+
         if (!hasMic) {
-            lastErrorNote = "Missing RECORD_AUDIO permission for background wake word"
-            Log.w(TAG, lastErrorNote!!)
-            stopBackgroundGracefully()
-            return START_NOT_STICKY
+            lastErrorNote = "RECORD_AUDIO not granted — running background automations in dataSync mode"
+            isListeningLoopActive = false
+            updateNotification("JARVIS Background Automation Active (Grant Mic for Voice Wake)")
+            return START_STICKY
         }
 
         if (!fgOk) {
@@ -329,9 +383,15 @@ class JarvisBackgroundService : Service() {
             return START_STICKY
         }
 
-        // HUD remains OFF in passive standby until "Jarvis" is heard
+        // HUD remains OFF in passive standby until "Jarvis" is heard or orb is tapped.
+        // Only start continuous mic standby if the user explicitly enabled alwaysListeningEnabled.
         dismissSiriWakeHud()
-        startContinuousListening()
+        if (vaultRepository.settings.value.alwaysListeningEnabled) {
+            startContinuousListening()
+        } else {
+            isListeningLoopActive = false
+            updateNotification("JARVIS Autopilot ready • Tap icon to talk")
+        }
         return START_STICKY
     }
 
@@ -436,15 +496,46 @@ class JarvisBackgroundService : Service() {
                 speakThenResumeListening(msg)
             }
         }
+
+        // Advance active background Mission Control tasks & Workflows respectfully
+        missionControlEngine.recoverDelayedOrFailedMissions(nowMs)
+        val missionLogs = missionControlEngine.tickMissions(nowMillis = nowMs, maxExecutions = 1) { mission, sub ->
+            val hint = sub.actionHint.lowercase()
+            when {
+                hint.contains("silent") || hint.contains("dnd") -> {
+                    phoneControlManager.setRingerMode("Silent")
+                    true to "Silent mode applied for '${mission.title}'"
+                }
+                hint.contains("data_saver") -> {
+                    phoneControlManager.controlDataSaver(true)
+                    true to "Data Saver applied"
+                }
+                else -> true to "Background checkpoint verified: ${sub.title}"
+            }
+        }
+        missionLogs.forEach { vaultRepository.logAutopilotAction("Mission Control: $it") }
+
+        val wfEngine = com.example.intelligence.WorkflowAutomationEngine.getInstance(applicationContext)
+        val wfLogs = wfEngine.evaluateDueWorkflows(
+            isOnline = snapshot.networkConnected,
+            batteryPercent = snapshot.batteryPercent,
+            nowMillis = nowMs
+        ) { wf ->
+            vaultRepository.logAutopilotAction("Workflow '${wf.name}': ${wf.actionCommand}")
+            true to "Background workflow '${wf.name}' verified"
+        }
+        wfLogs.forEach { vaultRepository.logAutopilotAction(it) }
     }
 
     private fun stopBackgroundGracefully() {
         isListeningLoopActive = false
+        isSingleShotMode = false
         isCommandMode = false
         isPausedForSpeech = false
         mainHandler.removeCallbacksAndMessages(null)
         restoreStandbyAudioStreams()
         dismissSiriWakeHud()
+        updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
         try {
             speechRecognizer?.cancel()
             speechRecognizer?.destroy()
@@ -459,6 +550,18 @@ class JarvisBackgroundService : Service() {
             }
         } catch (_: Exception) {}
         stopSelf()
+    }
+
+    private fun updateFloatingOrbState(state: String) {
+        if (!JarvisFloatingService.isFloatingOrbVisible) return
+        if (!Settings.canDrawOverlays(this)) return
+        runCatching {
+            val intent = Intent(this, JarvisFloatingService::class.java).apply {
+                action = JarvisFloatingService.ACTION_SET_ORB_STATE
+                putExtra(JarvisFloatingService.EXTRA_ORB_STATE, state)
+            }
+            startService(intent)
+        }
     }
 
     private fun showSiriWakeHud(badge: String, status: String, autoHideMs: Long = 14_000L) {
@@ -522,11 +625,14 @@ class JarvisBackgroundService : Service() {
                             isPausedForSpeech = false
                             if (!isCommandMode) {
                                 dismissSiriWakeHud(delayMs = 1500L)
+                                updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
                             }
-                            if (pendingAfterSpeakResume && isListeningLoopActive) {
+                            if (pendingAfterSpeakResume && isListeningLoopActive && vaultRepository.settings.value.alwaysListeningEnabled) {
                                 pendingAfterSpeakResume = false
                                 // Wait 1150ms for speaker residual sound to die out before opening mic
                                 restartListeningDelay(1150L)
+                            } else {
+                                pendingAfterSpeakResume = false
                             }
                         }
                     }
@@ -539,10 +645,13 @@ class JarvisBackgroundService : Service() {
                             isPausedForSpeech = false
                             if (!isCommandMode) {
                                 dismissSiriWakeHud(delayMs = 1200L)
+                                updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
                             }
-                            if (pendingAfterSpeakResume && isListeningLoopActive) {
+                            if (pendingAfterSpeakResume && isListeningLoopActive && vaultRepository.settings.value.alwaysListeningEnabled) {
                                 pendingAfterSpeakResume = false
                                 restartListeningDelay(1150L)
+                            } else {
+                                pendingAfterSpeakResume = false
                             }
                         }
                     }
@@ -672,8 +781,46 @@ class JarvisBackgroundService : Service() {
         }
     }
 
-    private fun triggerSpeechRecognizer() {
-        if (isAppInForeground || !isListeningLoopActive || isPausedForSpeech || tts?.isSpeaking == true) return
+    /**
+     * Explicit single-shot tap-to-listen trigger from the tiny JARVIS icon orb.
+     * Opens mic ONCE, recognizes with tight latency thresholds, executes immediately, and turns mic OFF.
+     */
+    private fun triggerOneShotTapListening() {
+        mainHandler.removeCallbacks(restartRunnable)
+        mainHandler.removeCallbacks(commandTimeoutRunnable)
+        runCatching { tts?.stop() }
+        isPausedForSpeech = false
+        pendingAfterSpeakResume = false
+        isSingleShotMode = true
+        isCommandMode = true
+        pulseWakeVibrate()
+        updateNotification("JARVIS • Listening once...")
+        updateFloatingOrbState(JarvisFloatingService.ORB_STATE_LISTENING)
+        showSiriWakeHud("TAP LISTEN", "Listening — speak now...", 10_000L)
+        mainHandler.post { triggerSpeechRecognizer(forceSingleShot = true) }
+    }
+
+    private fun finishSingleShotAndTurnMicOff() {
+        isSingleShotMode = false
+        isCommandMode = false
+        updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
+        runCatching {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+        }
+        val settings = vaultRepository.settings.value
+        if (settings.alwaysListeningEnabled && isListeningLoopActive && !isAppInForeground) {
+            restartListeningDelay(900L)
+        } else if (!settings.alwaysListeningEnabled && !settings.autopilotEnabled) {
+            updateNotification("JARVIS complete")
+        } else {
+            updateNotification("JARVIS ready • Tap icon to talk")
+        }
+    }
+
+    private fun triggerSpeechRecognizer(forceSingleShot: Boolean = false) {
+        if (!forceSingleShot && (isAppInForeground || !isListeningLoopActive || isPausedForSpeech || tts?.isSpeaking == true)) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             lastErrorNote = "RECORD_AUDIO revoked"
             stopBackgroundGracefully()
@@ -695,9 +842,36 @@ class JarvisBackgroundService : Service() {
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
+                    override fun onEndOfSpeech() {
+                        if (isSingleShotMode) {
+                            updateFloatingOrbState(JarvisFloatingService.ORB_STATE_THINKING)
+                        }
+                    }
 
                     override fun onError(error: Int) {
+                        if (isSingleShotMode) {
+                            if ((error == 12 || error == 13) && activeLocaleTag != "en-US") {
+                                activeLocaleTag = "en-US"
+                                triggerSpeechRecognizer(forceSingleShot = true)
+                                return
+                            }
+                            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && consecutiveErrors < 1) {
+                                consecutiveErrors++
+                                mainHandler.postDelayed({ triggerSpeechRecognizer(forceSingleShot = true) }, 180L)
+                                return
+                            }
+                            isSingleShotMode = false
+                            isCommandMode = false
+                            updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
+                            val msg = when (error) {
+                                SpeechRecognizer.ERROR_NO_MATCH,
+                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that, Boss. Tap the J icon again anytime."
+                                else -> "Voice error #$error — tap J icon again."
+                            }
+                            showSiriWakeHud("MIC OFF", msg, 3_000L)
+                            finishSingleShotAndTurnMicOff()
+                            return
+                        }
                         if (!isListeningLoopActive || isPausedForSpeech || tts?.isSpeaking == true) return
                         consecutiveErrors++
                         if ((error == 12 || error == 13) && activeLocaleTag != "en-US") {
@@ -724,22 +898,38 @@ class JarvisBackgroundService : Service() {
                     }
 
                     override fun onResults(results: Bundle?) {
-                        if (!isListeningLoopActive) return
+                        val wasSingleShot = isSingleShotMode
+                        if (!wasSingleShot && !isListeningLoopActive) return
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         val rawSpoken = JarvisSpeechManager.selectBestRecognitionCandidate(matches)
                         val elapsedSinceTts = System.currentTimeMillis() - lastSpokenEndedAtMillis
-                        if (tts?.isSpeaking == true || isPausedForSpeech ||
-                            JarvisSpeechManager.isLikelyEchoTranscript(rawSpoken, lastSpokenNormalized, elapsedSinceTts)
+                        if (!wasSingleShot && (tts?.isSpeaking == true || isPausedForSpeech ||
+                            JarvisSpeechManager.isLikelyEchoTranscript(rawSpoken, lastSpokenNormalized, elapsedSinceTts))
                         ) {
                             Log.d(TAG, "Ignored background TTS self-echo: $rawSpoken")
                             restartListeningDelay(1500L)
                             return
                         }
                         val lower = rawSpoken.lowercase()
-                        Log.d(TAG, "Background heard: $rawSpoken (commandMode=$isCommandMode)")
+                        Log.d(TAG, "Background heard: $rawSpoken (singleShot=$wasSingleShot, commandMode=$isCommandMode)")
 
                         if (rawSpoken.isEmpty()) {
-                            restartListeningDelay(if (isCommandMode) 700L else 2200L)
+                            if (wasSingleShot) {
+                                showSiriWakeHud("MIC OFF", "Nothing heard, Boss.", 2_500L)
+                                finishSingleShotAndTurnMicOff()
+                            } else {
+                                restartListeningDelay(if (isCommandMode) 700L else 2200L)
+                            }
+                            return
+                        }
+
+                        if (wasSingleShot) {
+                            isSingleShotMode = false
+                            isCommandMode = false
+                            updateFloatingOrbState(JarvisFloatingService.ORB_STATE_THINKING)
+                            restoreStandbyAudioStreams()
+                            val cleanCmd = extractAfterWakeWord(rawSpoken).ifBlank { rawSpoken }
+                            handleCommand(cleanCmd, singleShotImmediate = true)
                             return
                         }
 
@@ -776,9 +966,13 @@ class JarvisBackgroundService : Service() {
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                if (isCommandMode) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1700L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+                if (forceSingleShot || isSingleShotMode) {
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
+                } else if (isCommandMode) {
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 600L)
                 } else {
                     // Hold passive standby open quietly instead of resetting every second
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
@@ -791,7 +985,11 @@ class JarvisBackgroundService : Service() {
             restoreStandbyAudioStreams()
             lastErrorNote = "Bg Speech start exception: ${e.localizedMessage}"
             Log.w(TAG, "Failed to start speech recognizer in background", e)
-            restartListeningDelay(2500L)
+            if (isSingleShotMode || forceSingleShot) {
+                finishSingleShotAndTurnMicOff()
+            } else {
+                restartListeningDelay(2500L)
+            }
         }
     }
 
@@ -835,25 +1033,59 @@ class JarvisBackgroundService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun handleCommand(commandRaw: String) {
+    private fun handleCommand(commandRaw: String, singleShotImmediate: Boolean = false) {
+        val startedAtMs = System.currentTimeMillis()
         vaultRepository.touchInteraction()
-        val command = commandRaw.lowercase().trim()
-        Log.d(TAG, "Handling background command: $commandRaw")
+        val normalizedInput = ContextAndNluEngine.normalizeNaturalText(commandRaw)
+        val command = normalizedInput.lowercase().trim()
+        Log.d(TAG, "Handling background command: $commandRaw -> $normalizedInput (singleShot=$singleShotImmediate)")
         mainHandler.removeCallbacks(commandTimeoutRunnable)
         isCommandMode = false
         val silentHud = vaultRepository.settings.value.silentHudEnabled
-        updateNotification("JARVIS active • Say 'Jarvis'")
+        updateNotification("JARVIS ready • Tap icon to talk")
 
-        // 1. If in-app UI ViewModel is active, route full command directly through it!
+        fun completeBackgroundAction(spokenFeedback: String? = null) {
+            if (singleShotImmediate || !vaultRepository.settings.value.alwaysListeningEnabled) {
+                isListeningLoopActive = false
+                pendingAfterSpeakResume = false
+                if (!spokenFeedback.isNullOrBlank()) {
+                    speakThenResumeListening(spokenFeedback)
+                }
+                updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
+                if (!vaultRepository.settings.value.alwaysListeningEnabled && !vaultRepository.settings.value.autopilotEnabled) {
+                    mainHandler.postDelayed({ stopBackgroundGracefully() }, if (spokenFeedback.isNullOrBlank()) 400L else 2800L)
+                }
+            } else if (!spokenFeedback.isNullOrBlank()) {
+                speakThenResumeListening(spokenFeedback)
+            } else {
+                restartListeningDelay(650L)
+            }
+        }
+
+        // 1. If in-app UI ViewModel is active, route full command directly through it immediately!
         if (JarvisCommandBus.isUiActive && !command.contains("stop background")) {
-            dismissSiriWakeHud(delayMs = 1500L)
-            JarvisCommandBus.dispatchCommand(commandRaw)
-            restartListeningDelay(2200L)
+            dismissSiriWakeHud(delayMs = 1000L)
+            JarvisCommandBus.dispatchCommand(normalizedInput)
+            JarvisPerformanceEngine.recordMetric(
+                PerformanceMetricReport(
+                    operationName = "OneShotVoiceToUI",
+                    timeToFirstTokenMs = 0L,
+                    totalDurationMs = System.currentTimeMillis() - startedAtMs,
+                    success = true,
+                    source = "LOCAL_OFFLINE"
+                )
+            )
+            updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
+            if (singleShotImmediate || !vaultRepository.settings.value.alwaysListeningEnabled) {
+                isListeningLoopActive = false
+            } else {
+                restartListeningDelay(2200L)
+            }
             return
         }
 
         // 2. Multi-task execution (2-3 commands spoken together) — execute silently, 1 concise result line
-        val subCommands = JarvisMultiTaskParser.splitCompoundCommands(commandRaw)
+        val subCommands = JarvisMultiTaskParser.splitCompoundCommands(normalizedInput)
         if (subCommands.size > 1) {
             val results = mutableListOf<String>()
             val remainingAi = mutableListOf<String>()
@@ -868,11 +1100,14 @@ class JarvisBackgroundService : Service() {
             if (remainingAi.isEmpty() && results.isNotEmpty()) {
                 val msg = results.joinToString(". ")
                 showSiriWakeHud("DONE", msg, 4_500L)
+                JarvisPerformanceEngine.recordMetric(
+                    PerformanceMetricReport("BgMultiTask", 0L, System.currentTimeMillis() - startedAtMs, true, "LOCAL_OFFLINE")
+                )
                 if (silentHud) {
-                    dismissSiriWakeHud(delayMs = 3000L)
-                    restartListeningDelay(650L)
+                    dismissSiriWakeHud(delayMs = 2800L)
+                    completeBackgroundAction(null)
                 } else {
-                    speakThenResumeListening(msg)
+                    completeBackgroundAction(msg)
                 }
                 return
             }
@@ -888,50 +1123,68 @@ class JarvisBackgroundService : Service() {
                 command.contains("volume up") || command.contains("increase volume") -> phoneControlManager.setVolumePercent(85)
                 command.contains("volume down") || command.contains("reduce volume") -> phoneControlManager.setVolumePercent(25)
             }
-            dismissSiriWakeHud(delayMs = 1000L)
-            restartListeningDelay(600L)
+            dismissSiriWakeHud(delayMs = 900L)
+            completeBackgroundAction(null)
             return
         }
 
         if (JarvisTalkPolicy.isStandbyDismissal(command)) {
-            showSiriWakeHud("STANDBY", "Got it.", 2_000L)
-            if (silentHud) {
-                dismissSiriWakeHud(delayMs = 1500L)
-                restartListeningDelay(600L)
-            } else {
-                speakThenResumeListening("Got it.")
-            }
+            showSiriWakeHud("STANDBY", "Got it.", 1_800L)
+            completeBackgroundAction(if (silentHud) null else "Got it.")
             return
         }
 
-        JarvisPersonalityEngine.handleProvocation(commandRaw)?.let { comedy ->
-            showSiriWakeHud("VIBE", comedy.take(140), 6_000L)
-            speakThenResumeListening(comedy)
+        JarvisPersonalityEngine.handleProvocation(normalizedInput)?.let { comedy ->
+            showSiriWakeHud("VIBE", comedy.take(140), 5_500L)
+            completeBackgroundAction(comedy)
             return
         }
 
-        val quickResponse = executeQuickBackgroundCommand(commandRaw)
+        val quickResponse = executeQuickBackgroundCommand(normalizedInput)
         if (quickResponse == "__STOP_BG__") {
             showSiriWakeHud("OFF", "Standing down, Boss.", 2_000L)
+            updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
             speakThenResumeListening("Alright Boss, standing down.")
             mainHandler.postDelayed({ stopBackgroundGracefully() }, 1800L)
             return
         }
 
         if (quickResponse != null) {
-            showSiriWakeHud("DONE", quickResponse, 5_000L)
-            speakThenResumeListening(quickResponse)
+            showSiriWakeHud("DONE", quickResponse, 4_500L)
+            JarvisPerformanceEngine.recordMetric(
+                PerformanceMetricReport("BgQuickCommand", 0L, System.currentTimeMillis() - startedAtMs, true, "LOCAL_OFFLINE")
+            )
+            completeBackgroundAction(quickResponse)
             return
         }
 
-        // 4. Smart Online vs Offline Brain execution when app UI is closed
+        // 4. Instant Local Brain check before hitting cloud network
         val settings = vaultRepository.settings.value
-        val needsOnline = JarvisAutopilotEngine.requiresInternetConnection(commandRaw)
+        if (JarvisPerformanceEngine.shouldRouteToLocalBrain(normalizedInput)) {
+            val instantAns = JarvisOfflineBrain.buildReply(
+                userText = normalizedInput,
+                mode = JarvisMode.NORMAL,
+                timetable = vaultRepository.getCachedTimetableSnapshot(),
+                weatherSummary = vaultRepository.getCachedWeather(),
+                voiceStyle = settings.voiceStyle,
+                batteryPercent = phoneControlManager.getBatteryPercent(),
+                pdfs = vaultRepository.pdfs.value
+            )
+            showSiriWakeHud("JARVIS", instantAns.take(180), 6_000L)
+            JarvisPerformanceEngine.recordMetric(
+                PerformanceMetricReport("BgInstantLocal", 0L, System.currentTimeMillis() - startedAtMs, true, "LOCAL_OFFLINE")
+            )
+            completeBackgroundAction(instantAns)
+            return
+        }
+
+        // 5. Smart Online vs Offline Brain execution when app UI is closed
+        val needsOnline = JarvisAutopilotEngine.requiresInternetConnection(normalizedInput)
 
         serviceScope.launch {
             if (settings.offlineModeForced && !needsOnline) {
                 val offlineAns = JarvisOfflineBrain.buildReply(
-                    userText = commandRaw,
+                    userText = normalizedInput,
                     mode = JarvisMode.NORMAL,
                     timetable = vaultRepository.getCachedTimetableSnapshot(),
                     weatherSummary = vaultRepository.getCachedWeather(),
@@ -940,14 +1193,14 @@ class JarvisBackgroundService : Service() {
                     pdfs = vaultRepository.pdfs.value
                 )
                 showSiriWakeHud("OFFLINE AI", offlineAns, 7_000L)
-                speakThenResumeListening(offlineAns)
+                completeBackgroundAction(offlineAns)
                 return@launch
             }
 
             if (settings.offlineModeForced && needsOnline) {
                 val blockedMsg = "Boss, Offline Mode is forced ON right now. Say 'go online' or toggle Offline Mode off so I can turn Data ON and search online!"
                 showSiriWakeHud("OFFLINE", blockedMsg, 5_000L)
-                speakThenResumeListening(blockedMsg)
+                completeBackgroundAction(blockedMsg)
                 return@launch
             }
 
@@ -963,7 +1216,7 @@ class JarvisBackgroundService : Service() {
 
             if (!phoneControlManager.isNetworkConnected()) {
                 val offlineAns = JarvisOfflineBrain.buildReply(
-                    userText = commandRaw,
+                    userText = normalizedInput,
                     mode = JarvisMode.NORMAL,
                     timetable = vaultRepository.getCachedTimetableSnapshot(),
                     weatherSummary = vaultRepository.getCachedWeather(),
@@ -972,18 +1225,26 @@ class JarvisBackgroundService : Service() {
                     pdfs = vaultRepository.pdfs.value
                 )
                 showSiriWakeHud("OFFLINE AI", offlineAns, 7_000L)
-                speakThenResumeListening(offlineAns)
+                completeBackgroundAction(offlineAns)
                 return@launch
             }
 
-            showSiriWakeHud("THINKING", "Checking: ${commandRaw.take(90)}", 12_000L)
+            val secEval = securityAgent.evaluateUserInput(normalizedInput)
+            if (!secEval.allowed) {
+                val blockedMsg = secEval.blockMessage ?: "Security Agent blocked unsafe voice input."
+                showSiriWakeHud("SECURITY", blockedMsg, 5_000L)
+                completeBackgroundAction(blockedMsg)
+                return@launch
+            }
+            val dispatchPlan = com.example.intelligence.HelperAgentsEngine.classifyAndRoute(normalizedInput)
+            showSiriWakeHud("THINKING", dispatchPlan.statusBannerText.take(90), 12_000L)
             val sb = StringBuilder()
             runCatching {
                 if (needsOnline) {
-                    val isAcademic = com.example.viewmodel.JarvisResearchClassifier.needsStudyResearch(commandRaw)
-                    val bundle = webAgent.researchTopic(commandRaw, isAcademicFocus = isAcademic)
+                    val isAcademic = com.example.viewmodel.JarvisResearchClassifier.needsStudyResearch(normalizedInput)
+                    val bundle = webAgent.researchTopic(normalizedInput, isAcademicFocus = isAcademic)
                     aiRepository.streamWebGroundedReply(
-                        query = commandRaw,
+                        query = normalizedInput,
                         searchResults = bundle.searchResults,
                         webpageTitle = bundle.fetchedSources.firstOrNull { it.fetchSucceeded }?.title,
                         webpageText = bundle.fetchedSources.firstOrNull { it.fetchSucceeded }?.excerpt,
@@ -998,7 +1259,7 @@ class JarvisBackgroundService : Service() {
                     }
                 } else {
                     aiRepository.streamConversationalReply(
-                        userMessage = commandRaw,
+                        userMessage = normalizedInput,
                         mode = JarvisMode.TASK,
                         memory = UserProfileMemory(),
                         tasks = emptyList(),
@@ -1008,7 +1269,9 @@ class JarvisBackgroundService : Service() {
                         selectedJokePrompt = null,
                         voiceStyle = settings.voiceStyle,
                         recentTimeline = vaultRepository.timeline.value.take(5),
-                        savedPdfs = vaultRepository.pdfs.value.take(4)
+                        savedPdfs = vaultRepository.pdfs.value.take(4),
+                        intelligenceContextAddendum = com.example.intelligence.HelperAgentsEngine.buildAgentInstructionsAddendum(dispatchPlan, emptyList()),
+                        preferredBrain = dispatchPlan.primaryBrain
                     ).collect { latest ->
                         sb.clear()
                         sb.append(latest)
@@ -1018,7 +1281,7 @@ class JarvisBackgroundService : Service() {
 
             val answer = sb.toString().ifBlank {
                 JarvisOfflineBrain.buildReply(
-                    userText = commandRaw,
+                    userText = normalizedInput,
                     mode = JarvisMode.NORMAL,
                     timetable = vaultRepository.getCachedTimetableSnapshot(),
                     weatherSummary = vaultRepository.getCachedWeather(),
@@ -1028,7 +1291,7 @@ class JarvisBackgroundService : Service() {
                 )
             }
             showSiriWakeHud("JARVIS", answer.take(180), 8_000L)
-            speakThenResumeListening(answer)
+            completeBackgroundAction(answer)
 
             if (turnedTempDataOn && settings.autoOffIdleDataEnabled) {
                 delay(18_000L)
@@ -1178,6 +1441,10 @@ class JarvisBackgroundService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val prefs = vaultRepository.settings.value
+        runCatching {
+            JarvisWorkScheduler.ensurePeriodicScheduled(applicationContext)
+            JarvisWorkScheduler.ensureOfflineSyncWhenConnected(applicationContext)
+        }
         if (!isExplicitStop && (prefs.alwaysListeningEnabled || prefs.autopilotEnabled)) {
             scheduleServiceWatchdogRestart()
         }

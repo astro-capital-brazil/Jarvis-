@@ -43,6 +43,10 @@ class JarvisApplication : Application() {
                 "Firebase disabled - using local mode"
             )
         }
+        runCatching {
+            com.example.hardware.JarvisWorkScheduler.ensurePeriodicScheduled(this)
+            com.example.hardware.JarvisWorkScheduler.ensureOfflineSyncWhenConnected(this)
+        }
     }
 
     companion object {

@@ -82,6 +82,9 @@ fun VoiceAndGreetingSettingsDialog(
     onSelectPersona: (com.example.model.VoicePersona) -> Unit = {},
     onToggleHandsFree: (Boolean) -> Unit,
     onUpdateGreeting: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
+    onToggleAmbientAlerts: (Boolean) -> Unit = {},
+    onToggleAmbientStorageAlerts: (Boolean) -> Unit = {},
+    onToggleCrossDeviceRelay: (Boolean) -> Unit = {},
     onAuthSuccess: () -> Unit = {},
     onSignOut: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {}
@@ -471,6 +474,70 @@ fun VoiceAndGreetingSettingsDialog(
                                 }
                             }
                         }
+                    }
+                }
+
+                // Section 4: Ambient & Background Environment Control
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(HudSurfaceElevated)
+                        .border(1.dp, HudSurfaceBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("AMBIENT & CROSS-DEVICE CONTROL", style = MaterialTheme.typography.labelSmall, color = ArcCyan, fontWeight = FontWeight.Bold)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Ambient Awareness Alerts", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                            Text("Network drops, battery alerts, download completions", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                        Switch(
+                            checked = settings.ambientAlertsEnabled,
+                            onCheckedChange = onToggleAmbientAlerts,
+                            modifier = Modifier.testTag("ambient_alerts_switch"),
+                            colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = ArcCyan)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Low Storage Warning", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                            Text("Proactive alert when internal storage < 1 GB", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                        Switch(
+                            checked = settings.ambientStorageAlertsEnabled,
+                            onCheckedChange = onToggleAmbientStorageAlerts,
+                            modifier = Modifier.testTag("ambient_storage_switch"),
+                            colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = StarkGold)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Cross-Device Cloud Relay", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                            Text("Sync commands & telemetry to Supabase relay", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                        Switch(
+                            checked = settings.crossDeviceRelayEnabled,
+                            onCheckedChange = onToggleCrossDeviceRelay,
+                            modifier = Modifier.testTag("cross_device_relay_switch"),
+                            colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = EmeraldOnline)
+                        )
                     }
                 }
 

@@ -10,16 +10,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 private const val TAG = "JarvisCredVault"
 private const val KEY_ALIAS = "jarvis_portal_aes_key"
 private const val PREF_FILE = "jarvis_encrypted_portals"
 private const val PREF_KEY = "portals_blob"
+private const val PREF_CROSS_DEVICE_SECRET = "cross_device_hmac_secret"
 
 /**
  * Stores website / MAU portal credentials encrypted via Android Keystore AES-GCM.
@@ -75,6 +80,59 @@ class JarvisCredentialVault(context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    fun getOrCreateCrossDeviceSharedSecret(): String {
+        val stored = prefs.getString(PREF_CROSS_DEVICE_SECRET, null)?.let { decrypt(it) }
+        if (!stored.isNullOrBlank()) return stored
+        return rotateCrossDeviceSharedSecret()
+    }
+
+    fun rotateCrossDeviceSharedSecret(): String {
+        val bytes = ByteArray(24)
+        SecureRandom().nextBytes(bytes)
+        val hex = bytes.joinToString("") { "%02x".format(it) }
+        prefs.edit().putString(PREF_CROSS_DEVICE_SECRET, encrypt(hex)).apply()
+        return hex
+    }
+
+    fun setCrossDeviceSharedSecret(rawSecret: String): Boolean {
+        val clean = rawSecret.trim()
+        if (clean.length < 16) return false
+        prefs.edit().putString(PREF_CROSS_DEVICE_SECRET, encrypt(clean)).apply()
+        return true
+    }
+
+    fun signCrossDevicePayload(
+        payloadJson: String,
+        timestampMillis: Long,
+        nonce: String
+    ): String {
+        val secret = getOrCreateCrossDeviceSharedSecret()
+        return computeHmacSha256(secret, "$timestampMillis.$nonce.$payloadJson")
+    }
+
+    fun verifyCrossDeviceSignature(
+        payloadJson: String,
+        timestampMillis: Long,
+        nonce: String,
+        providedSignatureHex: String,
+        maxSkewMillis: Long = 5 * 60_000L,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (kotlin.math.abs(nowMillis - timestampMillis) > maxSkewMillis) return false
+        val expected = signCrossDevicePayload(payloadJson, timestampMillis, nonce)
+        return MessageDigest.isEqual(
+            expected.toByteArray(StandardCharsets.UTF_8),
+            providedSignatureHex.trim().lowercase().toByteArray(StandardCharsets.UTF_8)
+        )
+    }
+
+    private fun computeHmacSha256(secret: String, data: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secret.toByteArray(StandardCharsets.UTF_8), "HmacSHA256"))
+        return mac.doFinal(data.toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
     }
 
     private fun persistList(list: List<PortalCredential>) {

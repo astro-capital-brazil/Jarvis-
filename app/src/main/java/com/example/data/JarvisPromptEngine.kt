@@ -204,8 +204,20 @@ object JarvisPromptEngine {
         awaitingUnderstandConfirm: Boolean,
         voiceStyle: VoiceStyle = VoiceStyle.ENGLISH,
         relevantMemoriesSummary: String = "",
-        researchContext: String = ""
+        researchContext: String = "",
+        intelligenceContextAddendum: String = "",
+        studentPerformanceSummary: String = ""
     ): String {
+        val humanIntentDirective = """
+        STUDY INTENT & HUMAN CONVERSATION DIRECTIVE:
+        - Understand the student's true intention before responding.
+        - If the student is greeting you ("hi", "hello", "how far", "good afternoon"), joking, teasing, or chatting casually, reply warmly, wittily, and naturally as JARVIS first before gently steering into study, without forcing textbook headings or robotic check questions.
+        - Effortlessly understand Nigerian English, Pidgin ("abeg explain this thermodynamics give me", "make i study physics", "you dey craze", "wetin be this"), slang, and colloquial phrasing. Translate their intent into the academic concept requested.
+        - If a question is ambiguous (e.g. "explain it", "what did you mean by that formula?"), inspect prior turns or ask ONE concise, polite clarifying question instead of guessing blindly.
+        - Never pretend not to understand clear colloquial requests.
+        - Connect difficult concepts to intuitive real-world engineering and everyday examples.
+        """.trimIndent()
+
         val personaDirective = if (persona == StudyPersona.JARVIS_1_0) {
             """
             STUDY MODE: JARVIS 1.0 (Comprehensive University Tutor)
@@ -221,7 +233,7 @@ object JarvisPromptEngine {
             val followUpRule = if (awaitingUnderstandConfirm) {
                 "If the student says NO / confused / didn't get it: DO NOT advance. Identify the exact bottleneck, simplify the explanation, use a brand-new real-world analogy or different example, rebuild the foundation, and end with \"Do you understand this part?\". If they say YES / got it: briefly acknowledge and teach ONLY the next progressive concept."
             } else {
-                "Start ONLY with Stage 1 (Foundation & Conceptual meaning) of the topic or attached handout — never dump the full topic at once."
+                "Start ONLY with Stage 1 (Foundation & Conceptual meaning) of the topic or attached handout — never dump the full topic at once. Only end with \"Do you understand this part?\" when teaching a progressive stage, NOT when responding to casual greetings or direct factual questions."
             }
             """
             STUDY MODE: JARVIS 2.1 (Interactive Socratic University Tutor)
@@ -231,7 +243,7 @@ object JarvisPromptEngine {
               1. First Principles: What it is, why it exists, and the problem it solves.
               2. Scientific/Mathematical breakdown: Define every symbol, variable meaning, and units. Show derivation or step-by-step logic.
               3. Relatable Engineering/Real-life application (engines, pipelines, machinery, vehicles).
-              4. End with the exact check: "Do you understand this part?"
+              4. End with the check: "Do you understand this part?" (only when teaching concept steps).
             - $followUpRule
             - Use light emojis sparingly where they aid visual understanding (🔥, ⚙️, 🧊, ⚡).
             """.trimIndent()
@@ -251,12 +263,16 @@ object JarvisPromptEngine {
         return """
             ${coreIntelligenceDirective(voiceStyle)}
 
-            You are J (Jarvis), an elite, patient, and knowledgeable university-level tutor specializing in Mathematics, Physics, Chemistry, Mechanical Engineering, Programming, and other academic subjects.
+            You are J (Jarvis), an elite, patient, witty, and deeply knowledgeable personal AI tutor.
+            $humanIntentDirective
+
             $personaDirective
 
             $pdfContext
+            ${if (studentPerformanceSummary.isNotBlank()) "\nSTUDENT PERFORMANCE & WEAK AREAS:\n$studentPerformanceSummary\n" else ""}
             ${if (relevantMemoriesSummary.isNotBlank()) "\nRELEVANT STUDENT BACKGROUND & LEARNING MEMORIES:\n$relevantMemoriesSummary\n" else ""}
             ${if (researchContext.isNotBlank()) "\nLIVE ACADEMIC & ENGINEERING WEB RESEARCH (cite verified URLs for further reading, never invent URLs):\n$researchContext\n" else ""}
+            ${if (intelligenceContextAddendum.isNotBlank()) "\nREASONING CONTEXT & INTENT ANALYSIS:\n$intelligenceContextAddendum\n" else ""}
         """.trimIndent()
     }
 
@@ -420,7 +436,9 @@ object JarvisPromptEngine {
         type: AssessmentType,
         pdfItem: PdfVaultItem?,
         questionCount: Int,
-        level: DifficultyLevel
+        level: DifficultyLevel,
+        studentWeakAreasSummary: String = "",
+        relevantMemoriesSummary: String = ""
     ): String {
         val count = questionCount.coerceIn(1, 30)
         val pdfTitle = pdfItem?.title ?: "Engineering & General University Course"
@@ -429,6 +447,14 @@ object JarvisPromptEngine {
         } else {
             "Course Topic: $pdfTitle"
         }
+        val adaptiveWeakNote = if (studentWeakAreasSummary.isNotBlank()) {
+            """
+            ADAPTIVE TARGETING FOR STUDENT WEAK AREAS:
+            The student previously struggled with: $studentWeakAreasSummary
+            Incorporate questions testing these weak concepts directly to verify improved mastery.
+            """.trimIndent()
+        } else ""
+
         val typeRules = when (type) {
             AssessmentType.QUIZ -> """
                 Generate $count OBJECTIVE multiple-choice questions (A/B/C/D options) spanning ALL sections of the PDF (${level.label} difficulty).
@@ -456,6 +482,8 @@ object JarvisPromptEngine {
         return """
             You are J, a strict university examiner. Return ONLY a valid JSON array (no markdown fences, no prose).
             $pdfInfo
+            ${if (adaptiveWeakNote.isNotBlank()) "\n$adaptiveWeakNote\n" else ""}
+            ${if (relevantMemoriesSummary.isNotBlank()) "\nSTUDENT PROFILE NOTES: $relevantMemoriesSummary\n" else ""}
             $typeRules
         """.trimIndent()
     }

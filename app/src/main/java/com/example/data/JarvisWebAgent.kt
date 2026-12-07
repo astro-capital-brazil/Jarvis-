@@ -21,8 +21,13 @@ import java.util.concurrent.TimeUnit
 private const val TAG = "JarvisWebAgent"
 
 class JarvisWebAgent(
-    private val client: OkHttpClient = defaultClient()
+    private val client: OkHttpClient = defaultClient(),
+    private val supabaseAiClient: SupabaseAiClient? = null
 ) {
+
+    @Volatile
+    var lastSearchBrainsSummary: String = "Direct Web Search"
+        private set
 
     companion object {
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
@@ -112,18 +117,32 @@ class JarvisWebAgent(
     }
 
     suspend fun searchWeb(query: String, isAcademicFocus: Boolean = false): List<WebSearchResult> = withContext(Dispatchers.IO) {
-        val (results, _) = searchWebWithErrors(query, isAcademicFocus)
+        val (results, _, _) = searchWebWithBrains(query, isAcademicFocus)
         results
     }
 
-    private suspend fun searchWebWithErrors(
+    private suspend fun searchWebWithBrains(
         query: String,
         isAcademicFocus: Boolean
-    ): Pair<List<WebSearchResult>, List<String>> = coroutineScope {
+    ): Triple<List<WebSearchResult>, List<FetchedSourceContent>, List<String>> = coroutineScope {
         val cleanQuery = query.trim()
-        if (cleanQuery.isBlank()) return@coroutineScope emptyList<WebSearchResult>() to emptyList()
+        if (cleanQuery.isBlank()) return@coroutineScope Triple(emptyList(), emptyList(), emptyList())
+        val lower = cleanQuery.lowercase(Locale.ROOT)
         val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
         val errors = mutableListOf<String>()
+        val isNewsQuery = lower.contains("news") || lower.contains("latest") || lower.contains("today")
+
+        val tavilyJob = if (supabaseAiClient?.isConfigured() == true) {
+            async(Dispatchers.IO) {
+                runCatching { supabaseAiClient.requestTavilySearch(cleanQuery, deep = true, maxResults = 6) }.getOrNull()
+            }
+        } else null
+
+        val serperJob = if (supabaseAiClient?.isConfigured() == true) {
+            async(Dispatchers.IO) {
+                runCatching { supabaseAiClient.requestSerperSearch(cleanQuery, isNews = isNewsQuery, num = 6) }.getOrDefault(emptyList())
+            }
+        } else null
 
         val ddgJob = async(Dispatchers.IO) {
             fetchDuckDuckGoResults(encoded, errors)
@@ -139,20 +158,52 @@ class JarvisWebAgent(
             null
         }
 
-        val combined = mutableListOf<WebSearchResult>()
-        combined.addAll(ddgJob.await())
-        combined.addAll(wikiJob.await())
-        if (openAlexJob != null) {
-            combined.addAll(openAlexJob.await())
-        }
+        val tavilyOut = tavilyJob?.await()
+        val serperOut = serperJob?.await().orEmpty()
+        val ddgOut = ddgJob.await()
+        val wikiOut = wikiJob.await()
+        val openAlexOut = openAlexJob?.await().orEmpty()
 
-        val ranked = combined
+        val usedBrains = mutableListOf<String>()
+        if (tavilyOut != null && tavilyOut.searchResults.isNotEmpty()) usedBrains.add("Tavily")
+        if (serperOut.isNotEmpty()) usedBrains.add("Serper")
+        if (ddgOut.isNotEmpty()) usedBrains.add("DuckDuckGo")
+        if (wikiOut.isNotEmpty()) usedBrains.add("Wikipedia")
+        if (openAlexOut.isNotEmpty()) usedBrains.add("OpenAlex")
+
+        val combined = mutableListOf<WebSearchResult>()
+        tavilyOut?.searchResults?.let { combined.addAll(it) }
+        combined.addAll(serperOut)
+        combined.addAll(wikiOut)
+        combined.addAll(openAlexOut)
+        combined.addAll(ddgOut)
+
+        val deduped = combined
             .filter { it.url.startsWith("http") && it.title.isNotBlank() }
             .distinctBy { normalizeUrl(it.url) }
             .sortedByDescending { classifyAuthorityTier(it.domain.ifBlank { extractDomain(it.url) }).second }
-            .take(8)
+            .take(10)
 
-        ranked to errors.distinct()
+        // Attempt Cohere semantic rerank over deduplicated search results when available
+        val finalRanked = if (supabaseAiClient?.isConfigured() == true && deduped.size >= 2) {
+            val docs = deduped.map { "${it.title}. ${it.snippet}" }
+            val rerankedIndices = runCatching {
+                supabaseAiClient.requestCohereRerank(cleanQuery, docs, topN = minOf(8, deduped.size))
+            }.getOrNull()
+            if (!rerankedIndices.isNullOrEmpty()) {
+                usedBrains.add("Cohere Rerank")
+                rerankedIndices.map { (idx, _) -> deduped[idx] }
+            } else {
+                deduped.take(8)
+            }
+        } else {
+            deduped.take(8)
+        }
+
+        lastSearchBrainsSummary = if (usedBrains.isEmpty()) "Direct Web Fallback" else usedBrains.joinToString(" + ")
+
+        val extractedFromTavily = tavilyOut?.extractedSources.orEmpty()
+        Triple(finalRanked, extractedFromTavily, if (finalRanked.isNotEmpty()) emptyList() else errors.distinct())
     }
 
     private fun fetchDuckDuckGoResults(encodedQuery: String, errors: MutableList<String>): List<WebSearchResult> {
@@ -314,30 +365,40 @@ class JarvisWebAgent(
         query: String,
         isAcademicFocus: Boolean = false
     ): ResearchBundle = withContext(Dispatchers.IO) {
-        val (searchResults, searchErrors) = searchWebWithErrors(query, isAcademicFocus)
+        val (searchResults, preExtracted, searchErrors) = searchWebWithBrains(query, isAcademicFocus)
+        val preExtractedByUrl = preExtracted.associateBy { normalizeUrl(it.url) }
         val candidates = selectDiverseAuthoritativeCandidates(searchResults, maxCount = 3)
 
         val fetchedSources = coroutineScope {
             candidates.map { candidate ->
-                async(Dispatchers.IO) {
-                    fetchWebpageDetails(
-                        rawUrl = candidate.url,
-                        fallbackTitle = candidate.title,
-                        fallbackDate = candidate.publishedDate,
-                        authorityTier = candidate.authorityTier
-                    )
+                val cachedTavily = preExtractedByUrl[normalizeUrl(candidate.url)]
+                if (cachedTavily != null && cachedTavily.excerpt.length >= 160) {
+                    async { cachedTavily }
+                } else {
+                    async(Dispatchers.IO) {
+                        fetchWebpageDetails(
+                            rawUrl = candidate.url,
+                            fallbackTitle = candidate.title,
+                            fallbackDate = candidate.publishedDate,
+                            authorityTier = candidate.authorityTier
+                        )
+                    }
                 }
             }.awaitAll()
         }
 
-        val unavailable = fetchedSources
+        val mergedSources = (fetchedSources + preExtracted)
+            .distinctBy { normalizeUrl(it.url) }
+            .take(4)
+
+        val unavailable = mergedSources
             .filter { !it.fetchSucceeded }
             .map { "${it.url} (${it.failureReason.ifBlank { "unavailable" }})" }
 
         ResearchBundle(
             query = query,
             searchResults = searchResults,
-            fetchedSources = fetchedSources,
+            fetchedSources = mergedSources,
             unavailableSources = unavailable,
             isAcademicFocus = isAcademicFocus,
             searchErrors = searchErrors

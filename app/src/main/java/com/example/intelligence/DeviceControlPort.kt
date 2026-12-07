@@ -25,4 +25,35 @@ interface JarvisDevicePort {
     fun openFilesVerified(): ActionExecutionResult
     fun openPlayStoreSearch(query: String): ActionExecutionResult
     fun openUrlSafe(url: String, label: String): ActionExecutionResult
+
+    fun inspectBluetoothDevicesDetailed(): List<com.example.model.BluetoothDeviceInfo> = emptyList()
+    fun pairBluetoothDeviceVerified(nameOrAddress: String): ActionExecutionResult = ActionExecutionResult(
+        success = false,
+        toolName = "BLUETOOTH_PAIR",
+        target = nameOrAddress,
+        methodUsed = "default_stub",
+        userMessage = "Bluetooth pairing requires hardware PhoneControlManager."
+    )
+    fun connectBluetoothAudioVerified(nameOrAddress: String): ActionExecutionResult = ActionExecutionResult(
+        success = false,
+        toolName = "BLUETOOTH_CONNECT",
+        target = nameOrAddress,
+        methodUsed = "default_stub",
+        userMessage = "Bluetooth connection requires hardware PhoneControlManager."
+    )
+    fun disconnectBluetoothAudioVerified(nameOrAddress: String): ActionExecutionResult = ActionExecutionResult(
+        success = false,
+        toolName = "BLUETOOTH_DISCONNECT",
+        target = nameOrAddress,
+        methodUsed = "default_stub",
+        userMessage = "Bluetooth disconnect requires hardware PhoneControlManager."
+    )
+    fun diagnoseBluetoothStatus(): String = "Bluetooth hardware port unavailable."
+    fun shareFilesViaBluetoothOrNearbyVerified(filePaths: List<String>, channel: String = "bluetooth"): ActionExecutionResult = ActionExecutionResult(
+        success = false,
+        toolName = "FILE_SHARE",
+        target = channel,
+        methodUsed = "default_stub",
+        userMessage = "File sharing requires Android Context."
+    )
 }

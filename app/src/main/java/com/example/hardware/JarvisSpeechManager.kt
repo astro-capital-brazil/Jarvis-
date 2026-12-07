@@ -64,6 +64,11 @@ class JarvisSpeechManager(private val context: Context) {
     private val _ttsInitializedState = MutableStateFlow(false)
     val ttsInitializedState: StateFlow<Boolean> = _ttsInitializedState.asStateFlow()
 
+    private val _voiceDiagnosticsSummary = MutableStateFlow(
+        "TTS pending initialization (Modulates pitch, cadence & pause segments natively without SSML emotion claims)."
+    )
+    val voiceDiagnosticsSummary: StateFlow<String> = _voiceDiagnosticsSummary.asStateFlow()
+
     init {
         runCatching {
             tts = TextToSpeech(context.applicationContext) { status ->
@@ -263,8 +268,12 @@ class JarvisSpeechManager(private val context: Context) {
             applyVoicePersona(engine, defaultPersona, speedRate)
         }
 
-        fun applyVoicePersona(engine: TextToSpeech, persona: VoicePersona, speedRate: Float = 1.0f) {
-            try {
+        fun applyVoicePersona(
+            engine: TextToSpeech,
+            persona: VoicePersona,
+            speedRate: Float = 1.0f
+        ): String {
+            return try {
                 val voices = engine.voices?.toList().orEmpty()
                 val englishVoices = voices.filter {
                     it.locale.language.equals("en", ignoreCase = true) && !it.isNetworkConnectionRequired
@@ -278,76 +287,72 @@ class JarvisSpeechManager(private val context: Context) {
                 engine.setPitch(persona.pitch)
                 engine.setSpeechRate(persona.rateMultiplier * cleanRate)
 
-                val preferred = when (persona) {
-                    VoicePersona.MCU_BRITISH_MALE -> {
-                        countryVoices.firstOrNull { v ->
-                            val n = v.name.lowercase()
-                            n.contains("rjs") || n.contains("gbd") || n.contains("fis") ||
-                                n.contains("gb-r") || n.contains("gb-d") || n.contains("male") || n.contains("-m-")
-                        } ?: countryVoices.firstOrNull { v ->
-                            val n = v.name.lowercase()
-                            !n.contains("female") && !n.contains("gb-a") && !n.contains("gba") &&
-                                !n.contains("gbb") && !n.contains("gbc")
-                        } ?: englishVoices.firstOrNull { v ->
-                            val n = v.name.lowercase()
-                            n.contains("male") || n.contains("-m-") || n.contains("gb-r") || n.contains("us-d")
-                        } ?: countryVoices.firstOrNull()
+                fun scoreQualityAndGender(v: android.speech.tts.Voice, wantFemale: Boolean): Int {
+                    val n = v.name.lowercase()
+                    var score = 0
+                    if (!v.isNetworkConnectionRequired) score += 200
+                    if (v.locale.country.equals(persona.preferredCountry, ignoreCase = true)) score += 120
+                    score += when {
+                        v.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH -> 90
+                        v.quality >= android.speech.tts.Voice.QUALITY_HIGH -> 65
+                        v.quality >= android.speech.tts.Voice.QUALITY_NORMAL -> 30
+                        else -> 0
                     }
-                    VoicePersona.WARM_MENTOR_MALE -> {
-                        englishVoices.lastOrNull { v ->
-                            val n = v.name.lowercase()
-                            n.contains("us-d") || n.contains("iom") || n.contains("iog") || n.contains("male")
-                        } ?: countryVoices.firstOrNull { v ->
-                            !v.name.lowercase().contains("female")
-                        } ?: englishVoices.firstOrNull()
-                    }
-                    VoicePersona.CRISP_US_MALE -> {
-                        countryVoices.firstOrNull { v ->
-                            val n = v.name.lowercase()
-                            n.contains("tpd") || n.contains("us-d") || n.contains("iol") || n.contains("male")
-                        } ?: countryVoices.firstOrNull { v ->
-                            !v.name.lowercase().contains("female")
-                        } ?: englishVoices.firstOrNull()
-                    }
-                    VoicePersona.WARM_FEMALE -> {
-                        countryVoices.firstOrNull { v ->
-                            val n = v.name.lowercase()
-                            n.contains("female") || n.contains("-f-") || n.contains("gb-a") || n.contains("gba") || n.contains("gbb")
-                        } ?: englishVoices.firstOrNull { v ->
-                            val n = v.name.lowercase()
-                            n.contains("female") || n.contains("-f-") || n.contains("gb-a") || n.contains("us-s")
-                        }
-                    }
-                    VoicePersona.BRIGHT_TUTOR_FEMALE -> {
-                        countryVoices.firstOrNull { v ->
-                            val n = v.name.lowercase()
-                            n.contains("us-s") || n.contains("tpf") || n.contains("iob") || n.contains("female")
-                        } ?: countryVoices.lastOrNull() ?: englishVoices.firstOrNull { v ->
-                            v.name.lowercase().contains("female")
-                        }
-                    }
+                    val looksFemale = n.contains("female") || n.contains("-f-") || n.contains("gb-a") ||
+                        n.contains("gba") || n.contains("gbb") || n.contains("us-s") || n.contains("tpf") || n.contains("iob")
+                    val looksMale = n.contains("male") || n.contains("-m-") || n.contains("rjs") ||
+                        n.contains("gbd") || n.contains("fis") || n.contains("gb-r") || n.contains("gb-d") ||
+                        n.contains("us-d") || n.contains("tpd") || n.contains("iol") || n.contains("iom") || n.contains("iog")
+                    if (wantFemale && looksFemale) score += 80
+                    if (!wantFemale && looksMale) score += 80
+                    if (wantFemale && looksMale) score -= 50
+                    if (!wantFemale && looksFemale) score -= 50
+                    return score
                 }
+
+                val wantFemale = persona.baseGender == VoiceGender.FEMALE
+                val candidatePool = countryVoices.ifEmpty { englishVoices }
+                val preferred = candidatePool.maxByOrNull { scoreQualityAndGender(it, wantFemale) }
+
                 if (preferred != null) {
                     engine.voice = preferred
+                    val qLabel = when {
+                        preferred.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH -> "VERY_HIGH"
+                        preferred.quality >= android.speech.tts.Voice.QUALITY_HIGH -> "HIGH"
+                        preferred.quality >= android.speech.tts.Voice.QUALITY_NORMAL -> "NORMAL"
+                        else -> "BASIC"
+                    }
+                    val offlineLabel = if (preferred.isNetworkConnectionRequired) "Network" else "Offline"
+                    "Voice=${preferred.name} (${preferred.locale.toLanguageTag()}, $qLabel, $offlineLabel) | Persona=${persona.displayLabel} | Acoustic cadence active"
                 } else {
                     val targetLocale = if (persona.preferredCountry.equals("GB", ignoreCase = true)) Locale.UK else Locale.US
                     val res = engine.setLanguage(targetLocale)
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                         engine.setLanguage(Locale.US)
                     }
+                    "Locale fallback=${targetLocale.toLanguageTag()} | Persona=${persona.displayLabel} (No voice list exposed by device OEM TTS)"
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Unable to select specific voice profile, using locale pitch/rate fallback", e)
+                "Fallback prosody active for ${persona.displayLabel} (${e.localizedMessage ?: "OEM limit"})"
             }
         }
     }
 
     private fun applyVoiceProfile(persona: VoicePersona) {
         val engine = tts ?: return
-        applyVoicePersona(engine, persona, currentSpeedRate)
+        _voiceDiagnosticsSummary.value = applyVoicePersona(engine, persona, currentSpeedRate)
     }
 
     fun speak(text: String, onComplete: (() -> Unit)? = null) {
+        speak(text = text, deliveryMode = null, onComplete = onComplete)
+    }
+
+    fun speak(
+        text: String,
+        deliveryMode: com.example.intelligence.SpeechProsodyPlanner.VocalDeliveryMode?,
+        onComplete: (() -> Unit)? = null
+    ) {
         if (text.isBlank()) {
             onComplete?.invoke()
             return
@@ -361,7 +366,8 @@ class JarvisSpeechManager(private val context: Context) {
             onComplete?.invoke()
             return
         }
-        val segments = com.example.intelligence.SpeechProsodyPlanner.planSegments(cleanForSpeech)
+        val resolvedDelivery = deliveryMode ?: com.example.intelligence.SpeechProsodyPlanner.inferDeliveryMode(cleanForSpeech)
+        val segments = com.example.intelligence.SpeechProsodyPlanner.planSegments(cleanForSpeech, resolvedDelivery)
         if (segments.isEmpty()) {
             onComplete?.invoke()
             return
@@ -432,21 +438,39 @@ class JarvisSpeechManager(private val context: Context) {
 
     fun startListening(
         onResult: (String) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        fastOneShot: Boolean = true
     ) {
         mainHandler.post {
             startListeningInternal(
                 onResult = onResult,
                 onError = onError,
-                retryAttempt = 0
+                retryAttempt = 0,
+                fastOneShot = fastOneShot
             )
         }
+    }
+
+    /**
+     * Explicit single-shot tap-to-listen entry point.
+     * Tunes SpeechRecognizer silence bounds tightly so commands trigger immediately when spoken.
+     */
+    fun startListeningOnceFast(
+        onResult: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        startListening(
+            onResult = onResult,
+            onError = onError,
+            fastOneShot = true
+        )
     }
 
     private fun startListeningInternal(
         onResult: (String) -> Unit,
         onError: (String) -> Unit,
-        retryAttempt: Int
+        retryAttempt: Int,
+        fastOneShot: Boolean = true
     ) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             val msg = "No Speech Recognition app/service found on this device (install Google app/Speech Services). Type below, Boss."
@@ -457,6 +481,7 @@ class JarvisSpeechManager(private val context: Context) {
 
         manuallyStopped = false
         stopSpeaking()
+        val listenStartedAt = System.currentTimeMillis()
 
         try {
             speechRecognizer?.cancel()
@@ -490,21 +515,21 @@ class JarvisSpeechManager(private val context: Context) {
 
                         if ((error == 12 || error == 13) && activeLocaleTag != "en-US" && retryAttempt == 0) {
                             activeLocaleTag = "en-US"
-                            startListeningInternal(onResult, onError, retryAttempt = 1)
+                            startListeningInternal(onResult, onError, retryAttempt = 1, fastOneShot = fastOneShot)
                             return
                         }
                         if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && retryAttempt < 2) {
                             mainHandler.postDelayed({
                                 if (!manuallyStopped) {
-                                    startListeningInternal(onResult, onError, retryAttempt + 1)
+                                    startListeningInternal(onResult, onError, retryAttempt + 1, fastOneShot = fastOneShot)
                                 }
-                            }, 350L)
+                            }, if (fastOneShot) 180L else 350L)
                             return
                         }
 
                         val message = when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH -> "I didn't hear words clearly, Boss. Speak closer and try again."
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No voice detected. Tap 'Hey Jarvis' and speak right away, Boss."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No voice detected. Tap the JARVIS icon and speak right away, Boss."
                             SpeechRecognizer.ERROR_AUDIO -> "Microphone hardware audio error on device."
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required — grant it once in Permissions."
                             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech engine was busy; tap mic again in a moment."
@@ -528,6 +553,7 @@ class JarvisSpeechManager(private val context: Context) {
                                 Log.d(TAG, "Ignored TTS self-echo in foreground speech: $spoken")
                                 return
                             }
+                            Log.d(TAG, "One-shot speech recognized in ${System.currentTimeMillis() - listenStartedAt}ms: $spoken")
                             _lastDiagnosticError.value = null
                             onResult(spoken)
                         } else {
@@ -556,8 +582,14 @@ class JarvisSpeechManager(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+                if (fastOneShot) {
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
+                } else {
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
+                }
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
             }
             speechRecognizer?.startListening(intent)

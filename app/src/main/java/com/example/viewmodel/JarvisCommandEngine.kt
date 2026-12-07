@@ -455,6 +455,7 @@ object JarvisPersonalityEngine {
     )
 
     fun handleProvocation(userText: String): String? {
+        if (!com.example.intelligence.AdaptiveInteractionEngine.isHumourSafe(userText)) return null
         val lower = userText.lowercase().trim()
         val triggered = provocationCues.any { lower.contains(it) }
         if (!triggered) return null
@@ -469,14 +470,16 @@ object JarvisPersonalityEngine {
 
     fun pickHumanReaction(userText: String, mode: com.example.model.JarvisMode): String {
         val lower = userText.lowercase().trim()
+        val humourSafe = com.example.intelligence.AdaptiveInteractionEngine.isHumourSafe(userText)
         return when {
             lower.contains("ouch") || lower.contains("pain") || lower.contains("sick") ||
                 lower.contains("headache") || lower.contains("hurt") || lower.contains("unwell") ->
-                "Sorry to hear that! Hang in there — "
+                "Sorry to hear that. Let's focus directly on helping you — "
             lower.contains("sad") || lower.contains("failed") || lower.contains("fail") ||
                 lower.contains("heartbreak") || lower.contains("stressed") || lower.contains("tired") ||
                 lower.contains("bad day") ->
-                "I hear you, Boss. Take a breather — "
+                "I hear you, Boss. Take a steady breath — "
+            !humourSafe -> ""
             lower.contains("what?!") || lower.contains("serious?!") || lower.contains("no way") ||
                 lower.contains("shock") || lower.contains("unbelievable") || lower.contains("crazy news") ->
                 "Whoa, seriously?! "

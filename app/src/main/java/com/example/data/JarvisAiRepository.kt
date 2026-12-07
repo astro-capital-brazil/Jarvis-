@@ -34,6 +34,10 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.example.intelligence.BrainId
+import com.example.intelligence.JarvisPerformanceEngine
+import com.example.intelligence.ModelRouteTier
+import com.example.intelligence.PerformanceMetricReport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
@@ -46,12 +50,15 @@ import kotlinx.coroutines.withTimeout
 private const val TAG = "JarvisAiRepository"
 private const val PRIMARY_GEMINI_MODEL = "gemini-4-hydrogen"
 private const val FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val FAST_TIMEOUT_MS = 12_000L
+private const val DEEP_PRIMARY_TIMEOUT_MS = 18_000L
+private const val FALLBACK_TIMEOUT_MS = 20_000L
 
 class JarvisAiRepository(
     private val supabaseAiClient: SupabaseAiClient? = null
 ) {
+    val attachedSupabaseAiClient: SupabaseAiClient?
+        get() = supabaseAiClient
 
     private val primaryModel by lazy { buildPrimaryModel() }
     private val fallbackModel by lazy { buildFallbackModel() }
@@ -186,8 +193,9 @@ class JarvisAiRepository(
         generalMemorySummary: String = "",
         relevantMemoriesSummary: String = "",
         earlierConversationRecap: String = "",
-        preferSupabaseBrain: Boolean = false,
-        intelligenceContextAddendum: String = ""
+        preferSupabaseBrain: Boolean = true,
+        intelligenceContextAddendum: String = "",
+        preferredBrain: BrainId = BrainId.GROQ
     ): Flow<String> = flow {
         val systemInstruction = JarvisPromptEngine.buildChatSystemInstruction(
             mode = mode,
@@ -206,13 +214,16 @@ class JarvisAiRepository(
         )
 
         val historyTurns = JarvisPromptEngine.buildChatHistoryTurns(recentMessages, userMessage)
-        if (preferSupabaseBrain && supabaseAiClient?.isConfigured() == true) {
+        if (preferSupabaseBrain && preferredBrain != BrainId.GEMINI_VISION && supabaseAiClient?.isConfigured() == true) {
+            val routingMode = if (preferredBrain == BrainId.OPENROUTER) "reasoning" else "chat"
+            val targetBrain = if (preferredBrain == BrainId.OPENROUTER) BrainId.OPENROUTER else BrainId.GROQ
             val supaReply = runCatching {
-                supabaseAiClient.requestStudyChatCompletion(
+                supabaseAiClient.requestBrainChat(
+                    primaryBrain = targetBrain,
                     systemPrompt = systemInstruction,
                     history = historyTurns,
                     userMessage = userMessage,
-                    mode = "chat"
+                    mode = routingMode
                 )
             }.getOrNull()
             if (supaReply != null && supaReply.text.isNotBlank()) {
@@ -223,13 +234,20 @@ class JarvisAiRepository(
         }
 
         val geminiHistory = toGeminiHistory(historyTurns)
-        streamWithFailover(
+        val routeTier = JarvisPerformanceEngine.classifyQueryComplexity(userMessage, mode = mode)
+        val isFastTier = (routeTier == ModelRouteTier.FAST_CLOUD)
+
+        streamWithRouting(
+            operationName = "ChatStream_${if (isFastTier) "Fast" else "Deep"}",
             primaryFlowFactory = {
                 buildPrimaryModel(systemInstruction).startChat(history = geminiHistory).sendMessageStream(userMessage)
             },
             fallbackFlowFactory = {
                 buildFallbackModel(systemInstruction).startChat(history = geminiHistory).sendMessageStream(userMessage)
             },
+            preferFallbackFirst = isFastTier,
+            primaryTimeoutMs = if (isFastTier) FAST_TIMEOUT_MS else DEEP_PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = if (isFastTier) FAST_TIMEOUT_MS else FALLBACK_TIMEOUT_MS,
             onPartial = { emit(it) }
         )
     }
@@ -292,6 +310,69 @@ class JarvisAiRepository(
         )
     }
 
+    fun streamAudioIntelligenceAnalysis(
+        audioBytes: ByteArray,
+        mimeType: String,
+        prompt: String,
+        memory: UserProfileMemory?,
+        voiceStyle: VoiceStyle = VoiceStyle.ENGLISH
+    ): Flow<String> = flow {
+        val systemInstruction = JarvisPromptEngine.buildChatSystemInstruction(
+            mode = JarvisMode.TASK,
+            memory = memory,
+            tasks = emptyList(),
+            timetable = emptyList(),
+            shouldDropJoke = false,
+            selectedJokePrompt = null,
+            voiceStyle = voiceStyle,
+            recentTimeline = emptyList(),
+            savedPdfs = emptyList(),
+            generalMemorySummary = "",
+            intelligenceContextAddendum = "Analyze the attached audio natively. Detect language/dialect, transcribe accurately, translate contextually if non-English, summarize tone & intent, and extract actionable instructions or academic tasks."
+        )
+        val inputContent = content {
+            inlineData(audioBytes, mimeType)
+            text(prompt)
+        }
+        streamWithRouting(
+            operationName = "AudioIntelligenceStream",
+            primaryFlowFactory = { buildPrimaryModel(systemInstruction).generateContentStream(inputContent) },
+            fallbackFlowFactory = { buildFallbackModel(systemInstruction).generateContentStream(inputContent) },
+            preferFallbackFirst = false,
+            primaryTimeoutMs = 30_000L,
+            fallbackTimeoutMs = 30_000L,
+            onPartial = { emit(it) }
+        )
+    }
+
+    fun streamScreenSessionReply(
+        sessionContextPrompt: String,
+        bitmap: Bitmap?,
+        mode: JarvisMode,
+        memory: UserProfileMemory?,
+        voiceStyle: VoiceStyle = VoiceStyle.ENGLISH
+    ): Flow<String> = flow {
+        val (systemInstruction, cleanPrompt) = JarvisPromptEngine.buildVisionPrompt(
+            userPrompt = sessionContextPrompt,
+            mode = mode,
+            memory = memory,
+            isScreenCapture = true,
+            isHandwrittenNote = false,
+            voiceStyle = voiceStyle
+        )
+        val inputContent = content {
+            if (bitmap != null) {
+                image(scaleBitmapForUpload(bitmap))
+            }
+            text(cleanPrompt)
+        }
+        streamWithFailover(
+            primaryFlowFactory = { buildPrimaryModel(systemInstruction).generateContentStream(inputContent) },
+            fallbackFlowFactory = { buildFallbackModel(systemInstruction).generateContentStream(inputContent) },
+            onPartial = { emit(it) }
+        )
+    }
+
     fun streamWebGroundedReply(
         query: String,
         searchResults: List<WebSearchResult>,
@@ -317,11 +398,13 @@ class JarvisAiRepository(
         )
         val historyTurns = JarvisPromptEngine.buildChatHistoryTurns(recentMessages, query)
 
-        // Provider-independent execution: share research results, memories, and history across
-        // Supabase-hosted Groq / OpenRouter / OpenAI and fall back seamlessly to Gemini.
+        // Provider-independent execution: share research results (Tavily/Serper/Cohere), memories,
+        // and history across Supabase-hosted OpenRouter/Groq/OpenAI and fall back seamlessly to Gemini.
         if (preferSupabaseBrain && supabaseAiClient?.isConfigured() == true) {
+            val researchBrain = if (deepResearch) BrainId.OPENROUTER else BrainId.GROQ
             val supaReply = runCatching {
-                supabaseAiClient.requestStudyChatCompletion(
+                supabaseAiClient.requestBrainChat(
+                    primaryBrain = researchBrain,
                     systemPrompt = systemInstruction,
                     history = historyTurns,
                     userMessage = userPayload,
@@ -499,7 +582,10 @@ class JarvisAiRepository(
         attachedImage: Bitmap? = null,
         awaitingUnderstandConfirm: Boolean = false,
         relevantMemoriesSummary: String = "",
-        researchContext: String = ""
+        researchContext: String = "",
+        intelligenceContextAddendum: String = "",
+        studentPerformanceSummary: String = "",
+        preferredBrain: BrainId? = null
     ): Flow<String> = flow {
         val systemInstruction = JarvisPromptEngine.buildStudySystemPrompt(
             persona = persona,
@@ -507,19 +593,33 @@ class JarvisAiRepository(
             awaitingUnderstandConfirm = awaitingUnderstandConfirm,
             voiceStyle = VoiceStyle.ENGLISH,
             relevantMemoriesSummary = relevantMemoriesSummary,
-            researchContext = researchContext
+            researchContext = researchContext,
+            intelligenceContextAddendum = intelligenceContextAddendum,
+            studentPerformanceSummary = studentPerformanceSummary
         )
         val historyTurns = JarvisPromptEngine.buildStudyHistoryTurns(history, userMessage)
 
-        // Primary Study Brain: Supabase-hosted OpenAI / Groq / OpenRouter (when text/PDF-text Study)
+        // Primary Study Brain: Route through unified Supabase client (Groq fast / OpenRouter deep reasoning / OpenAI) when no visual bitmap requires Gemini Vision
         if (attachedImage == null && supabaseAiClient?.isConfigured() == true) {
+            val explicitProvider = supabaseAiClient.selectedProvider.value
             val supaReply = runCatching {
-                supabaseAiClient.requestStudyChatCompletion(
-                    systemPrompt = systemInstruction,
-                    history = historyTurns,
-                    userMessage = userMessage,
-                    mode = "study"
-                )
+                if (preferredBrain != null && explicitProvider == StudyBrainProvider.AUTO) {
+                    val mapped = if (preferredBrain == BrainId.OPENROUTER) BrainId.OPENROUTER else BrainId.GROQ
+                    supabaseAiClient.requestBrainChat(
+                        primaryBrain = mapped,
+                        systemPrompt = systemInstruction,
+                        history = historyTurns,
+                        userMessage = userMessage,
+                        mode = if (mapped == BrainId.OPENROUTER) "reasoning" else "study"
+                    )
+                } else {
+                    supabaseAiClient.requestStudyChatCompletion(
+                        systemPrompt = systemInstruction,
+                        history = historyTurns,
+                        userMessage = userMessage,
+                        mode = "study"
+                    )
+                }
             }.getOrNull()
 
             if (supaReply != null && supaReply.text.isNotBlank()) {
@@ -532,10 +632,21 @@ class JarvisAiRepository(
         // Multimodal Study image/scanned pages OR resilient Gemini Study fallback
         _activeStudyBrainLabel.value = "Gemini (Study)"
         val geminiHistory = toGeminiHistory(historyTurns)
+        val routeTier = JarvisPerformanceEngine.classifyQueryComplexity(
+            userMessage,
+            mode = JarvisMode.STUDY,
+            hasMedia = attachedImage != null || pageBitmaps.isNotEmpty()
+        )
+        val isFastTier = (routeTier == ModelRouteTier.FAST_CLOUD)
+
         if (attachedImage == null && pageBitmaps.isEmpty()) {
-            streamWithFailover(
+            streamWithRouting(
+                operationName = "StudyStream_${if (isFastTier) "Fast" else "Deep"}",
                 primaryFlowFactory = { buildPrimaryModel(systemInstruction).startChat(history = geminiHistory).sendMessageStream(userMessage) },
                 fallbackFlowFactory = { buildFallbackModel(systemInstruction).startChat(history = geminiHistory).sendMessageStream(userMessage) },
+                preferFallbackFirst = isFastTier,
+                primaryTimeoutMs = if (isFastTier) FAST_TIMEOUT_MS else DEEP_PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = if (isFastTier) FAST_TIMEOUT_MS else FALLBACK_TIMEOUT_MS,
                 onPartial = { emit(it) }
             )
         } else {
@@ -551,9 +662,13 @@ class JarvisAiRepository(
                     text(userMessage)
                 }
             }
-            streamWithFailover(
+            streamWithRouting(
+                operationName = "StudyVisionStream",
                 primaryFlowFactory = { buildPrimaryModel(systemInstruction).generateContentStream(input) },
                 fallbackFlowFactory = { buildFallbackModel(systemInstruction).generateContentStream(input) },
+                preferFallbackFirst = false,
+                primaryTimeoutMs = DEEP_PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
                 onPartial = { emit(it) }
             )
         }
@@ -564,13 +679,18 @@ class JarvisAiRepository(
         pdfItem: PdfVaultItem?,
         pageBitmaps: List<Pair<Int, Bitmap>>,
         questionCount: Int,
-        level: DifficultyLevel
+        level: DifficultyLevel,
+        studentWeakAreasSummary: String = "",
+        relevantMemoriesSummary: String = ""
     ): String {
+        val startedAtMs = System.currentTimeMillis()
         val prompt = JarvisPromptEngine.buildAssessmentGenerationPrompt(
             type = type,
             pdfItem = pdfItem,
             questionCount = questionCount,
-            level = level
+            level = level,
+            studentWeakAreasSummary = studentWeakAreasSummary,
+            relevantMemoriesSummary = relevantMemoriesSummary
         )
 
         val client = supabaseAiClient
@@ -672,20 +792,99 @@ class JarvisAiRepository(
         fallbackFlowFactory: () -> Flow<GenerateContentResponse>,
         onPartial: suspend (String) -> Unit
     ) {
-        try {
-            collectStreamText(primaryFlowFactory(), PRIMARY_TIMEOUT_MS, onPartial)
-        } catch (e: CancellationException) {
-            if (e !is TimeoutCancellationException) throw e
-            Log.w(TAG, "$PRIMARY_GEMINI_MODEL timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over to $FALLBACK_GEMINI_MODEL")
-            collectStreamText(fallbackFlowFactory(), FALLBACK_TIMEOUT_MS, onPartial)
-        } catch (e: Exception) {
-            if (isTransientFailoverError(e)) {
-                Log.w(TAG, "$PRIMARY_GEMINI_MODEL transient failure (${e.javaClass.simpleName}); failing over to $FALLBACK_GEMINI_MODEL")
-                collectStreamText(fallbackFlowFactory(), FALLBACK_TIMEOUT_MS, onPartial)
-            } else {
-                Log.e(TAG, "Firebase AI Logic request failed (non-retryable)", e)
-                throw e
+        streamWithRouting(
+            operationName = "GeminiStream",
+            primaryFlowFactory = primaryFlowFactory,
+            fallbackFlowFactory = fallbackFlowFactory,
+            preferFallbackFirst = false,
+            primaryTimeoutMs = DEEP_PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+            onPartial = onPartial
+        )
+    }
+
+    private suspend fun streamWithRouting(
+        operationName: String,
+        primaryFlowFactory: () -> Flow<GenerateContentResponse>,
+        fallbackFlowFactory: () -> Flow<GenerateContentResponse>,
+        preferFallbackFirst: Boolean,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
+        onPartial: suspend (String) -> Unit
+    ) {
+        val startedAtMs = System.currentTimeMillis()
+        var firstTokenAtMs = 0L
+        val wrappedOnPartial: suspend (String) -> Unit = { text ->
+            if (firstTokenAtMs == 0L && text.isNotBlank()) {
+                firstTokenAtMs = System.currentTimeMillis()
             }
+            onPartial(text)
+        }
+
+        if (preferFallbackFirst) {
+            try {
+                collectStreamText(fallbackFlowFactory(), fallbackTimeoutMs, wrappedOnPartial)
+                val dur = System.currentTimeMillis() - startedAtMs
+                JarvisPerformanceEngine.recordServiceCall("gemini_fast", dur, success = true)
+                JarvisPerformanceEngine.recordMetric(
+                    PerformanceMetricReport(
+                        operationName = operationName,
+                        timeToFirstTokenMs = if (firstTokenAtMs > 0L) firstTokenAtMs - startedAtMs else 0L,
+                        totalDurationMs = dur,
+                        success = true,
+                        source = "GEMINI_FAST"
+                    )
+                )
+                return
+            } catch (e: Exception) {
+                JarvisPerformanceEngine.recordServiceCall("gemini_fast", System.currentTimeMillis() - startedAtMs, success = false)
+                if (!isTransientFailoverError(e)) throw e
+                Log.w(TAG, "Fast model failover to primary deep model", e)
+            }
+            collectStreamText(primaryFlowFactory(), primaryTimeoutMs, wrappedOnPartial)
+            val dur2 = System.currentTimeMillis() - startedAtMs
+            JarvisPerformanceEngine.recordServiceCall("gemini_deep", dur2, success = true)
+            JarvisPerformanceEngine.recordMetric(
+                PerformanceMetricReport(
+                    operationName = operationName,
+                    timeToFirstTokenMs = if (firstTokenAtMs > 0L) firstTokenAtMs - startedAtMs else 0L,
+                    totalDurationMs = dur2,
+                    success = true,
+                    source = "GEMINI_FAILOVER_PRIMARY"
+                )
+            )
+        } else {
+            try {
+                collectStreamText(primaryFlowFactory(), primaryTimeoutMs, wrappedOnPartial)
+                val dur = System.currentTimeMillis() - startedAtMs
+                JarvisPerformanceEngine.recordServiceCall("gemini_deep", dur, success = true)
+                JarvisPerformanceEngine.recordMetric(
+                    PerformanceMetricReport(
+                        operationName = operationName,
+                        timeToFirstTokenMs = if (firstTokenAtMs > 0L) firstTokenAtMs - startedAtMs else 0L,
+                        totalDurationMs = dur,
+                        success = true,
+                        source = "GEMINI_DEEP"
+                    )
+                )
+                return
+            } catch (e: Exception) {
+                JarvisPerformanceEngine.recordServiceCall("gemini_deep", System.currentTimeMillis() - startedAtMs, success = false)
+                if (!isTransientFailoverError(e)) throw e
+                Log.w(TAG, "Deep model failover to fast fallback model", e)
+            }
+            collectStreamText(fallbackFlowFactory(), fallbackTimeoutMs, wrappedOnPartial)
+            val dur2 = System.currentTimeMillis() - startedAtMs
+            JarvisPerformanceEngine.recordServiceCall("gemini_fast", dur2, success = true)
+            JarvisPerformanceEngine.recordMetric(
+                PerformanceMetricReport(
+                    operationName = operationName,
+                    timeToFirstTokenMs = if (firstTokenAtMs > 0L) firstTokenAtMs - startedAtMs else 0L,
+                    totalDurationMs = dur2,
+                    success = true,
+                    source = "GEMINI_FAILOVER_FAST"
+                )
+            )
         }
     }
 

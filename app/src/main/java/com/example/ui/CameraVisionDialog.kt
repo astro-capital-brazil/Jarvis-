@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.util.Log
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -26,14 +27,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,18 +58,27 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.intelligence.EyesAndEarsStatus
 import com.example.ui.theme.AlertCrimson
 import com.example.ui.theme.ArcCyan
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.HudSurface
+import com.example.ui.theme.HudSurfaceBorder
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StarkGold
 import com.example.ui.theme.TextSecondary
+import java.util.concurrent.Executors
 
 @Composable
 fun CameraVisionDialog(
     hasCameraPermission: Boolean,
+    hasMicPermission: Boolean = false,
+    eyesAndEarsStatus: EyesAndEarsStatus = EyesAndEarsStatus(),
     onRequestCameraPermission: () -> Unit,
+    onRequestMicPermission: () -> Unit = {},
+    onToggleLiveVision: (Boolean) -> Unit = {},
+    onAnalyzeLiveFrame: (Bitmap) -> Unit = {},
+    onMeasureAmbientSound: () -> Unit = {},
     onDismiss: () -> Unit,
     onCaptured: (bitmap: Bitmap, asHandwrittenNote: Boolean) -> Unit
 ) {
@@ -121,9 +135,57 @@ fun CameraVisionDialog(
                     }
                 } else {
                     var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+                    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
                     DisposableEffect(Unit) {
                         onDispose {
+                            onToggleLiveVision(false)
                             runCatching { boundProvider?.unbindAll() }
+                            runCatching { analysisExecutor.shutdown() }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = eyesAndEarsStatus.liveCameraVisionActive,
+                            onClick = { onToggleLiveVision(!eyesAndEarsStatus.liveCameraVisionActive) },
+                            leadingIcon = { Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = {
+                                Text(
+                                    text = if (eyesAndEarsStatus.liveCameraVisionActive) "Live Sight ON (${eyesAndEarsStatus.liveFramesAnalyzed})" else "Live Sight Loop",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("camera_live_sight_toggle")
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (hasMicPermission) onMeasureAmbientSound() else onRequestMicPermission()
+                            },
+                            border = BorderStroke(1.dp, StarkGold),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("camera_ambient_sound_btn")
+                        ) {
+                            Icon(Icons.Filled.GraphicEq, contentDescription = "Measure room sound", tint = StarkGold, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (hasMicPermission) "Check Sound" else "Allow Mic", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                        }
+                    }
+
+                    Surface(
+                        color = ObsidianBlack.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, HudSurfaceBorder),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Ambient Sound: ${eyesAndEarsStatus.lastSoundSampleSummary}", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                            if (eyesAndEarsStatus.lastCameraSummary.isNotBlank()) {
+                                Text("Live Sight: ${eyesAndEarsStatus.lastCameraSummary}", style = MaterialTheme.typography.bodySmall, color = EmeraldOnline)
+                            }
                         }
                     }
 
@@ -141,13 +203,26 @@ fun CameraVisionDialog(
                                     val capture = ImageCapture.Builder()
                                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                                         .build()
+                                    val analysis = ImageAnalysis.Builder()
+                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                                        .build().also { ia ->
+                                            ia.setAnalyzer(analysisExecutor) { proxy ->
+                                                runCatching {
+                                                    val bmp = rgbaProxyToScaledBitmap(proxy)
+                                                    if (bmp != null) onAnalyzeLiveFrame(bmp)
+                                                }
+                                                proxy.close()
+                                            }
+                                        }
                                     imageCapture = capture
                                     cameraProvider.unbindAll()
                                     cameraProvider.bindToLifecycle(
                                         lifecycleOwner,
                                         CameraSelector.DEFAULT_BACK_CAMERA,
                                         preview,
-                                        capture
+                                        capture,
+                                        analysis
                                     )
                                 }.onFailure { err ->
                                     captureError = "Camera preview error: ${err.localizedMessage}"
@@ -157,7 +232,7 @@ fun CameraVisionDialog(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(340.dp)
+                            .height(290.dp)
                             .testTag("camerax_preview_view")
                     )
 
@@ -239,5 +314,15 @@ private fun imageProxyToBitmap(image: ImageProxy): Bitmap? {
         } else {
             raw
         }
+    }.getOrNull()
+}
+
+private fun rgbaProxyToScaledBitmap(image: ImageProxy): Bitmap? {
+    return runCatching {
+        val plane = image.planes.firstOrNull() ?: return null
+        val bmp = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+        plane.buffer.rewind()
+        bmp.copyPixelsFromBuffer(plane.buffer)
+        Bitmap.createScaledBitmap(bmp, 480, (480f * bmp.height / bmp.width.coerceAtLeast(1)).toInt().coerceAtLeast(1), true)
     }.getOrNull()
 }

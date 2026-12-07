@@ -38,7 +38,13 @@ enum class ToolCategory {
     DIAGNOSTICS,
     REASONING_CHAT,
     MULTI_STEP_PLAN,
-    SCHEDULING
+    SCHEDULING,
+    COMMUNICATION,
+    CONTACTS,
+    NAVIGATION_LOCATION,
+    CROSS_DEVICE,
+    AMBIENT_MONITORING,
+    PERMISSION_AUDIT
 }
 
 enum class FailureRootCause {
@@ -119,7 +125,19 @@ data class PendingActionConfirmation(
     val title: String,
     val prompt: String,
     val plan: ExecutionPlan,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val category: String = "GENERAL",
+    val actionType: String = "",
+    val recipientHint: String = "",
+    val metadata: Map<String, String> = emptyMap(),
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val expiresAtMillis: Long = createdAtMillis + 15 * 60_000L
+)
+
+data class PendingResolutionResult(
+    val matchedPending: PendingActionConfirmation? = null,
+    val isApprove: Boolean = false,
+    val isReject: Boolean = false,
+    val ambiguityPrompt: String? = null
 )
 
 data class AutopilotProposal(
@@ -153,7 +171,12 @@ data class NluAnalysis(
     val ambiguityQuestion: String? = null,
     val contradictionNote: String? = null,
     val promptInjectionWarning: String? = null,
-    val confidence: Float = 1.0f
+    val confidence: Float = 1.0f,
+    val indirectIntentCategory: String? = null,
+    val isConfirmationPhrase: Boolean = false,
+    val isRejectionPhrase: Boolean = false,
+    val confirmationTargetHint: String? = null,
+    val languageHint: String = "en"
 )
 
 sealed interface OrchestratorOutcome {
@@ -177,6 +200,7 @@ sealed interface OrchestratorOutcome {
 
     data class DelegateToReasoningAi(
         val analysis: NluAnalysis,
-        val reasoningContextAddendum: String
+        val reasoningContextAddendum: String,
+        val dispatchPlan: OrchestrationDispatchPlan? = null
     ) : OrchestratorOutcome
 }

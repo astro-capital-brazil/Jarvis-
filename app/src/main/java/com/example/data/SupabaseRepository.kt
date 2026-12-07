@@ -510,6 +510,169 @@ class SupabaseRepository(private val context: Context) {
         }
     }
 
+    suspend fun upsertAgentTaskSafe(
+        userId: String,
+        id: String,
+        title: String,
+        goal: String,
+        state: String,
+        assignedAgents: String,
+        brainsUsed: String,
+        progressPercent: Int,
+        resultSummary: String,
+        errorNote: String,
+        createdAtMillis: Long,
+        updatedAtMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) return@withContext
+        val row = JSONObject().apply {
+            put("id", id)
+            put("user_id", userId)
+            put("title", title.take(140))
+            put("goal", goal.take(400))
+            put("state", state)
+            put("assigned_agents", assignedAgents.take(200))
+            put("brains_used", brainsUsed.take(200))
+            put("progress_percent", progressPercent)
+            put("result_summary", resultSummary.take(1000))
+            put("error_note", errorNote.take(400))
+            put("created_at_millis", createdAtMillis)
+            put("updated_at_millis", updatedAtMillis)
+        }
+        runCatching { upsertTable(url, key, "agent_tasks", JSONArray().put(row)) }
+    }
+
+    suspend fun appendTaskExecutionLogSafe(
+        userId: String,
+        id: String,
+        taskId: String?,
+        agentRole: String,
+        brainUsed: String,
+        eventType: String,
+        detail: String,
+        success: Boolean,
+        latencyMs: Long,
+        timestampMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) return@withContext
+        val row = JSONObject().apply {
+            put("id", id)
+            put("task_id", taskId ?: "")
+            put("user_id", userId)
+            put("agent_role", agentRole)
+            put("brain_used", brainUsed)
+            put("event_type", eventType)
+            put("detail", detail.take(600))
+            put("success", success)
+            put("latency_ms", latencyMs)
+            put("timestamp_millis", timestampMillis)
+        }
+        runCatching { upsertTable(url, key, "task_execution_logs", JSONArray().put(row)) }
+    }
+
+    suspend fun recordBrainDiagnosticSafe(
+        userId: String,
+        brainId: String,
+        status: String,
+        detail: String,
+        latencyMs: Long,
+        checkedAtMillis: Long
+    ) = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) return@withContext
+        val row = JSONObject().apply {
+            put("id", "${userId}_${brainId.lowercase()}")
+            put("user_id", userId)
+            put("brain_id", brainId)
+            put("status", status)
+            put("detail", detail.take(400))
+            put("latency_ms", latencyMs)
+            put("checked_at_millis", checkedAtMillis)
+        }
+        runCatching { upsertTable(url, key, "system_diagnostics", JSONArray().put(row)) }
+    }
+
+    suspend fun upsertDeviceBridgeStatusSafe(
+        userId: String,
+        deviceId: String,
+        deviceName: String,
+        platform: String,
+        status: String,
+        batteryPercent: Int,
+        lastSeenMillis: Long = System.currentTimeMillis()
+    ) = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) return@withContext
+        val row = JSONObject().apply {
+            put("id", "${userId}_${deviceId.take(40)}")
+            put("user_id", userId)
+            put("device_id", deviceId)
+            put("device_name", deviceName.take(80))
+            put("platform", platform)
+            put("status", status)
+            put("battery_percent", batteryPercent)
+            put("last_seen_millis", lastSeenMillis)
+        }
+        runCatching { upsertTable(url, key, "jarvis_device_bridges", JSONArray().put(row)) }
+    }
+
+    suspend fun enqueueCrossDeviceCommandSafe(
+        userId: String,
+        commandId: String,
+        sourceDevice: String,
+        targetDevice: String,
+        actionCommand: String,
+        payloadJson: String,
+        signatureHex: String
+    ) = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) return@withContext
+        val row = JSONObject().apply {
+            put("id", commandId)
+            put("user_id", userId)
+            put("source_device", sourceDevice)
+            put("target_device", targetDevice)
+            put("action_command", actionCommand.take(100))
+            put("payload_json", payloadJson.take(2000))
+            put("signature_hex", signatureHex)
+            put("status", "PENDING")
+            put("created_at_millis", System.currentTimeMillis())
+        }
+        runCatching { upsertTable(url, key, "jarvis_cross_device_commands", JSONArray().put(row)) }
+    }
+
+    suspend fun fetchPendingCrossDeviceCommandsSafe(
+        userId: String
+    ): List<com.example.intelligence.CrossDeviceCommandItem> = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) return@withContext emptyList()
+        runCatching {
+            val arr = getTableRows(url, key, "jarvis_cross_device_commands", userId)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.getJSONObject(i)
+                val status = obj.optString("status", "PENDING")
+                if (status != "PENDING") return@mapNotNull null
+                com.example.intelligence.CrossDeviceCommandItem(
+                    id = obj.optString("id"),
+                    sourceDevice = obj.optString("source_device"),
+                    targetDevice = obj.optString("target_device"),
+                    actionCommand = obj.optString("action_command"),
+                    payloadJson = obj.optString("payload_json"),
+                    status = status,
+                    timestampMillis = obj.optLong("created_at_millis", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun upsertTable(url: String, key: String, table: String, data: JSONArray) {
         val mediaType = "application/json".toMediaType()
         val body = data.toString().toRequestBody(mediaType)
@@ -676,6 +839,85 @@ class SupabaseRepository(private val context: Context) {
                 timestamp_millis BIGINT
             );
 
+            CREATE TABLE IF NOT EXISTS agent_tasks (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                goal TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'PENDING',
+                assigned_agents TEXT DEFAULT '',
+                brains_used TEXT DEFAULT '',
+                progress_percent INT DEFAULT 0,
+                result_summary TEXT DEFAULT '',
+                error_note TEXT DEFAULT '',
+                created_at_millis BIGINT NOT NULL,
+                updated_at_millis BIGINT NOT NULL,
+                updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS task_execution_logs (
+                id TEXT PRIMARY KEY,
+                task_id TEXT,
+                user_id TEXT NOT NULL,
+                agent_role TEXT NOT NULL,
+                brain_used TEXT DEFAULT '',
+                event_type TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                success BOOLEAN DEFAULT TRUE,
+                latency_ms BIGINT DEFAULT 0,
+                timestamp_millis BIGINT NOT NULL,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS system_diagnostics (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                brain_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                detail TEXT DEFAULT '',
+                latency_ms BIGINT DEFAULT 0,
+                checked_at_millis BIGINT NOT NULL,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS system_updates_changelog (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                version_name TEXT NOT NULL,
+                component TEXT NOT NULL,
+                change_summary TEXT NOT NULL,
+                compatibility_status TEXT DEFAULT 'COMPATIBLE',
+                rollback_reference TEXT DEFAULT '',
+                approved_by_user BOOLEAN DEFAULT FALSE,
+                applied_at_millis BIGINT NOT NULL,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS jarvis_device_bridges (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                device_name TEXT NOT NULL,
+                platform TEXT NOT NULL DEFAULT 'ANDROID',
+                status TEXT NOT NULL DEFAULT 'ONLINE',
+                battery_percent INT DEFAULT 100,
+                last_seen_millis BIGINT NOT NULL,
+                updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS jarvis_cross_device_commands (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                source_device TEXT NOT NULL,
+                target_device TEXT NOT NULL,
+                action_command TEXT NOT NULL,
+                payload_json TEXT DEFAULT '{}',
+                signature_hex TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                created_at_millis BIGINT NOT NULL,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
+
             -- Enable Row Level Security (Works with Publishable Key ONLY, no Secret Key needed)
             DO $$
             DECLARE tbl TEXT;
@@ -683,7 +925,9 @@ class SupabaseRepository(private val context: Context) {
                 FOREACH tbl IN ARRAY ARRAY[
                     'users','chat_history','memories','timetable','tasks','images',
                     'notes','pdfs','timeline','favourites','expenses','creations',
-                    'exam_results','sleep_logs'
+                    'exam_results','sleep_logs','agent_tasks','task_execution_logs',
+                    'system_diagnostics','system_updates_changelog',
+                    'jarvis_device_bridges','jarvis_cross_device_commands'
                 ] LOOP
                     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY;', tbl);
                     EXECUTE format('DROP POLICY IF EXISTS "jarvis_client_access" ON %I;', tbl);

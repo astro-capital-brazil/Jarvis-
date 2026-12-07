@@ -177,24 +177,18 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         val adapter = bluetoothAdapter ?: return
         if (!adapter.isEnabled) return
 
+        val hasConnectPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else true
         val hasScanPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
         } else {
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         }
 
-        try {
-            val paired = adapter.bondedDevices.orEmpty()
-            for (dev in paired) {
-                onDeviceFound(
-                    BluetoothDeviceInfo(
-                        name = dev.name ?: "Unknown Device",
-                        type = "Paired Bluetooth",
-                        signalStrength = "Connected / Paired"
-                    )
-                )
-            }
-        } catch (_: Exception) {}
+        if (hasConnectPerm) {
+            inspectBluetoothDevicesDetailed().forEach(onDeviceFound)
+        }
 
         if (!hasScanPerm) return
 
@@ -211,11 +205,17 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                         }
                         val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE).toInt()
                         if (device != null) {
+                            val majorClass = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull()
+                            val classLbl = classifyBluetoothMajorClass(majorClass)
                             onDeviceFound(
                                 BluetoothDeviceInfo(
-                                    name = device.name ?: "Nearby Device",
-                                    type = "Bluetooth LE / Audio",
-                                    signalStrength = "$rssi dBm"
+                                    name = runCatching { device.name }.getOrNull() ?: "Nearby Device",
+                                    type = "Discovered ($classLbl)",
+                                    signalStrength = if (rssi == Short.MIN_VALUE.toInt()) "In Range" else "$rssi dBm",
+                                    address = runCatching { device.address }.getOrDefault(""),
+                                    bondStateLabel = bondStateLabel(runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE)),
+                                    deviceClassLabel = classLbl,
+                                    isConnected = false
                                 )
                             )
                         }
@@ -278,10 +278,10 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasContactsPerm) return com.example.viewmodel.ContactMatchOutcome()
 
-        val candidates = mutableListOf<com.example.viewmodel.ContactEntryCandidate>()
-        var cursor: Cursor? = null
+        val merged = linkedMapOf<String, com.example.viewmodel.ContactEntryCandidate>()
+        var phoneCursor: Cursor? = null
         try {
-            cursor = context.contentResolver.query(
+            phoneCursor = context.contentResolver.query(
                 android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 arrayOf(
                     android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
@@ -291,19 +291,51 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 null,
                 null
             )
-            while (cursor != null && cursor.moveToNext()) {
-                val n = cursor.getString(0)?.trim().orEmpty()
-                val num = cursor.getString(1)?.trim().orEmpty()
+            while (phoneCursor != null && phoneCursor.moveToNext()) {
+                val n = phoneCursor.getString(0)?.trim().orEmpty()
+                val num = phoneCursor.getString(1)?.trim().orEmpty()
                 if (n.isNotBlank() && num.isNotBlank()) {
-                    candidates.add(com.example.viewmodel.ContactEntryCandidate(n, num))
+                    val key = n.lowercase()
+                    val existing = merged[key]
+                    merged[key] = existing?.copy(phoneNumber = existing.phoneNumber.ifBlank { num })
+                        ?: com.example.viewmodel.ContactEntryCandidate(displayName = n, phoneNumber = num)
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Contact search failed", e)
+            Log.w(TAG, "Phone contact search failed", e)
         } finally {
-            cursor?.close()
+            phoneCursor?.close()
         }
-        return com.example.viewmodel.JarvisContactMatcher.resolveBestContact(cleanName, candidates, recentNames)
+
+        var emailCursor: Cursor? = null
+        try {
+            emailCursor = context.contentResolver.query(
+                android.provider.ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+                arrayOf(
+                    android.provider.ContactsContract.CommonDataKinds.Email.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Email.ADDRESS
+                ),
+                null,
+                null,
+                null
+            )
+            while (emailCursor != null && emailCursor.moveToNext()) {
+                val n = emailCursor.getString(0)?.trim().orEmpty()
+                val email = emailCursor.getString(1)?.trim().orEmpty()
+                if (n.isNotBlank() && email.isNotBlank()) {
+                    val key = n.lowercase()
+                    val existing = merged[key]
+                    merged[key] = existing?.copy(emailAddress = existing.emailAddress.ifBlank { email })
+                        ?: com.example.viewmodel.ContactEntryCandidate(displayName = n, emailAddress = email)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Email contact search failed", e)
+        } finally {
+            emailCursor?.close()
+        }
+
+        return com.example.viewmodel.JarvisContactMatcher.resolveBestContact(cleanName, merged.values.toList(), recentNames)
     }
 
     fun findContactNumber(
@@ -312,7 +344,70 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
     ): Pair<String, String>? {
         val outcome = findContactOutcome(contactQuery, recentNames)
         val pick = outcome.exactMatch ?: outcome.ambiguousCandidate
-        return pick?.let { it.displayName to it.phoneNumber }
+        return pick?.takeIf { it.phoneNumber.isNotBlank() }?.let { it.displayName to it.phoneNumber }
+    }
+
+    fun lookupContactDirectorySummary(query: String): String {
+        val clean = query.trim()
+        val outcome = findContactOutcome(clean)
+        val captured = JarvisNotificationListenerService.searchCaptured(clean, limit = 3)
+        val hasCallLog = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
+        val recentCalls = mutableListOf<String>()
+        if (hasCallLog) {
+            var c: Cursor? = null
+            try {
+                c = context.contentResolver.query(
+                    CallLog.Calls.CONTENT_URI,
+                    arrayOf(CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER, CallLog.Calls.TYPE),
+                    null,
+                    null,
+                    "${CallLog.Calls.DATE} DESC"
+                )
+                while (c != null && c.moveToNext() && recentCalls.size < 3) {
+                    val name = c.getString(0).orEmpty()
+                    val num = c.getString(1).orEmpty()
+                    if (name.contains(clean, true) || num.contains(clean, true)) {
+                        val typeStr = when (c.getInt(2)) {
+                            CallLog.Calls.MISSED_TYPE -> "Missed"
+                            CallLog.Calls.OUTGOING_TYPE -> "Outgoing"
+                            else -> "Incoming"
+                        }
+                        recentCalls.add("$typeStr call with ${name.ifBlank { num }} ($num)")
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                c?.close()
+            }
+        }
+
+        if (outcome.matchedName == null && captured.isEmpty() && recentCalls.isEmpty()) {
+            return "No contact, call log, or recent message match found for \"$clean\"."
+        }
+        return buildString {
+            if (outcome.isAmbiguous && outcome.topCandidates.size > 1) {
+                appendLine("Multiple contacts matched \"$clean\":")
+                outcome.topCandidates.forEachIndexed { idx, candidate ->
+                    val details = listOfNotNull(
+                        candidate.phoneNumber.takeIf { it.isNotBlank() },
+                        candidate.emailAddress.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ").ifBlank { "No phone/email stored" }
+                    appendLine("${idx + 1}. ${candidate.displayName} ($details)")
+                }
+            } else if (outcome.matchedName != null) {
+                val candidate = outcome.exactMatch ?: outcome.ambiguousCandidate
+                appendLine("Contact: ${candidate?.displayName}")
+                if (!candidate?.phoneNumber.isNullOrBlank()) appendLine("Phone: ${candidate?.phoneNumber}")
+                if (!candidate?.emailAddress.isNullOrBlank()) appendLine("Email: ${candidate?.emailAddress}")
+            }
+            if (recentCalls.isNotEmpty()) {
+                appendLine("Call history: ${recentCalls.joinToString("; ")}")
+            }
+            if (captured.isNotEmpty()) {
+                appendLine("Recent messages:")
+                captured.forEach { appendLine("- [${it.appName}] ${it.senderOrTitle}: ${it.body.take(80)}") }
+            }
+        }.trim()
     }
 
     fun openExternalApp(appName: String): String {
@@ -345,6 +440,8 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     launchByPackage("com.android.vending", "Google Play Store")
                 lower.contains("gmail") || lower == "email" || lower == "mail" ->
                     launchByPackage("com.google.android.gm", "Gmail")
+                lower.contains("messenger") ->
+                    launchByPackage("com.facebook.orca", "Messenger")
                 lower.contains("message") || lower == "sms" ->
                     launchCategoryApp(Intent.CATEGORY_APP_MESSAGING, "Messages")
                         ?: launchInstalledAppByLabel("Messages")
@@ -1258,6 +1355,54 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         }
     }
 
+    fun sendMessengerMessage(recipient: String, messageText: String): String {
+        val shareIntent = com.example.intelligence.CommunicationIntelligenceEngine.createMessengerShareIntent(messageText)
+        return try {
+            if (shareIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(shareIntent)
+                "Opened Messenger with your draft for ${recipient.ifBlank { "your contact" }} ready to select and send."
+            } else {
+                val launch = context.packageManager.getLaunchIntentForPackage("com.facebook.orca")
+                if (launch != null && startLaunchIntentSafely(launch)) {
+                    "Opened Messenger for ${recipient.ifBlank { "your conversation" }}."
+                } else {
+                    "Messenger (com.facebook.orca) is not installed on this device."
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Messenger dispatch failed", e)
+            "Could not launch Messenger: ${e.localizedMessage ?: "unavailable"}."
+        }
+    }
+
+    fun openEmailDraft(recipientEmail: String, subject: String, body: String): String {
+        val draft = com.example.intelligence.EmailDraftSpec(
+            recipientEmail = recipientEmail,
+            subject = subject,
+            body = body
+        )
+        val intent = com.example.intelligence.CommunicationIntelligenceEngine.createMailtoIntent(draft)
+        return if (startLaunchIntentSafely(intent)) {
+            "Opened your email composer for ${recipientEmail.ifBlank { "your recipient" }} with the draft ready for final send."
+        } else {
+            "No email app (such as Gmail or Outlook) handled mailto on this device."
+        }
+    }
+
+    fun openSmsDraft(recipientOrNumber: String, body: String): String {
+        val contact = if (recipientOrNumber.any { it.isLetter() }) {
+            findContactNumber(recipientOrNumber)?.second ?: recipientOrNumber
+        } else {
+            recipientOrNumber
+        }
+        val intent = com.example.intelligence.CommunicationIntelligenceEngine.createSmsDraftIntent(contact, body)
+        return if (startLaunchIntentSafely(intent)) {
+            "Opened Messages draft for $recipientOrNumber."
+        } else {
+            "Could not open an SMS composer on this device."
+        }
+    }
+
     fun tapScreenElement(label: String): String {
         val acc = JarvisAccessibilityService.activeInstance
             ?: return openSettingsIntent(
@@ -1832,6 +1977,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             "vlc" -> "org.videolan.vlc"
             "chrome", "browser" -> "com.android.chrome"
             "gmail", "email", "mail" -> "com.google.android.gm"
+            "messenger" -> "com.facebook.orca"
             "telegram" -> "org.telegram.messenger"
             "instagram" -> "com.instagram.android"
             "facebook" -> "com.facebook.katana"
@@ -2128,6 +2274,391 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             failureReason = if (ok) null else "No browser Activity resolved URL.",
             rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.ACTIVITY_NOT_FOUND
         )
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun inspectBluetoothDevicesDetailed(): List<BluetoothDeviceInfo> {
+        val adapter = bluetoothAdapter ?: return emptyList()
+        if (!hasBtConnectPermission()) return emptyList()
+        val paired = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+        val audioConnected = isBluetoothAudioConnected()
+        return paired.map { dev ->
+            val name = runCatching { dev.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Paired Bluetooth Device"
+            val address = runCatching { dev.address }.getOrDefault("")
+            val majorClass = runCatching { dev.bluetoothClass?.majorDeviceClass }.getOrNull()
+            val classLabel = classifyBluetoothMajorClass(majorClass)
+            val battery = runCatching {
+                val m = dev.javaClass.getMethod("getBatteryLevel")
+                (m.invoke(dev) as? Int)?.takeIf { it in 0..100 }
+            }.getOrNull()
+            val connectedFlag = runCatching {
+                val m = dev.javaClass.getMethod("isConnected")
+                m.invoke(dev) as? Boolean
+            }.getOrNull() ?: (audioConnected && classLabel.contains("Audio", ignoreCase = true))
+            val bondLabel = bondStateLabel(runCatching { dev.bondState }.getOrDefault(BluetoothDevice.BOND_BONDED))
+
+            BluetoothDeviceInfo(
+                name = name,
+                type = "Paired • $classLabel",
+                signalStrength = if (connectedFlag) "Connected" else "Paired",
+                address = address,
+                bondStateLabel = bondLabel,
+                deviceClassLabel = classLabel,
+                isConnected = connectedFlag,
+                batteryPercent = battery
+            )
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun pairBluetoothDeviceVerified(nameOrAddress: String): ActionExecutionResult {
+        val adapter = bluetoothAdapter ?: return ActionExecutionResult(
+            success = false,
+            toolName = "BLUETOOTH_PAIR",
+            target = nameOrAddress,
+            methodUsed = "bluetooth_adapter",
+            userMessage = "No Bluetooth hardware adapter found on this device.",
+            failureReason = "BluetoothAdapter.getDefaultAdapter() returned null.",
+            rootCause = FailureRootCause.UNAVAILABLE_HARDWARE
+        )
+        if (!hasBtConnectPermission()) {
+            return ActionExecutionResult(
+                success = false,
+                toolName = "BLUETOOTH_PAIR",
+                target = nameOrAddress,
+                methodUsed = "bluetooth_connect_permission",
+                userMessage = "Bluetooth permission (BLUETOOTH_CONNECT) is required before pairing devices.",
+                failureReason = "Missing BLUETOOTH_CONNECT runtime permission.",
+                rootCause = FailureRootCause.PERMISSION_DENIED
+            )
+        }
+        if (!adapter.isEnabled) {
+            openSystemConnectivitySettings("bluetooth")
+            return ActionExecutionResult(
+                success = false,
+                toolName = "BLUETOOTH_PAIR",
+                target = nameOrAddress,
+                methodUsed = "bluetooth_settings_redirect",
+                userMessage = "Bluetooth is OFF. Enable Bluetooth first — I opened Bluetooth Settings for you.",
+                failureReason = "BluetoothAdapter is disabled.",
+                rootCause = FailureRootCause.UNAVAILABLE_HARDWARE
+            )
+        }
+
+        val cleanTarget = nameOrAddress.trim()
+        val matchedBonded = adapter.bondedDevices.orEmpty().firstOrNull {
+            it.address.equals(cleanTarget, ignoreCase = true) ||
+                it.name.orEmpty().contains(cleanTarget, ignoreCase = true)
+        }
+        if (matchedBonded != null) {
+            return ActionExecutionResult(
+                success = true,
+                toolName = "BLUETOOTH_PAIR",
+                target = matchedBonded.name ?: cleanTarget,
+                methodUsed = "already_bonded",
+                userMessage = "\"${matchedBonded.name ?: cleanTarget}\" is already paired (${matchedBonded.address})."
+            )
+        }
+
+        val isMac = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$").matches(cleanTarget)
+        if (isMac) {
+            val remote = runCatching { adapter.getRemoteDevice(cleanTarget.uppercase(java.util.Locale.ROOT)) }.getOrNull()
+            if (remote != null) {
+                val bondStarted = runCatching { remote.createBond() }.getOrDefault(false)
+                if (bondStarted) {
+                    return ActionExecutionResult(
+                        success = true,
+                        toolName = "BLUETOOTH_PAIR",
+                        target = cleanTarget,
+                        methodUsed = "remote_device_create_bond",
+                        userMessage = "Pairing initiated for $cleanTarget — confirm the Android system pairing prompt on screen."
+                    )
+                }
+            }
+        }
+
+        openSystemConnectivitySettings("bluetooth")
+        return ActionExecutionResult(
+            success = true,
+            toolName = "BLUETOOTH_PAIR",
+            target = cleanTarget.ifBlank { "Bluetooth Device" },
+            methodUsed = "android_bluetooth_settings_pairing",
+            userMessage = "Opened Android Bluetooth Settings to pair \"${cleanTarget.ifBlank { "new device" }}\" (Android requires system-level user confirmation to bond unseen Bluetooth addresses)."
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun connectBluetoothAudioVerified(nameOrAddress: String): ActionExecutionResult {
+        val adapter = bluetoothAdapter ?: return ActionExecutionResult(
+            success = false,
+            toolName = "BLUETOOTH_CONNECT",
+            target = nameOrAddress,
+            methodUsed = "bluetooth_adapter",
+            userMessage = "Bluetooth hardware unavailable on this device.",
+            rootCause = FailureRootCause.UNAVAILABLE_HARDWARE
+        )
+        if (!hasBtConnectPermission()) {
+            return ActionExecutionResult(
+                success = false,
+                toolName = "BLUETOOTH_CONNECT",
+                target = nameOrAddress,
+                methodUsed = "bluetooth_connect_permission",
+                userMessage = "Grant Bluetooth Connect permission first so I can inspect and connect paired audio devices.",
+                rootCause = FailureRootCause.PERMISSION_DENIED
+            )
+        }
+        if (!adapter.isEnabled) {
+            openSystemConnectivitySettings("bluetooth")
+            return ActionExecutionResult(
+                success = false,
+                toolName = "BLUETOOTH_CONNECT",
+                target = nameOrAddress,
+                methodUsed = "bluetooth_disabled",
+                userMessage = "Bluetooth is OFF. Enable Bluetooth in Settings first.",
+                rootCause = FailureRootCause.UNAVAILABLE_HARDWARE
+            )
+        }
+        val clean = nameOrAddress.trim()
+        val dev = adapter.bondedDevices.orEmpty().firstOrNull {
+            clean.isNotBlank() && (it.address.equals(clean, true) || it.name.orEmpty().contains(clean, true))
+        } ?: adapter.bondedDevices.orEmpty().firstOrNull()
+            ?: run {
+                openSystemConnectivitySettings("bluetooth")
+                return ActionExecutionResult(
+                    success = false,
+                    toolName = "BLUETOOTH_CONNECT",
+                    target = clean,
+                    methodUsed = "no_bonded_devices",
+                    userMessage = "No paired Bluetooth device found matching \"$clean\". Opened Bluetooth Settings so you can pair it first.",
+                    rootCause = FailureRootCause.NOT_INSTALLED
+                )
+            }
+
+        var proxyInvoked = false
+        val listener = object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                runCatching {
+                    val m = proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
+                    m.invoke(proxy, dev)
+                    proxyInvoked = true
+                }
+                adapter.closeProfileProxy(profile, proxy)
+            }
+            override fun onServiceDisconnected(profile: Int) {}
+        }
+        val profileOk = runCatching {
+            adapter.getProfileProxy(context, listener, BluetoothProfile.A2DP) ||
+                adapter.getProfileProxy(context, listener, BluetoothProfile.HEADSET)
+        }.getOrDefault(false)
+
+        if (!profileOk && !proxyInvoked) {
+            openSystemConnectivitySettings("bluetooth")
+        }
+        val label = dev.name ?: dev.address
+        return ActionExecutionResult(
+            success = true,
+            toolName = "BLUETOOTH_CONNECT",
+            target = label,
+            methodUsed = if (profileOk) "bluetooth_a2dp_profile_proxy" else "bluetooth_settings_fallback",
+            userMessage = if (profileOk) {
+                "Sent audio connect signal to \"$label\". Note: modern Android restricts unprivileged profile switching if another device holds audio focus, so confirm connection in Quick Settings if needed."
+            } else {
+                "Opened Bluetooth Settings to finish connecting \"$label\" (Android restricted direct hidden profile connect)."
+            }
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun disconnectBluetoothAudioVerified(nameOrAddress: String): ActionExecutionResult {
+        val adapter = bluetoothAdapter ?: return ActionExecutionResult(
+            success = false,
+            toolName = "BLUETOOTH_DISCONNECT",
+            target = nameOrAddress,
+            methodUsed = "bluetooth_adapter",
+            userMessage = "Bluetooth hardware unavailable on this device.",
+            rootCause = FailureRootCause.UNAVAILABLE_HARDWARE
+        )
+        if (!hasBtConnectPermission()) {
+            return ActionExecutionResult(
+                success = false,
+                toolName = "BLUETOOTH_DISCONNECT",
+                target = nameOrAddress,
+                methodUsed = "bluetooth_connect_permission",
+                userMessage = "Bluetooth permission required to manage connected devices.",
+                rootCause = FailureRootCause.PERMISSION_DENIED
+            )
+        }
+        val clean = nameOrAddress.trim()
+        val dev = adapter.bondedDevices.orEmpty().firstOrNull {
+            clean.isNotBlank() && (it.address.equals(clean, true) || it.name.orEmpty().contains(clean, true))
+        } ?: adapter.bondedDevices.orEmpty().firstOrNull()
+
+        if (dev != null) {
+            val listener = object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    runCatching {
+                        val m = proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java)
+                        m.invoke(proxy, dev)
+                    }
+                    adapter.closeProfileProxy(profile, proxy)
+                }
+                override fun onServiceDisconnected(profile: Int) {}
+            }
+            runCatching {
+                adapter.getProfileProxy(context, listener, BluetoothProfile.A2DP)
+                adapter.getProfileProxy(context, listener, BluetoothProfile.HEADSET)
+            }
+            return ActionExecutionResult(
+                success = true,
+                toolName = "BLUETOOTH_DISCONNECT",
+                target = dev.name ?: dev.address,
+                methodUsed = "bluetooth_profile_disconnect",
+                userMessage = "Sent disconnect request for \"${dev.name ?: dev.address}\". If Android holds the system audio route, use Bluetooth Settings."
+            )
+        }
+        openSystemConnectivitySettings("bluetooth")
+        return ActionExecutionResult(
+            success = false,
+            toolName = "BLUETOOTH_DISCONNECT",
+            target = clean,
+            methodUsed = "bluetooth_settings_fallback",
+            userMessage = "No matching paired device found for \"$clean\"; opened Bluetooth Settings.",
+            rootCause = FailureRootCause.NOT_INSTALLED
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun diagnoseBluetoothStatus(): String {
+        val adapter = bluetoothAdapter ?: return "Bluetooth Diagnostics: No Bluetooth radio present on this hardware."
+        val enabled = runCatching { adapter.isEnabled }.getOrDefault(false)
+        val hasConnect = hasBtConnectPermission()
+        val hasScan = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
+        val pairedCount = if (hasConnect) runCatching { adapter.bondedDevices?.size ?: 0 }.getOrDefault(0) else 0
+        val audioConnected = isBluetoothAudioConnected()
+
+        return buildString {
+            append("**Universal Device Connectivity & Bluetooth Diagnostics**\n")
+            append("• Adapter State: ${if (enabled) "ON" else "OFF"}\n")
+            append("• Permissions: Connect=${if (hasConnect) "GRANTED" else "DENIED"} | Scan=${if (hasScan) "GRANTED" else "DENIED"}\n")
+            append("• Paired Devices: $pairedCount | Audio Route Active: ${if (audioConnected) "YES (A2DP/Headset)" else "No active BT audio"}\n")
+            val tips = buildList {
+                if (!enabled) add("Turn Bluetooth ON first.")
+                if (!hasConnect || !hasScan) add("Grant Nearby Devices / Bluetooth permissions in App Settings.")
+                if (enabled && hasConnect && pairedCount == 0) add("Put headset/PC/speaker into pairing mode and tap Pair.")
+                if (enabled && pairedCount > 0 && !audioConnected) add("If audio doesn't play on earbuds, tap Connect or switch Media Output in Android Quick Settings.")
+            }
+            if (tips.isNotEmpty()) {
+                append("• Troubleshooting: ${tips.joinToString(" ")}")
+            } else {
+                append("• Status: Bluetooth stack healthy & ready for audio/file transfer.")
+            }
+        }
+    }
+
+    override fun shareFilesViaBluetoothOrNearbyVerified(
+        filePaths: List<String>,
+        channel: String
+    ): ActionExecutionResult {
+        val existingFiles = filePaths.map { File(it) }.filter { it.exists() && it.isFile }
+        if (existingFiles.isEmpty()) {
+            return ActionExecutionResult(
+                success = false,
+                toolName = "FILE_SHARE",
+                target = channel,
+                methodUsed = "file_exists_check",
+                userMessage = "Selected file(s) no longer exist on device storage.",
+                rootCause = FailureRootCause.NOT_INSTALLED
+            )
+        }
+
+        val targetPkg = when {
+            channel.contains("xender", true) -> "cn.xender"
+            channel.contains("whatsapp", true) -> "com.whatsapp"
+            channel.contains("bluetooth", true) -> "com.android.bluetooth"
+            else -> null
+        }
+
+        return try {
+            val uris = ArrayList<Uri>(existingFiles.map { file ->
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            })
+            val intent = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                }
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "*/*"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                }
+            }.apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (!targetPkg.isNullOrBlank()) setPackage(targetPkg)
+            }
+
+            if (!targetPkg.isNullOrBlank() && intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                ActionExecutionResult(
+                    success = true,
+                    toolName = "FILE_SHARE",
+                    target = "$targetPkg (${existingFiles.size} file(s))",
+                    methodUsed = "direct_package_fileprovider",
+                    userMessage = "Opened $channel transfer with ${existingFiles.size} file(s) attached via FileProvider."
+                )
+            } else {
+                val chooser = Intent.createChooser(
+                    intent.apply { setPackage(null) },
+                    "Send ${existingFiles.size} file(s) via Bluetooth / Nearby / Share"
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+                ActionExecutionResult(
+                    success = true,
+                    toolName = "FILE_SHARE",
+                    target = "${existingFiles.size} file(s)",
+                    methodUsed = "android_share_chooser_fallback",
+                    userMessage = "Opened Android Share Sheet for ${existingFiles.size} file(s) — pick Bluetooth, Quick Share, Xender, or any installed app."
+                )
+            }
+        } catch (e: Exception) {
+            ActionExecutionResult(
+                success = false,
+                toolName = "FILE_SHARE",
+                target = channel,
+                methodUsed = "fileprovider_share",
+                userMessage = "Could not launch file share intent: ${e.localizedMessage ?: "error"}.",
+                failureReason = e.localizedMessage,
+                rootCause = FailureRootCause.ACTIVITY_NOT_FOUND
+            )
+        }
+    }
+
+    private fun hasBtConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else true
+    }
+
+    private fun classifyBluetoothMajorClass(major: Int?): String = when (major) {
+        android.bluetooth.BluetoothClass.Device.Major.AUDIO_VIDEO -> "Audio / Headphones / Speaker"
+        android.bluetooth.BluetoothClass.Device.Major.COMPUTER -> "Computer / Laptop"
+        android.bluetooth.BluetoothClass.Device.Major.PHONE -> "Phone"
+        android.bluetooth.BluetoothClass.Device.Major.WEARABLE -> "Wearable / Watch"
+        android.bluetooth.BluetoothClass.Device.Major.PERIPHERAL -> "Keyboard / Mouse / Input"
+        android.bluetooth.BluetoothClass.Device.Major.HEALTH -> "Health Sensor"
+        else -> "Bluetooth Device"
+    }
+
+    private fun bondStateLabel(bondState: Int): String = when (bondState) {
+        BluetoothDevice.BOND_BONDED -> "Paired"
+        BluetoothDevice.BOND_BONDING -> "Pairing..."
+        else -> "Unpaired"
     }
 
     private fun resolveAppLabel(packageName: String): String {
