@@ -499,3 +499,121 @@ object SharedIntelligenceCore {
             SharedConversationTurn(isUser = it.isFromUser, text = it.text.trim())
         }
 }
+
+enum class EmojiEmotion(val label: String, val typicalVibe: String) {
+    LAUGHTER_JOY("Laughter & Joy", "laugh heartily, tease playfully, share jokes, and match vibrant conversational energy"),
+    DYING_OF_LAUGHTER("Hysterical Laughter / Dying of Laughter", "huge laughs, mutual disbelief, hilarious commiseration, teasingly playful banter"),
+    SAD_CRYING("Sadness / Crying / Overwhelmed", "gentle comforting empathy, warm loyal support, understanding, and reassurance"),
+    SHOCKED_MIND_BLOWN("Shocked / Mind Blown", "energetic disbelief, awe, high intrigue, shared excitement, and lively curiosity"),
+    IMPRESSED_HYPE("Hyped / Impressed / Fire", "enthusiastic hype, celebrating wins, saluting progress, and boosting momentum"),
+    LOVE_APPRECIATION("Love & Warm Appreciation", "warm loyal friendship, affection, gratitude, and camaraderie"),
+    RESPECT_CAMARADERIE("Respect & Solid Camaraderie", "solid loyalty, fist bump, 'Got your back always', dependable wingman vibe"),
+    THINKING_CURIOUS("Curious & Contemplative", "intellectual engagement, exploring the idea together, exploring curious angles"),
+    FRUSTRATED_EXHAUSTED("Frustrated / Exhausted / Facepalm", "sympathetic listening, friendly relief humor, de-escalation, and understanding")
+}
+
+data class EmojiAnalysisResult(
+    val hasEmojis: Boolean,
+    val detectedEmojis: List<String>,
+    val isEmojiOnly: Boolean,
+    val dominantEmotion: EmojiEmotion?,
+    val emotionDescription: String,
+    val suggestedReplyVibe: String
+)
+
+object EmojiUnderstandingEngine {
+    private val LAUGHTER_EMOJIS = setOf("😂", "🤣", "😹", "😆", "😃", "😄", "😁", "😅")
+    private val DYING_LAUGHTER_EMOJIS = setOf("💀", "☠️")
+    private val SAD_CRYING_EMOJIS = setOf("😭", "😢", "🥺", "😔", "💔", "😞", "😩", "😿", "😥", "😰")
+    private val SHOCKED_EMOJIS = setOf("🤯", "😱", "😲", "😳", "🫢", "😶", "😮", "🙀", "😯")
+    private val HYPE_IMPRESSED_EMOJIS = setOf("🔥", "👏", "🙌", "💯", "🚀", "🐐", "🏆", "✨", "🦾", "⚡", "💪", "🌟")
+    private val LOVE_EMOJIS = setOf("❤️", "💙", "🥰", "🫶", "🫂", "😍", "😘", "💖", "💕", "💚", "💛", "💜", "🤍")
+    private val RESPECT_EMOJIS = setOf("😎", "🫡", "🤝", "🤙", "👍", "👊", "✌️", "🤜", "🤛")
+    private val THINKING_EMOJIS = setOf("🤔", "🧐", "🤨", "💡", "❓")
+    private val FRUSTRATION_EMOJIS = setOf("🤦‍♂️", "🤦‍♀️", "🤦", "😤", "🥱", "🫠", "😮‍💨", "🙄", "😣", "😫", "😒")
+    private val EMOJI_REGEX = Regex("[\\p{So}\\p{Sk}\\x{1F300}-\\x{1F64F}\\x{1F680}-\\x{1F6FF}\\x{2600}-\\x{26FF}\\x{2700}-\\x{27BF}\\x{1F900}-\\x{1F9FF}\\x{1FA70}-\\x{1FAFF}]+")
+
+    fun analyzeEmojis(input: String): EmojiAnalysisResult {
+        val trimmed = input.trim()
+        if (trimmed.isBlank()) {
+            return EmojiAnalysisResult(false, emptyList(), false, null, "Neutral text", "Warm natural tone")
+        }
+        val detected = mutableListOf<String>()
+        val matches = EMOJI_REGEX.findAll(trimmed)
+        for (m in matches) {
+            val emojiStr = m.value
+            var i = 0
+            while (i < emojiStr.length) {
+                val cp = emojiStr.codePointAt(i)
+                val charCount = Character.charCount(cp)
+                detected.add(emojiStr.substring(i, i + charCount))
+                i += charCount
+            }
+        }
+        if (detected.isEmpty()) {
+            val lower = trimmed.lowercase(Locale.ROOT)
+            val textEmotion = when {
+                lower.contains("lmao") || lower.contains("rofl") || lower.contains("hahaha") -> EmojiEmotion.DYING_OF_LAUGHTER
+                lower.contains("lol") || lower.contains("haha") -> EmojiEmotion.LAUGHTER_JOY
+                lower.contains("crying rn") || lower.contains("im crying") -> EmojiEmotion.SAD_CRYING
+                else -> null
+            }
+            return EmojiAnalysisResult(false, emptyList(), false, textEmotion, textEmotion?.label ?: "Standard", "Warm tone")
+        }
+        val textWithoutEmojis = trimmed.replace(EMOJI_REGEX, "").replace(Regex("[\\s,!?:.]+"), "").trim()
+        val isEmojiOnly = textWithoutEmojis.isEmpty()
+
+        var laughterScore = 0
+        var dyingScore = 0
+        var sadScore = 0
+        var shockedScore = 0
+        var hypeScore = 0
+        var loveScore = 0
+        var respectScore = 0
+        var thinkingScore = 0
+        var frustrationScore = 0
+
+        for (e in detected) {
+            when {
+                e in LAUGHTER_EMOJIS -> laughterScore++
+                e in DYING_LAUGHTER_EMOJIS -> dyingScore++
+                e in SAD_CRYING_EMOJIS -> sadScore++
+                e in SHOCKED_EMOJIS -> shockedScore++
+                e in HYPE_IMPRESSED_EMOJIS -> hypeScore++
+                e in LOVE_EMOJIS -> loveScore++
+                e in RESPECT_EMOJIS -> respectScore++
+                e in THINKING_EMOJIS -> thinkingScore++
+                e in FRUSTRATION_EMOJIS -> frustrationScore++
+            }
+        }
+        val isCryingLaughingCombo = (sadScore > 0 && laughterScore > 0) || (sadScore > 0 && dyingScore > 0)
+        val dominant: EmojiEmotion? = when {
+            isCryingLaughingCombo || dyingScore > 0 -> EmojiEmotion.DYING_OF_LAUGHTER
+            laughterScore >= 1 -> EmojiEmotion.LAUGHTER_JOY
+            sadScore >= 1 -> EmojiEmotion.SAD_CRYING
+            shockedScore >= 1 -> EmojiEmotion.SHOCKED_MIND_BLOWN
+            hypeScore >= 1 -> EmojiEmotion.IMPRESSED_HYPE
+            loveScore >= 1 -> EmojiEmotion.LOVE_APPRECIATION
+            respectScore >= 1 -> EmojiEmotion.RESPECT_CAMARADERIE
+            thinkingScore >= 1 -> EmojiEmotion.THINKING_CURIOUS
+            frustrationScore >= 1 -> EmojiEmotion.FRUSTRATED_EXHAUSTED
+            else -> EmojiEmotion.LAUGHTER_JOY
+        }
+        return EmojiAnalysisResult(true, detected, isEmojiOnly, dominant, dominant?.label ?: "Expressive emojis", dominant?.typicalVibe ?: "Match warmth")
+    }
+
+    fun generateFriendEmojiReaction(emotion: EmojiEmotion?, preferredAddress: String = "Sir"): String {
+        return when (emotion) {
+            EmojiEmotion.LAUGHTER_JOY -> "😂 Bro that took me out too! What are we laughing at, $preferredAddress? Gist me! 🤣"
+            EmojiEmotion.DYING_OF_LAUGHTER -> "💀🤣🤣 Nah that is absolutely wild! You can't just leave me in suspense like that, what happened?! 😭"
+            EmojiEmotion.SAD_CRYING -> "🥺 Aww no, what happened $preferredAddress? Talk to me! Whatever is stressing you, I've got your back 🙌💙"
+            EmojiEmotion.SHOCKED_MIND_BLOWN -> "🤯 Mind completely blown! I know, right?! What on earth just went down? 😱"
+            EmojiEmotion.IMPRESSED_HYPE -> "🔥🔥 Yes sir! Absolute heat! Look at you leveling up! Keep that energy going 🚀👏"
+            EmojiEmotion.LOVE_APPRECIATION -> "🫶 Much love always, $preferredAddress! You know I'm always in your corner no matter what 💙✨"
+            EmojiEmotion.RESPECT_CAMARADERIE -> "🫡 Always locked in, $preferredAddress. You say the word and we handle it cleanly 🤝😎"
+            EmojiEmotion.THINKING_CURIOUS -> "🤔 I see those gears turning! What masterplan or big idea are we cooking up now? Lay it on me! 💡"
+            EmojiEmotion.FRUSTRATED_EXHAUSTED -> "😮‍💨 Deep breath, $preferredAddress. Some things really test your patience! Vent to me, I'm listening 🫠🤝"
+            else -> "😂 What's the latest gist, $preferredAddress? I'm all ears! 🙌"
+        }
+    }
+}

@@ -50,10 +50,224 @@ data class CentralBrainReply(
     val turnSuccess: Boolean = true
 )
 
+data class BrainstormIdeaResult(
+    val topic: String,
+    val domain: String,
+    val verifiedGrounds: List<KnowledgeEntry>,
+    val hypotheses: List<String>,
+    val criticalConsiderations: List<String>,
+    val knowledgeGaps: List<String>,
+    val nextVerificationSteps: List<String>
+) {
+    fun formatMarkdown(preferredAddress: String = "Sir"): String = buildString {
+        append("**Ideas & Knowledge Synthesis ($domain): $topic**\n\n")
+        if (verifiedGrounds.isNotEmpty()) {
+            append("**1. Verified Grounding (${verifiedGrounds.size} stored source(s))**\n")
+            verifiedGrounds.take(4).forEach { entry ->
+                val src = entry.citations.firstOrNull()?.sourceTitle ?: "Working Note"
+                append("• [Verified] ${entry.claimText.take(180)} (Source: $src)\n")
+            }
+            append("\n")
+        }
+        append("**2. Candidate Ideas & Hypotheses**\n")
+        hypotheses.forEachIndexed { idx, h ->
+            append("${idx + 1}. [Hypothesis] $h\n")
+        }
+        append("\n**3. Critical Perspectives & Trade-offs**\n")
+        criticalConsiderations.forEach { append("• $it\n") }
+        append("\n**4. Uncertainties & Knowledge Gaps**\n")
+        knowledgeGaps.forEach { append("• [Open Question] $it\n") }
+        append("\n**5. Practical Next Step ($preferredAddress)**\n")
+        nextVerificationSteps.forEach { append("• $it\n") }
+    }.trim()
+}
+
+data class CrossDomainConnection(
+    val topicA: String,
+    val topicB: String,
+    val sharedPrinciples: List<String>,
+    val contrasts: List<String>,
+    val combinedOpportunity: String
+)
+
+/**
+ * Ideas & Knowledge Intelligence Engine embedded directly in CentralJarvisBrain.
+ */
+class IdeasAndKnowledgeEngine(
+    private val context: Context,
+    private val researchEngine: ResearchAndKnowledgeEngine = ResearchAndKnowledgeEngine(context),
+    private val memoryManager: JarvisMemoryManager = JarvisMemoryManager.getInstance(context)
+) {
+    fun isIdeaOrKnowledgeSynthesisRequest(rawInput: String): Boolean {
+        val lower = SharedIntelligenceCore.stripWakePrefix(rawInput).lowercase(Locale.ROOT).trim()
+        if (lower.isBlank()) return false
+        return lower.startsWith("brainstorm ") ||
+            lower.startsWith("give me ideas") ||
+            lower.startsWith("generate ideas") ||
+            lower.contains("brainstorm ideas") ||
+            lower.contains("connect these ideas") ||
+            lower.contains("knowledge gap") ||
+            lower.contains("test this hypothesis") ||
+            lower.contains("critical analysis of ") ||
+            lower.contains("pros and cons of ") ||
+            lower.contains("what ideas do you have")
+    }
+
+    fun brainstormAndAnalyze(
+        rawQuery: String,
+        domainHint: String = "Multi-Domain Thinking",
+        recentTopics: List<String> = emptyList()
+    ): BrainstormIdeaResult {
+        val topic = extractCleanTopic(rawQuery)
+        val relatedKnowledge = researchEngine.searchKnowledge(topic).take(6)
+        val verifiedFacts = relatedKnowledge.filter { it.classification == EpistemicClassification.FACT }
+        val storedHypotheses = relatedKnowledge.filter { it.classification == EpistemicClassification.HYPOTHESIS }
+        val storedGaps = relatedKnowledge.filter { it.classification == EpistemicClassification.UNCERTAINTY }
+        val relatedMemories = memoryManager.retrieveRelevantMemories(topic, maxItems = 4)
+
+        val inferredDomain = when {
+            domainHint != "Multi-Domain Thinking" -> domainHint
+            relatedKnowledge.isNotEmpty() -> relatedKnowledge.first().domainSubject
+            Regex("\\b(code|app|api|android|python|kotlin|security|database)\\b", RegexOption.IGNORE_CASE).containsMatchIn(topic) -> "Software & Engineering"
+            Regex("\\b(thermo|fluid|stress|strain|circuit|math|physics|exam|course)\\b", RegexOption.IGNORE_CASE).containsMatchIn(topic) -> "Engineering & Science"
+            Regex("\\b(business|startup|product|budget|market|finance)\\b", RegexOption.IGNORE_CASE).containsMatchIn(topic) -> "Strategy & Ventures"
+            else -> "Ideas & Knowledge"
+        }
+
+        val hypotheses = mutableListOf<String>()
+        storedHypotheses.take(2).forEach { hypotheses.add(it.claimText.take(180)) }
+
+        hypotheses.add("Core Problem-First Approach: Define the smallest concrete failure or bottleneck in \"$topic\", then design one measurable test before scaling complexity.")
+        if (relatedMemories.isNotEmpty()) {
+            val memFocus = relatedMemories.first()
+            hypotheses.add("Personal Context Alignment: Connect \"$topic\" directly with your active focus (${memFocus.key}: ${memFocus.content.take(90)}) so effort stays compounding.")
+        }
+        if (recentTopics.isNotEmpty()) {
+            hypotheses.add("Cross-Pollination Angle: Combine mechanisms from \"${recentTopics.last().take(60)}\" with \"$topic\" to test unconventional efficiency gains.")
+        }
+        hypotheses.add("Minimal Prototype Path: Build an isolated, reversible test or checklist for \"$topic\" inside LAB/TEST before committing external resources.")
+
+        val criticalConsiderations = listOf(
+            "Verify key assumptions against primary evidence rather than intuition alone.",
+            "Identify single points of failure, hidden costs, and maintenance burden before committing.",
+            "Compare reversible fast experiments vs hard-to-reverse architectural bets."
+        )
+
+        val gaps = mutableListOf<String>()
+        storedGaps.take(3).forEach { gaps.add(it.claimText.take(180)) }
+        if (verifiedFacts.isEmpty()) {
+            gaps.add("No primary cited documents stored locally for \"$topic\" yet — attach a PDF, cite an official spec, or run verified online research.")
+        } else {
+            gaps.add("Check whether conditions in the stored sources still hold under your target constraints.")
+        }
+
+        val nextSteps = listOf(
+            "Pick one hypothesis above and state the clearest pass/fail check.",
+            "Ask me to save the chosen insight as a Working Hypothesis or Verified Note once tested."
+        )
+
+        researchEngine.ingestKnowledge(
+            domainSubject = inferredDomain,
+            topic = topic.take(90),
+            claimText = "Brainstorm session initiated on \"$topic\": ${hypotheses.first()}",
+            classification = EpistemicClassification.HYPOTHESIS,
+            citations = emptyList(),
+            tags = listOf("brainstorm", inferredDomain.lowercase(Locale.ROOT)),
+            confidencePercent = 55
+        )
+
+        return BrainstormIdeaResult(
+            topic = topic,
+            domain = inferredDomain,
+            verifiedGrounds = verifiedFacts,
+            hypotheses = hypotheses.distinct(),
+            criticalConsiderations = criticalConsiderations,
+            knowledgeGaps = gaps.distinct(),
+            nextVerificationSteps = nextSteps
+        )
+    }
+
+    fun connectCrossDomainConcepts(conceptA: String, conceptB: String): CrossDomainConnection {
+        val aMatches = researchEngine.searchKnowledge(conceptA)
+        val bMatches = researchEngine.searchKnowledge(conceptB)
+        val principles = mutableListOf(
+            "Boundary & Constraint Analysis: Both \"$conceptA\" and \"$conceptB\" behave predictably when inputs, conservation/state limits, and feedback loops are explicit.",
+            "Decomposition & Interface Clarity: Breaking each into measurable modules reveals where tools or models transfer cleanly."
+        )
+        if (aMatches.isNotEmpty() || bMatches.isNotEmpty()) {
+            principles.add("Vault Knowledge Overlap: ${aMatches.size} entry/entries for $conceptA and ${bMatches.size} entry/entries for $conceptB available for synthesis.")
+        }
+        val contrasts = listOf(
+            "Validation Standard: Check whether \"$conceptA\" requires deterministic math/code verification while \"$conceptB\" relies on empirical/statistical trade-offs.",
+            "Failure Mode: Distinguish silent logic drift from hard constraint violations."
+        )
+        val combined = "Synthesis Hypothesis: Apply structured evaluation from $conceptA to guide rapid iteration and verification in $conceptB."
+        return CrossDomainConnection(
+            topicA = conceptA.trim(),
+            topicB = conceptB.trim(),
+            sharedPrinciples = principles,
+            contrasts = contrasts,
+            combinedOpportunity = combined
+        )
+    }
+
+    fun recordDiscussionInsight(
+        domain: String,
+        topic: String,
+        insight: String,
+        citationTitle: String? = null,
+        citationUri: String? = null
+    ): KnowledgeEntry {
+        val citations = if (!citationTitle.isNullOrBlank()) {
+            listOf(
+                KnowledgeCitation(
+                    sourceTitle = citationTitle,
+                    sourceUriOrId = citationUri.orEmpty(),
+                    authority = SourceAuthorityTier.PRIMARY_DOCUMENT
+                )
+            )
+        } else {
+            emptyList()
+        }
+        val cls = if (citations.isNotEmpty()) EpistemicClassification.FACT else EpistemicClassification.HYPOTHESIS
+        return researchEngine.ingestKnowledge(
+            domainSubject = domain.ifBlank { "Knowledge Synthesis" },
+            topic = topic.ifBlank { "Discussion Insight" },
+            claimText = insight,
+            classification = cls,
+            citations = citations,
+            tags = listOf("central_brain", "discussion")
+        )
+    }
+
+    fun buildPromptKnowledgeAddendum(query: String, memories: List<JarvisMemoryItem>): String {
+        val matches = researchEngine.searchKnowledge(query).take(4)
+        if (matches.isEmpty() && memories.isEmpty()) return ""
+        return buildString {
+            if (matches.isNotEmpty()) {
+                append("[KNOWLEDGE & EPISTEMIC GROUNDING]\n")
+                matches.forEach { m ->
+                    val tag = m.classification.label.uppercase(Locale.ROOT)
+                    val src = m.citations.firstOrNull()?.sourceTitle?.let { " (Source: $it)" } ?: " (Uncited working note)"
+                    append("• [$tag] ${m.topic}: ${m.claimText.take(150)}$src\n")
+                }
+            }
+        }.trim()
+    }
+
+    private fun extractCleanTopic(raw: String): String {
+        return SharedIntelligenceCore.stripWakePrefix(raw)
+            .replace(
+                Regex("^(?:please\\s+)?(?:brainstorm(?:\\s+ideas)?|give\\s+me\\s+ideas|generate\\s+ideas|critical\\s+analysis|pros\\s+and\\s+cons|connect\\s+these\\s+ideas)\\s*(?:on|about|for|of)?\\s*", RegexOption.IGNORE_CASE),
+                ""
+            )
+            .trim()
+            .ifBlank { "General Innovation" }
+    }
+}
+
 /**
  * Unified Central Intelligence Brain of JARVIS.
- * Single source of truth coordinating memory, user preferred address, epistemic knowledge,
- * autonomous planning, and context across Main Chat, Study with J, Background Voice, and WorkManager.
  */
 class CentralJarvisBrain private constructor(val context: Context) {
 
@@ -66,9 +280,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
     @Volatile
     private var cachedPreferredAddress: String? = null
 
-    /**
-     * Resolves and prepares unified intelligence context across any surface.
-     */
     fun prepareUnifiedContext(
         surface: IntelligenceSurface,
         rawInput: String,
@@ -85,12 +296,9 @@ class CentralJarvisBrain private constructor(val context: Context) {
         focusLabel: String? = null,
         skipAutoCorrectionSave: Boolean = false
     ): UnifiedBrainContext {
-        // 1. Detect dynamic address correction in user text (e.g. "Call me Commander", "My name is Boss")
         detectAndCachePreferredAddress(rawInput)
-
         val resolvedAddress = getPreferredAddress()
 
-        // 2. Convert arbitrary session turns into unified SharedConversationTurns
         val typedTurns: List<SharedConversationTurn> = sessionTurns.mapNotNull { item ->
             when (item) {
                 is SharedConversationTurn -> item
@@ -102,7 +310,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
 
         val effectiveAttachedPdf = attachedPdf ?: pdfsOverride?.firstOrNull()
 
-        // 3. Shared turn analysis across surfaces
         val analysis = SharedIntelligenceCore.analyzeTurn(
             surface = surface,
             rawInput = rawInput,
@@ -117,7 +324,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             skipAutoCorrectionSave = skipAutoCorrectionSave
         )
 
-        // 4. Acoustic and tone adaptation
         val adaptation = AdaptiveInteractionEngine.evaluateInteractionContext(
             userText = rawInput,
             isFocusOrQuietActive = isFocusOrQuietActive,
@@ -125,7 +331,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             recentMessages = emptyList()
         )
 
-        // 5. Memory retrieval
         val memories = memoryManager.retrieveRelevantMemories(rawInput, maxItems = 6)
         val profile = UserProfileMemory(userName = resolvedAddress)
         val activeTasks = tasks ?: taskManager.getIncompleteTasks().map {
@@ -134,7 +339,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
         val timetable = timetableOverride ?: vaultRepository.getCachedTimetableSnapshot()
         val pdfs = pdfsOverride ?: vaultRepository.pdfs.value
 
-        // 6. Build combined knowledge and guidance prompt addendum
         val knowledgeAddendum = ideasEngine.buildPromptKnowledgeAddendum(rawInput, memories)
         val memoryPromptSummary = memoryManager.formatMemoriesForPrompt(memories)
 
@@ -164,9 +368,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
         )
     }
 
-    /**
-     * Executes local unified turn reasoning when offline or when instant deterministic handling applies.
-     */
     fun processLocalUnifiedTurn(
         ctx: UnifiedBrainContext,
         sessionTurns: List<Any> = emptyList(),
@@ -176,7 +377,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
     ): CentralBrainReply {
         val lower = ctx.rawInput.lowercase(Locale.ROOT).trim()
 
-        // 1. Explicit Memory Forget / Deletion
         if (lower.startsWith("forget ") || lower.startsWith("delete memory ") || lower.startsWith("remove memory ")) {
             val keyQuery = lower.removePrefix("forget ")
                 .removePrefix("delete memory ")
@@ -196,7 +396,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             )
         }
 
-        // 2. Structured Ideas & Knowledge Synthesis
         if (ideasEngine.isIdeaOrKnowledgeSynthesisRequest(ctx.rawInput) || lower.contains("brainstorm")) {
             val brainstorm = ideasEngine.brainstormAndAnalyze(
                 rawQuery = ctx.rawInput,
@@ -212,7 +411,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             )
         }
 
-        // 3. Cross-Domain Concept Synthesis
         val connectMatch = Regex("(?:connect|synthesize)\\s+(?:ideas?\\s+(?:from|between)\\s+)?(.+?)\\s+(?:and|with)\\s+(.+)", RegexOption.IGNORE_CASE).find(lower)
         if (connectMatch != null) {
             val conceptA = connectMatch.groupValues[1].trim()
@@ -234,7 +432,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             )
         }
 
-        // 4. Deterministic Math & Calculation
         val mathResult = JarvisMathEngine.evaluateQuery(ctx.rawInput)
         if (mathResult != null) {
             return CentralBrainReply(
@@ -245,7 +442,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             )
         }
 
-        // 5. System Status, Diagnostics & Telemetry
         if (ctx.analysis.intentKind == JarvisIntentKind.DIAGNOSTICS_OR_CAPABILITIES ||
             lower.contains("system status") || lower.contains("battery") || lower.contains("diagnostics")
         ) {
@@ -265,7 +461,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             )
         }
 
-        // 6. Emoji & Emotional Friend Gist Reaction
         val emojiAnalysis = EmojiUnderstandingEngine.analyzeEmojis(ctx.rawInput)
         if (emojiAnalysis.isEmojiOnly || (emojiAnalysis.hasEmojis && lower.split(Regex("\\s+")).size <= 4)) {
             val friendReaction = EmojiUnderstandingEngine.generateFriendEmojiReaction(emojiAnalysis.dominantEmotion, ctx.preferredAddress)
@@ -277,7 +472,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             )
         }
 
-        // 7. Casual Gist & Humor
         if (lower.contains("gist") || lower.contains("tell me a joke") || lower.contains("make me laugh") || lower.contains("bored")) {
             val gistText = listOf(
                 "😂 Gist dey, ${ctx.preferredAddress}! You know life is too short to stress over every single thing. What's on your mind? Spill the tea, let's talk and laugh it out! 🍿🤣",
@@ -292,7 +486,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             )
         }
 
-        // 8. Greetings & Rapport
         if (ctx.analysis.isGreeting) {
             val text = "Good day, ${ctx.preferredAddress}! 😊 Central intelligence, background services, and memory layers are fully synchronized. How may I be of service or what are we exploring today? 🚀"
             return CentralBrainReply(
@@ -303,7 +496,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
             )
         }
 
-        // 7. General Contextual Synthesis from indexed memory and local resources
         val relevantMemText = ctx.relevantMemories.take(3).joinToString("\n") { "• ${it.key}: ${it.content}" }
         val fallbackReply = if (relevantMemText.isNotBlank()) {
             "Based on your stored context, ${ctx.preferredAddress}:\n$relevantMemText\n\nI am operating in offline deterministic mode. If you need deeper live research, enable internet connectivity and I will verify further."
@@ -323,9 +515,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
         )
     }
 
-    /**
-     * Unified outcome recorder across surfaces to reinforce memory, log progress, and record metrics.
-     */
     fun recordTurnOutcome(
         queryOrPrompt: String,
         replyText: String,
@@ -333,10 +522,7 @@ class CentralJarvisBrain private constructor(val context: Context) {
         surface: IntelligenceSurface = IntelligenceSurface.MAIN_CHAT,
         userFeedback: String? = null
     ) {
-        // Detect personal preferences or corrections from query
         detectAndCachePreferredAddress(queryOrPrompt)
-
-        // Log significant turns to internal timeline
         if (queryOrPrompt.length > 8 && status == "SUCCESS") {
             vaultRepository.logTimeline(
                 topic = queryOrPrompt.take(50),
@@ -346,9 +532,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
         }
     }
 
-    /**
-     * Explicitly sets preferred address across all Jarvis surfaces.
-     */
     fun setPreferredAddress(address: String) {
         val clean = address.trim()
         if (clean.isNotBlank()) {
@@ -362,13 +545,6 @@ class CentralJarvisBrain private constructor(val context: Context) {
         }
     }
 
-    /**
-     * Gets current preferred address with tiered resolution:
-     * 1. In-memory cache
-     * 2. Saved memory item ("Preferred Address")
-     * 3. Vault settings preferred address
-     * 4. Fallback to "Sir"
-     */
     fun getPreferredAddress(): String {
         cachedPreferredAddress?.let { if (it.isNotBlank()) return it }
 
