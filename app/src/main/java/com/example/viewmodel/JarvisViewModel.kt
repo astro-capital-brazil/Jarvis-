@@ -1411,8 +1411,11 @@ class JarvisViewModel(
     fun toggleAutopilot(enabled: Boolean) {
         vaultRepository.updateSettings { it.copy(autopilotEnabled = enabled) }
         _systemConsciousness.update { it.copy(autopilotActive = enabled) }
+        if (enabled && permissionManager.isMicGranted()) {
+            toggleAlwaysListening(true, quiet = true)
+        }
         vaultRepository.logAutopilotAction(if (enabled) "24/7 Autopilot enabled by user" else "24/7 Autopilot paused by user")
-        _pimmmmBanner.value = if (enabled) "JARVIS 24/7 Autopilot & Consciousness armed!" else "Autopilot paused."
+        _pimmmmBanner.value = if (enabled) "JARVIS 24/7 Background Companion armed — operates always in background!" else "Background companion paused."
     }
 
     fun toggleAutoOffIdleData(enabled: Boolean) {

@@ -223,6 +223,9 @@ object ContextAndNluEngine {
         )
     }
 
+    fun analyzeEmojiSentiment(rawInput: String): EmojiAnalysisResult =
+        EmojiUnderstandingEngine.analyzeEmojis(rawInput)
+
     fun detectIndirectIntentCategory(lower: String): String? {
         val cleaned = lower.trim().trimEnd('.', '!', '?')
         return when {

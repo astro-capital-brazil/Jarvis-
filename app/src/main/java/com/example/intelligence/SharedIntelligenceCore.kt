@@ -173,6 +173,8 @@ object SharedIntelligenceCore {
 
     fun isCasualChat(raw: String, mode: JarvisMode = JarvisMode.NORMAL): Boolean {
         if (isGreeting(raw)) return false
+        val emojiAnalysis = EmojiUnderstandingEngine.analyzeEmojis(raw)
+        if (emojiAnalysis.isEmojiOnly) return true
         val cleaned = stripWakePrefix(raw)
             .lowercase(Locale.ROOT)
             .replace(Regex("[!.,?]+"), " ")

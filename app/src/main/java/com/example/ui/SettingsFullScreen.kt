@@ -2,7 +2,6 @@ package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,21 +14,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -41,15 +36,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.StudyBrainProvider
-import com.example.intelligence.AutonomyLevel
-import com.example.intelligence.ExecutionOperatingMode
-import com.example.intelligence.HistoryDomain
 import com.example.model.JarvisMode
 import com.example.model.JarvisSettingsState
 import com.example.model.NoteItem
@@ -68,12 +58,9 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.viewmodel.JarvisViewModel
 
-private enum class SettingsSubSection(val label: String) {
-    GENERAL("General"),
-    VOICE("Voice & HUD"),
-    AUTONOMY("Autonomy & Modes"),
-    SYSTEM("Diagnostics & Resources"),
-    HISTORY("History")
+private enum class SettingsSubSection(val label: String, val testTag: String) {
+    BASIC("Basic Settings", "settings_tab_general"),
+    SYSTEM("Internal Brain Health", "settings_tab_system")
 }
 
 @Composable
@@ -101,8 +88,7 @@ fun SettingsFullScreen(
     onSelectStudyProvider: (StudyBrainProvider) -> Unit,
     onUpdateStudyEdgeSlug: (String) -> Unit
 ) {
-    var section by remember { mutableStateOf(SettingsSubSection.GENERAL) }
-    val uiLayoutConfig by viewModel.uiLayoutConfig.collectAsStateWithLifecycle()
+    var section by remember { mutableStateOf(SettingsSubSection.BASIC) }
 
     Column(
         modifier = Modifier
@@ -111,6 +97,7 @@ fun SettingsFullScreen(
             .navigationBarsPadding()
             .testTag("settings_fullscreen")
     ) {
+        // Clean Minimal Header
         Surface(color = HudSurface, border = BorderStroke(1.dp, HudSurfaceBorder)) {
             Row(
                 modifier = Modifier
@@ -126,27 +113,43 @@ fun SettingsFullScreen(
                             .minimumInteractiveComponentSize()
                             .testTag("settings_back_btn")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Chat", tint = TextPrimary)
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Chat",
+                            tint = TextPrimary
+                        )
                     }
-                    Icon(Icons.Filled.Settings, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Filled.Settings,
+                        contentDescription = null,
+                        tint = ArcCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.size(8.dp))
-                    Text("Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(
+                        "Settings",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
                 }
-                Text(
-                    text = "Private Session",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = EmeraldOnline,
-                    modifier = Modifier.padding(end = 8.dp)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (settings.autopilotEnabled) "24/7 Background ON" else "Background Standby",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (settings.autopilotEnabled) EmeraldOnline else StarkGold,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                }
             }
         }
 
+        // Section Tabs (Basic vs Internal Brain Health)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SettingsSubSection.entries.forEach { tab ->
                 FilterChip(
@@ -157,7 +160,7 @@ fun SettingsFullScreen(
                         selectedContainerColor = ArcCyan.copy(alpha = 0.2f),
                         selectedLabelColor = ArcCyan
                     ),
-                    modifier = Modifier.testTag("settings_tab_${tab.name.lowercase()}")
+                    modifier = Modifier.testTag(tab.testTag)
                 )
             }
         }
@@ -168,130 +171,112 @@ fun SettingsFullScreen(
                 .widthIn(max = 720.dp)
                 .align(Alignment.CenterHorizontally)
                 .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             when (section) {
-                SettingsSubSection.GENERAL -> {
+                SettingsSubSection.BASIC -> {
+                    // 1. Jarvis 24/7 Background Always Active
                     item {
-                        SettingsSectionCard(title = "Privacy & Internal Preferences") {
-                            Text(
-                                text = "Personal identity, budget limits, preferences, morning greeting schedule, and cloud sync are securely managed internally inside Jarvis and backed up to Supabase automatically every 2 weeks.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                            Text(
-                                text = "Tell Jarvis in chat anytime to update your budget, schedule, voice persona, personality, or run an immediate backup.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ArcCyan
+                        SettingsSectionCard(title = "Jarvis 24/7 Background Companion") {
+                            SettingsSwitchRow(
+                                title = "Always Run in Background",
+                                subtitle = "Jarvis runs in the background always — no need to open the app to access features, tasks, or voice",
+                                checked = settings.autopilotEnabled,
+                                onCheckedChange = {
+                                    viewModel.toggleAutopilot(it)
+                                    viewModel.toggleAlwaysListening(it)
+                                }
                             )
                             HorizontalDivider(color = HudSurfaceBorder)
                             SettingsSwitchRow(
-                                title = "Ambient & Proximity Alerts",
-                                subtitle = "Notify softly when battery drops or storage runs low",
-                                checked = settings.ambientAlertsEnabled,
-                                onCheckedChange = {
-                                    viewModel.toggleAmbientAlerts(it)
-                                    viewModel.logGlobalHistory(HistoryDomain.SETTINGS, "Notifications", "Ambient alerts = $it", "")
-                                }
-                            )
-                        }
-                    }
-                }
-
-                SettingsSubSection.VOICE -> {
-                    item {
-                        SettingsSectionCard(title = "Audio Output & Hardware Controls") {
-                            SettingsSwitchRow(
-                                title = "Mute Spoken Output",
-                                subtitle = "Keep replies silent visually",
-                                checked = isMuted,
-                                onCheckedChange = { viewModel.toggleMute() }
-                            )
-                            SettingsSwitchRow(
-                                title = "Hands-Free Continuous Voice",
-                                subtitle = "Relisten automatically after Jarvis finishes speaking",
-                                checked = settings.handsFreeModeEnabled,
-                                onCheckedChange = { viewModel.toggleHandsFreeMode(it) }
-                            )
-                            SettingsSwitchRow(
-                                title = "Always Listening Background Wake Word",
-                                subtitle = "Listen for 'Hey Jarvis' in foreground service",
+                                title = "Always Listening ('Hey Jarvis')",
+                                subtitle = "Wake and execute phone actions or voice queries directly from the background",
                                 checked = settings.alwaysListeningEnabled,
                                 onCheckedChange = { viewModel.toggleAlwaysListening(it) }
                             )
                             SettingsSwitchRow(
-                                title = "Siri-Style Ephemeral Wake HUD",
-                                subtitle = "Pulse indicator only when waking on voice command",
+                                title = "Hands-Free Voice Relisten",
+                                subtitle = "Relisten automatically after Jarvis speaks for seamless ongoing voice gist",
+                                checked = settings.handsFreeModeEnabled,
+                                onCheckedChange = { viewModel.toggleHandsFreeMode(it) }
+                            )
+                            SettingsSwitchRow(
+                                title = "Siri-Style Wake Glow HUD",
+                                subtitle = "Light wave pulse appears only when Jarvis is actively speaking or listening",
                                 checked = settings.siriWakeOverlayEnabled,
                                 onCheckedChange = { viewModel.toggleSiriWakeOverlay(it) }
                             )
+                        }
+                    }
+
+                    // 2. Audio & Spoken Responses
+                    item {
+                        SettingsSectionCard(title = "Audio & Voice Output") {
                             SettingsSwitchRow(
-                                title = "Silent HUD (No Wake Beep)",
-                                subtitle = "Visual glow without audio chime",
+                                title = "Mute Spoken Replies",
+                                subtitle = "Keep responses visual only (speech synthesizer muted)",
+                                checked = isMuted,
+                                onCheckedChange = { viewModel.toggleMute() }
+                            )
+                            SettingsSwitchRow(
+                                title = "Silent Wake HUD",
+                                subtitle = "Glow visual indicator without audio chime",
                                 checked = settings.silentHudEnabled,
                                 onCheckedChange = { viewModel.toggleSilentHud(it) }
                             )
-                            SettingsSwitchRow(
-                                title = "Smart Morning Unlock Greeting",
-                                subtitle = "Briefing schedule & test managed internally via Jarvis",
-                                checked = settings.morningGreetingEnabled,
-                                onCheckedChange = {
-                                    viewModel.updateMorningGreetingSettings(
-                                        it,
-                                        settings.greetingStartHour,
-                                        settings.greetingStartMinute
-                                    )
-                                }
-                            )
                         }
                     }
-                }
 
-                SettingsSubSection.AUTONOMY -> {
+                    // 3. Connectivity & Local AI
                     item {
-                        SettingsSectionCard(title = "24/7 Autopilot, Operating Modes & Offline Safety") {
-                            SettingsSwitchRow(
-                                title = "Enable 24/7 Autopilot Consciousness",
-                                subtitle = "Background monitoring & class-silent automation",
-                                checked = settings.autopilotEnabled,
-                                onCheckedChange = { viewModel.toggleAutopilot(it) }
-                            )
+                        SettingsSectionCard(title = "Connectivity & Offline Core") {
                             SettingsSwitchRow(
                                 title = "Forced Offline Mode",
-                                subtitle = "Keep all queries strictly on local offline core & PDFs",
+                                subtitle = "Keep queries strictly on device-local AI core, PDFs, and internal memories without internet",
                                 checked = settings.offlineModeForced,
                                 onCheckedChange = { viewModel.toggleOfflineModeForced(it) }
                             )
-                            Text("Autonomy Guardrail Level", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                AutonomyLevel.entries.forEach { lvl ->
-                                    FilterChip(
-                                        selected = settings.autonomyLevel == lvl,
-                                        onClick = { viewModel.setAutonomyLevel(lvl) },
-                                        label = { Text(lvl.label) }
-                                    )
-                                }
-                            }
-                            Text("Execution Operating Mode", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ExecutionOperatingMode.entries.forEach { mode ->
-                                    FilterChip(
-                                        selected = commandCentreState.operatingMode == mode,
-                                        onClick = { viewModel.setOperatingMode(mode) },
-                                        label = { Text(mode.label) }
-                                    )
-                                }
-                            }
                         }
                     }
+
+                    // 4. Autonomous Central Brain Card (Explaining where all buttons moved)
                     item {
-                        SettingsSectionCard(title = "Modular Capability Packs (${commandCentreState.capabilities.size})") {
-                            commandCentreState.capabilities.forEach { cap ->
-                                SettingsSwitchRow(
-                                    title = "${cap.name} (${cap.compositeScore}/100)",
-                                    subtitle = "${cap.systemRange} • ${cap.description}",
-                                    checked = cap.enabled,
-                                    onCheckedChange = { viewModel.toggleCapabilityPack(cap.id, it) }
+                        Surface(
+                            color = HudSurface,
+                            border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.35f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Psychology,
+                                        contentDescription = null,
+                                        tint = ArcCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        "Jarvis Central Brain (Autonomous)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
+                                    )
+                                }
+                                Text(
+                                    text = "All unnecessary buttons have been relocated into Jarvis's internal software. Your personal profile, budget, 6:00 AM morning greeting briefing, diagnostic self-repair, capability packs, and 2-week Supabase backups run automatically.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                                Text(
+                                    text = "💡 Tip: You can gist with Jarvis naturally or say 'update my budget', 'change my name to Commander', or 'run backup' in chat or via background voice anytime to adjust anything.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ArcCyan
                                 )
                             }
                         }
@@ -299,67 +284,28 @@ fun SettingsFullScreen(
                 }
 
                 SettingsSubSection.SYSTEM -> {
-                    if (uiLayoutConfig.showDiagnosticInSettings) {
-                        item {
-                            LiveDiagnosticNotifierBanner(
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                    item {
+                        LiveDiagnosticNotifierBanner(
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                     item {
-                        SettingsSectionCard(title = "Device Diagnostics & Compatibility Suite") {
+                        SettingsSectionCard(title = "Autonomous Diagnostics & Health") {
                             Text(
-                                text = "Run full hardware, storage, voice, and Android permission compatibility checks.",
+                                text = "Jarvis runs background health checks on permissions, storage, audio hardware, and telemetry automatically.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = onRunDiagnostics, colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = Color.Black)) {
-                                    Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text("Run Full Diagnostics")
-                                }
-                                OutlinedButton(onClick = { viewModel.refreshCommandCentre() }) {
-                                    Text("Refresh Telemetry")
-                                }
-                            }
-                            HorizontalDivider(color = HudSurfaceBorder)
-                            SettingsSwitchRow(
-                                title = "Show Live Diagnostics in Settings",
-                                subtitle = "Diagnostic pinning and layout rollback are controlled internally via Jarvis",
-                                checked = uiLayoutConfig.showDiagnosticInSettings,
-                                onCheckedChange = { enabled ->
-                                    viewModel.updateUiLayoutConfig { it.copy(showDiagnosticInSettings = enabled) }
-                                }
+                            Text(
+                                text = "System integrity and background sync are managed internally with zero manual button clutter.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldOnline
                             )
                         }
                     }
-                    item {
-                        val res = commandCentreState.resourceSnapshot
-                        SettingsSectionCard(title = "Resource Utilization & Token Metering") {
-                            if (res == null) {
-                                Text("Tap Refresh Telemetry above to sample RAM, storage, battery, and token usage.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            } else {
-                                Text("RAM: ${res.usedRamMb}/${res.totalRamMb} MB • Free Storage: ${res.freeStorageMb} MB", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                                Text("Battery: ${res.batteryPercent}% • Route: ${res.recommendedTier}", style = MaterialTheme.typography.bodySmall, color = ArcCyan)
-                                Text("Calls: ${res.totalAiCalls} • Est Tokens: ${res.estimatedTokensTotal} • Est Cost: $${String.format(java.util.Locale.US, "%.4f", res.estimatedCostUsd)}", style = MaterialTheme.typography.bodySmall, color = StarkGold)
-                            }
-                        }
-                    }
-                }
-
-                SettingsSubSection.HISTORY -> {
-                    item {
-                        GlobalHistorySection(
-                            events = globalHistory,
-                            domainFilter = HistoryDomain.SETTINGS,
-                            historyStore = viewModel.globalHistoryStore,
-                            onClearDomain = { viewModel.clearHistoryForDomain(it) }
-                        )
-                    }
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
+            item { Spacer(Modifier.height(28.dp)) }
         }
     }
 }

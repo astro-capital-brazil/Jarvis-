@@ -265,9 +265,36 @@ class CentralJarvisBrain private constructor(val context: Context) {
             )
         }
 
-        // 6. Greetings & Rapport
+        // 6. Emoji & Emotional Friend Gist Reaction
+        val emojiAnalysis = EmojiUnderstandingEngine.analyzeEmojis(ctx.rawInput)
+        if (emojiAnalysis.isEmojiOnly || (emojiAnalysis.hasEmojis && lower.split(Regex("\\s+")).size <= 4)) {
+            val friendReaction = EmojiUnderstandingEngine.generateFriendEmojiReaction(emojiAnalysis.dominantEmotion, ctx.preferredAddress)
+            return CentralBrainReply(
+                replyText = friendReaction,
+                outcomeStatus = "SUCCESS",
+                suggestedMode = JarvisMode.JIST,
+                vocalDeliveryMode = SpeechProsodyPlanner.VocalDeliveryMode.WARM_COUNSEL
+            )
+        }
+
+        // 7. Casual Gist & Humor
+        if (lower.contains("gist") || lower.contains("tell me a joke") || lower.contains("make me laugh") || lower.contains("bored")) {
+            val gistText = listOf(
+                "😂 Gist dey, ${ctx.preferredAddress}! You know life is too short to stress over every single thing. What's on your mind? Spill the tea, let's talk and laugh it out! 🍿🤣",
+                "🤣 Always ready for good gist, ${ctx.preferredAddress}! I was just calculating how much coffee and engineering will power humanity this week. What's the latest update from your side? 🙌✨",
+                "😂 Bro I'm right here! Let's take a quick breather and gist. What happened today? Don't leave out any details! 💀🤝"
+            ).random()
+            return CentralBrainReply(
+                replyText = gistText,
+                outcomeStatus = "SUCCESS",
+                suggestedMode = JarvisMode.JIST,
+                vocalDeliveryMode = SpeechProsodyPlanner.VocalDeliveryMode.WARM_COUNSEL
+            )
+        }
+
+        // 8. Greetings & Rapport
         if (ctx.analysis.isGreeting) {
-            val text = "Good day, ${ctx.preferredAddress}. Central intelligence, background services, and memory layers are fully synchronized. How may I be of service?"
+            val text = "Good day, ${ctx.preferredAddress}! 😊 Central intelligence, background services, and memory layers are fully synchronized. How may I be of service or what are we exploring today? 🚀"
             return CentralBrainReply(
                 replyText = text,
                 outcomeStatus = "SUCCESS",
