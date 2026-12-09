@@ -51,6 +51,9 @@ data class StudyMessage(
     val isFromUser: Boolean,
     val text: String,
     val attachmentLabel: String? = null,
+    val attachmentPath: String? = null,
+    val attachmentMimeType: String? = null,
+    val isEdited: Boolean = false,
     val timestampMillis: Long = System.currentTimeMillis()
 )
 

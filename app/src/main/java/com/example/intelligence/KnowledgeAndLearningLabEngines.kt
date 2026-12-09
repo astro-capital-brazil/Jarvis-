@@ -330,7 +330,7 @@ class OpportunityIntelligenceEngine(
 
         val checklist = listOf(
             "Verify exact eligibility & deadline directly on ${result.domain.ifBlank { result.url }}.",
-            "Prepare updated CV/academic transcript (${profile?.school ?: "MAU Yola"} — Mech Eng 200L).",
+            "Prepare updated CV/academic transcript (${profile?.school?.takeIf { it.isNotBlank() } ?: "Current Academic Profile"}).",
             "Draft statement of purpose tailored to $category criteria.",
             "Final Review: User manually verifies and submits application (no autonomous submission)."
         )

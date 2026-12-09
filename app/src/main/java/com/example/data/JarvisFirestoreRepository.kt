@@ -55,43 +55,19 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
     // Local Offline Fallback Stores used automatically whenever Firebase is unavailable or uninitialized
     private val offlineProfileFlow = MutableStateFlow<UserProfileMemory?>(
         UserProfileMemory(
-            id = "offline_boss",
-            userId = "offline_boss",
-            userName = "Elijah Limson (Boss)"
+            id = "offline_user",
+            userId = "offline_user",
+            userName = ""
         )
     )
-    private val offlineTasksFlow = MutableStateFlow(
+    private val offlineTasksFlow = MutableStateFlow<List<TaskItem>>(
         listOf(
-            TaskItem(id = "off_t1", userId = "offline_boss", title = "Review MEE 201 Thermodynamics First Law", dueLabel = "Today 4:00 PM", completed = false),
-            TaskItem(id = "off_t2", userId = "offline_boss", title = "Solve MEE 202 Fluid Mechanics assignment", dueLabel = "Today 7:00 PM", completed = false),
-            TaskItem(id = "off_t3", userId = "offline_boss", title = "Link up with Michael Yakubu & Simon", dueLabel = "Evening", completed = false)
+            TaskItem(id = "offline_task_init", title = "Welcome to JARVIS", dueLabel = "Today", completed = false)
         )
     )
-    private val offlineTimetableFlow = MutableStateFlow(
-        listOf(
-            TimetableEntry(id = "off_tt1", userId = "offline_boss", courseCode = "MEE 201", dayOfWeek = "Monday", timeLabel = "8:00 AM", venue = "SEET Lecture Theatre", lecturer = "Engr. Dr. Bello"),
-            TimetableEntry(id = "off_tt2", userId = "offline_boss", courseCode = "MEE 202", dayOfWeek = "Tuesday", timeLabel = "10:00 AM", venue = "Mech Eng Drawing Studio", lecturer = "Engr. Musa")
-        )
-    )
-    private val offlineMessagesFlow = MutableStateFlow(
-        listOf(
-            ChatMessageRecord(
-                id = "off_m1",
-                userId = "offline_boss",
-                sender = MessageSender.JARVIS.name,
-                text = "JARVIS online in Offline Fallback Mode, Boss. System navigation, voice commands, flashlight/Wi-Fi/Bluetooth controls, timetable, CBT mock exams, notes, and offline AI chat are all ready.",
-                mood = JarvisMode.JIST.name,
-                createdAt = Timestamp.now(),
-                updatedAt = Timestamp.now()
-            )
-        )
-    )
-    private val offlineNotificationsFlow = MutableStateFlow(
-        listOf(
-            InboxNotification(id = "off_n1", userId = "offline_boss", appName = "Phone", senderName = "Michael Yakubu", body = "Missed call at 7:40 AM", unread = true),
-            InboxNotification(id = "off_n2", userId = "offline_boss", appName = "WhatsApp", senderName = "David", body = "Hey, have you finished the Kirchhoff loop assignment yet?", unread = true)
-        )
-    )
+    private val offlineTimetableFlow = MutableStateFlow<List<TimetableEntry>>(emptyList())
+    private val offlineMessagesFlow = MutableStateFlow<List<ChatMessageRecord>>(emptyList())
+    private val offlineNotificationsFlow = MutableStateFlow<List<InboxNotification>>(emptyList())
     private val offlineNotesFlow = MutableStateFlow<List<NoteItem>>(emptyList())
     private val offlineImagesFlow = MutableStateFlow<List<SavedImageItem>>(emptyList())
 
@@ -285,40 +261,18 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
             val userRef = db.collection("users").document(uid)
             val doc = userRef.get().await()
             if (doc.exists()) {
-                val oldSchool = doc.getString("school").orEmpty()
-                val oldCourses = doc.getString("courses").orEmpty()
-                val oldCustom = doc.getString("customMemory").orEmpty()
-                if (oldSchool.contains("Zaria", ignoreCase = true) ||
-                    oldSchool.contains("Ahmadu Bello", ignoreCase = true) ||
-                    oldCourses.contains("PHY 202, EEE 204", ignoreCase = true)
-                ) {
-                    val migratedCustom = if (oldCustom.contains("Gombe", ignoreCase = true)) {
-                        oldCustom
-                    } else {
-                        "Lives in Gombe. Mechanical Engineering 200L student at MAU, Yola. Loves Nigerian Pidgin + sharp English vibes."
-                    }
-                    userRef.update(
-                        mapOf(
-                            "school" to "Modibbo Adama University (MAU), Yola",
-                            "courses" to "MEE 201, MEE 202, MEE 203, MTH 201, GST 201",
-                            "yesterdayNote" to "Mechanical Engineering 200L at MAU Yola — Thermodynamics & Fluid Mechanics.",
-                            "customMemory" to migratedCustom.take(1000),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
                 return Result.success(false)
             }
 
-            val cleanName = defaultName?.trim()?.takeIf { it.isNotEmpty() }?.take(60) ?: "Elijah Limson (Boss)"
+            val cleanName = defaultName?.trim()?.takeIf { it.isNotEmpty() }?.take(60) ?: ""
             val profilePayload = mapOf(
                 "userId" to uid,
                 "userName" to cleanName,
-                "school" to "Modibbo Adama University (MAU), Yola",
-                "courses" to "MEE 201, MEE 202, MEE 203, MTH 201, GST 201",
-                "friends" to "Michael Yakubu, David, Simon, Joseph",
-                "yesterdayNote" to "Studied Mechanical Engineering 200L (Thermodynamics & Fluid Mechanics) for MAU Yola.",
-                "customMemory" to "Lives in Gombe. Mechanical Engineering 200 Level student at MAU, Yola. Loves Nigerian Pidgin + sharp English vibes.",
+                "school" to "",
+                "courses" to "",
+                "friends" to "",
+                "yesterdayNote" to "",
+                "customMemory" to "",
                 "voiceGender" to VoiceGender.MALE.name,
                 "jokesUsedToday" to emptyList<String>(),
                 "lastJokeDate" to todayDateKey(),
@@ -326,79 +280,6 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             userRef.set(profilePayload).await()
-
-            val batch = db.batch()
-            val tt1 = userRef.collection("timetable").document()
-            batch.set(
-                tt1,
-                mapOf(
-                    "userId" to uid,
-                    "courseCode" to "MEE 201",
-                    "dayOfWeek" to "Monday",
-                    "timeLabel" to "8:00 AM",
-                    "venue" to "SEET Lecture Theatre",
-                    "lecturer" to "Engr. Dr. Bello",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            val tt2 = userRef.collection("timetable").document()
-            batch.set(
-                tt2,
-                mapOf(
-                    "userId" to uid,
-                    "courseCode" to "MEE 202",
-                    "dayOfWeek" to "Tuesday",
-                    "timeLabel" to "10:00 AM",
-                    "venue" to "Mech Eng Drawing Studio",
-                    "lecturer" to "Engr. Musa",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-
-            listOf(
-                "Review MEE 201 Thermodynamics First Law" to "Today 4:00 PM",
-                "Solve MEE 202 Fluid Mechanics assignment" to "Today 7:00 PM",
-                "Link up with Michael Yakubu & Simon" to "Evening"
-            ).forEach { (title, due) ->
-                val tRef = userRef.collection("tasks").document()
-                batch.set(
-                    tRef,
-                    mapOf(
-                        "userId" to uid,
-                        "title" to title,
-                        "dueLabel" to due,
-                        "completed" to false,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }
-
-            listOf(
-                Triple("Phone", "Michael Yakubu", "Missed call at 7:40 AM"),
-                Triple("WhatsApp", "Michael Yakubu", "Hey Boss, how's your morning going?"),
-                Triple("WhatsApp", "David", "Have you finished the Kirchhoff loop assignment?"),
-                Triple("WhatsApp", "Joseph", "We're already seated in the front row at LT 4")
-            ).forEach { (app, sender, body) ->
-                val nRef = userRef.collection("notifications").document()
-                batch.set(
-                    nRef,
-                    mapOf(
-                        "userId" to uid,
-                        "appName" to app,
-                        "senderName" to sender,
-                        "body" to body,
-                        "unread" to true,
-                        "replySent" to "",
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }
-
-            batch.commit().await()
             Result.success(true)
         } catch (e: CancellationException) {
             throw e
@@ -419,7 +300,7 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
         if (db == null) {
             offlineProfileFlow.update { current ->
                 (current ?: UserProfileMemory(id = "offline_boss", userId = "offline_boss")).copy(
-                    userName = userName.trim().ifBlank { "Boss" }.take(60),
+                    userName = userName.trim().ifBlank { "Sir" }.take(60),
                     school = school.trim().take(120),
                     courses = courses.trim().take(300),
                     friends = friends.trim().take(300),
@@ -435,7 +316,7 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
             path = "users/$uid"
             db.collection("users").document(uid).update(
                 mapOf(
-                    "userName" to userName.trim().ifBlank { "Boss" }.take(60),
+                    "userName" to userName.trim().ifBlank { "Sir" }.take(60),
                     "school" to school.trim().take(120),
                     "courses" to courses.trim().take(300),
                     "friends" to friends.trim().take(300),
@@ -678,9 +559,21 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
         sender: MessageSender,
         text: String,
         mode: JarvisMode,
-        hasImage: Boolean = false
+        hasImage: Boolean = false,
+        attachmentPath: String = "",
+        attachmentMimeType: String = "",
+        attachmentLabel: String = ""
     ): Result<Unit> {
-        val cleanText = text.trim().take(4000)
+        val cleanAttachPath = attachmentPath.trim()
+        val cleanMime = attachmentMimeType.trim().ifBlank {
+            if (cleanAttachPath.endsWith(".pdf", ignoreCase = true)) "application/pdf"
+            else if (cleanAttachPath.isNotBlank()) "image/png" else ""
+        }
+        val cleanAttachLabel = attachmentLabel.replace("|", " ").replace("]", "").trim().take(60)
+        val attachTag = if (cleanAttachPath.isNotBlank()) {
+            "\n[ATTACH_MEDIA:${cleanMime}|${cleanAttachLabel}|${cleanAttachPath}]"
+        } else ""
+        val cleanText = (text.trim().take(3800) + attachTag).trim().take(4000)
         if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("Message text cannot be empty."))
         val firestoreMood = if (mode == JarvisMode.SEARCH) JarvisMode.STUDY.name else mode.name
         if (db == null) {
@@ -688,9 +581,12 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
                 id = "off_${UUID.randomUUID()}",
                 userId = "offline_boss",
                 sender = sender.name,
-                text = cleanText,
+                text = text.trim().take(4000),
                 mood = firestoreMood,
-                hasImage = hasImage,
+                hasImage = hasImage || cleanMime.startsWith("image/"),
+                attachmentPath = cleanAttachPath,
+                attachmentMimeType = cleanMime,
+                attachmentLabel = cleanAttachLabel,
                 createdAt = Timestamp.now(),
                 updatedAt = Timestamp.now()
             )
@@ -708,7 +604,7 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
                     "sender" to sender.name,
                     "text" to cleanText,
                     "mood" to firestoreMood,
-                    "hasImage" to hasImage,
+                    "hasImage" to (hasImage || cleanMime.startsWith("image/")),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -718,6 +614,65 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAndTruncateAfterMessage(
+        messageId: String,
+        editedText: String,
+        mode: JarvisMode = JarvisMode.NORMAL
+    ): Result<Unit> {
+        val clean = editedText.trim().take(4000)
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Edited message cannot be empty."))
+        if (db == null) {
+            var found = false
+            offlineMessagesFlow.update { list ->
+                val idx = list.indexOfFirst { it.id == messageId }
+                if (idx < 0) list
+                else {
+                    found = true
+                    list.take(idx + 1).mapIndexed { i, item ->
+                        if (i == idx) item.copy(text = clean, isEdited = true, updatedAt = Timestamp.now()) else item
+                    }
+                }
+            }
+            return if (found) Result.success(Unit) else Result.failure(NoSuchElementException("Message not found"))
+        }
+        var path = "users/unauthenticated/messages"
+        return try {
+            val uid = requireUserId()
+            val col = db.collection("users").document(uid).collection("messages")
+            path = col.path
+            val snap = col.orderBy("createdAt", Query.Direction.ASCENDING).get().await()
+            val docs = snap.documents
+            val idx = docs.indexOfFirst { it.id == messageId }
+            if (idx < 0) return Result.failure(NoSuchElementException("Message not found"))
+            val batch = db.batch()
+            for (i in idx until docs.size) {
+                batch.delete(docs[i].reference)
+            }
+            batch.commit().await()
+            val targetDoc = docs[idx]
+            val existingMood = targetDoc.getString("mood") ?: mode.name
+            val existingHasImage = targetDoc.getBoolean("hasImage") ?: false
+            val newRef = col.document()
+            newRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "sender" to MessageSender.USER.name,
+                    "text" to clean,
+                    "mood" to existingMood,
+                    "hasImage" to existingHasImage,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

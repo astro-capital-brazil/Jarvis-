@@ -75,6 +75,19 @@ class JarvisVaultRepository(context: Context) {
         private const val KEY_CROSS_DEVICE_RELAY = "setting_cross_device_relay"
         private const val KEY_FIRED_REMINDER_KEYS = "fired_schedule_reminder_keys"
         private const val KEY_LAST_USER_ID = "last_authenticated_user_id"
+        private const val KEY_PREFERRED_ADDRESS = "setting_preferred_address"
+        private const val KEY_LOW_BATTERY_THRESHOLD = "setting_low_battery_threshold"
+        private const val KEY_QUIET_HOURS_ENABLED = "setting_quiet_hours_enabled"
+        private const val KEY_QUIET_START_HOUR = "setting_quiet_start_hour"
+        private const val KEY_QUIET_END_HOUR = "setting_quiet_end_hour"
+        private const val KEY_ANNOUNCE_WHEN_LOCKED = "setting_announce_when_locked"
+        private const val KEY_SUPPRESS_CHARGER_SPAM = "setting_suppress_charger_spam"
+        private const val KEY_SUPPRESS_MEDIA_SPAM = "setting_suppress_media_spam"
+        private const val KEY_UI_LAYOUT_CONFIG = "jarvis_ui_layout_config_json"
+        private const val KEY_UI_LAYOUT_PREV_CONFIG = "jarvis_ui_layout_prev_config_json"
+        private const val KEY_SAVED_CHAT_SESSIONS = "jarvis_saved_chat_sessions_json"
+        private const val KEY_BATTERY_LOW_CYCLE_WARNED = "battery_low_cycle_warned"
+        private const val KEY_LAST_BIWEEKLY_BACKUP = "last_biweekly_backup_millis"
 
         @Volatile
         private var instance: JarvisVaultRepository? = null
@@ -130,9 +143,33 @@ class JarvisVaultRepository(context: Context) {
     fun getLastInteractionMillis(): Long =
         prefs.getLong(KEY_LAST_INTERACTION, System.currentTimeMillis())
 
+    private val _uiLayoutConfig = MutableStateFlow(loadUiLayoutConfig())
+    val uiLayoutConfig: StateFlow<com.example.model.JarvisUiLayoutConfig> = _uiLayoutConfig.asStateFlow()
+
+    private val _savedChatSessions = MutableStateFlow(loadSavedChatSessions())
+    val savedChatSessions: StateFlow<List<com.example.model.SavedChatSession>> = _savedChatSessions.asStateFlow()
+
+    fun getPreferredAddress(): String {
+        val raw = prefs.getString(KEY_PREFERRED_ADDRESS, "Sir")?.trim().orEmpty()
+        return raw.ifBlank { "Sir" }
+    }
+
+    fun setPreferredAddress(newAddress: String) {
+        val clean = newAddress.trim().take(36).ifBlank { "Sir" }
+        prefs.edit().putString(KEY_PREFERRED_ADDRESS, clean).apply()
+        updateSettings { it.copy(preferredAddress = clean) }
+    }
+
+    fun wasLowBatteryWarnedThisCycle(): Boolean =
+        prefs.getBoolean(KEY_BATTERY_LOW_CYCLE_WARNED, false)
+
+    fun setLowBatteryWarnedThisCycle(warned: Boolean) {
+        prefs.edit().putBoolean(KEY_BATTERY_LOW_CYCLE_WARNED, warned).apply()
+    }
+
     fun getCachedWeather(): String =
-        prefs.getString(KEY_CACHED_WEATHER, "Gombe 32°C • Yola 34°C (Sunny)")
-            ?: "Gombe 32°C • Yola 34°C (Sunny)"
+        prefs.getString(KEY_CACHED_WEATHER, "Weather unavailable — sync location or ask online")
+            ?: "Weather unavailable — sync location or ask online"
 
     fun saveCachedWeather(summary: String) {
         prefs.edit().putString(KEY_CACHED_WEATHER, summary).apply()
@@ -391,6 +428,14 @@ class JarvisVaultRepository(context: Context) {
             .putBoolean(KEY_AMBIENT_ALERTS, next.ambientAlertsEnabled)
             .putBoolean(KEY_AMBIENT_STORAGE, next.ambientStorageAlertsEnabled)
             .putBoolean(KEY_CROSS_DEVICE_RELAY, next.crossDeviceRelayEnabled)
+            .putString(KEY_PREFERRED_ADDRESS, next.preferredAddress.ifBlank { "Sir" })
+            .putInt(KEY_LOW_BATTERY_THRESHOLD, next.lowBatteryThresholdPercent.coerceIn(5, 50))
+            .putBoolean(KEY_QUIET_HOURS_ENABLED, next.quietHoursEnabled)
+            .putInt(KEY_QUIET_START_HOUR, next.quietStartHour.coerceIn(0, 23))
+            .putInt(KEY_QUIET_END_HOUR, next.quietEndHour.coerceIn(0, 23))
+            .putBoolean(KEY_ANNOUNCE_WHEN_LOCKED, next.announceNotificationsWhenLocked)
+            .putBoolean(KEY_SUPPRESS_CHARGER_SPAM, next.suppressChargerSpam)
+            .putBoolean(KEY_SUPPRESS_MEDIA_SPAM, next.suppressMediaPlaybackSpam)
             .apply()
     }
 
@@ -527,7 +572,15 @@ class JarvisVaultRepository(context: Context) {
         reminderLeadMinutes = parseLeadMinutes(prefs.getString(KEY_REMINDER_LEAD_MINUTES, "60,30,15,10,5")),
         ambientAlertsEnabled = prefs.getBoolean(KEY_AMBIENT_ALERTS, true),
         ambientStorageAlertsEnabled = prefs.getBoolean(KEY_AMBIENT_STORAGE, true),
-        crossDeviceRelayEnabled = prefs.getBoolean(KEY_CROSS_DEVICE_RELAY, false)
+        crossDeviceRelayEnabled = prefs.getBoolean(KEY_CROSS_DEVICE_RELAY, false),
+        preferredAddress = prefs.getString(KEY_PREFERRED_ADDRESS, "Sir")?.takeIf { it.isNotBlank() } ?: "Sir",
+        lowBatteryThresholdPercent = prefs.getInt(KEY_LOW_BATTERY_THRESHOLD, 20).coerceIn(5, 50),
+        quietHoursEnabled = prefs.getBoolean(KEY_QUIET_HOURS_ENABLED, false),
+        quietStartHour = prefs.getInt(KEY_QUIET_START_HOUR, 23).coerceIn(0, 23),
+        quietEndHour = prefs.getInt(KEY_QUIET_END_HOUR, 6).coerceIn(0, 23),
+        announceNotificationsWhenLocked = prefs.getBoolean(KEY_ANNOUNCE_WHEN_LOCKED, false),
+        suppressChargerSpam = prefs.getBoolean(KEY_SUPPRESS_CHARGER_SPAM, true),
+        suppressMediaPlaybackSpam = prefs.getBoolean(KEY_SUPPRESS_MEDIA_SPAM, true)
     )
 
     private fun parseLeadMinutes(raw: String?): Set<Int> {
@@ -953,13 +1006,114 @@ class JarvisVaultRepository(context: Context) {
         return runCatching {
             val obj = JSONObject(raw)
             EmergencyProfile(
-                bloodGroup = obj.optString("bloodGroup", "O+"),
-                genotype = obj.optString("genotype", "AA"),
-                emergencyContacts = obj.optString("emergencyContacts", "Mummy, Ghee (Michael Yakubu)"),
+                bloodGroup = obj.optString("bloodGroup", ""),
+                genotype = obj.optString("genotype", ""),
+                emergencyContacts = obj.optString("emergencyContacts", ""),
                 emergencyPhone = obj.optString("emergencyPhone", ""),
-                medicalNotes = obj.optString("medicalNotes", "No known drug allergies")
+                medicalNotes = obj.optString("medicalNotes", "")
             )
         }.getOrDefault(EmergencyProfile())
+    }
+
+    // --- DYNAMIC UI LAYOUT CONFIG & ROLLBACK ---
+    fun updateUiLayoutConfig(
+        transform: (com.example.model.JarvisUiLayoutConfig) -> com.example.model.JarvisUiLayoutConfig
+    ): com.example.model.JarvisUiLayoutConfig {
+        val prev = _uiLayoutConfig.value
+        val prevJson = encodeUiLayoutConfig(prev)
+        val next = transform(prev).copy(updatedAtMillis = System.currentTimeMillis())
+        _uiLayoutConfig.value = next
+        prefs.edit()
+            .putString(KEY_UI_LAYOUT_PREV_CONFIG, prevJson)
+            .putString(KEY_UI_LAYOUT_CONFIG, encodeUiLayoutConfig(next))
+            .apply()
+        return next
+    }
+
+    fun rollbackUiLayoutConfig(): Boolean {
+        val prevJson = prefs.getString(KEY_UI_LAYOUT_PREV_CONFIG, null) ?: return false
+        val restored = decodeUiLayoutConfig(prevJson) ?: return false
+        _uiLayoutConfig.value = restored
+        prefs.edit().putString(KEY_UI_LAYOUT_CONFIG, prevJson).apply()
+        return true
+    }
+
+    private fun encodeUiLayoutConfig(cfg: com.example.model.JarvisUiLayoutConfig): String =
+        JSONObject().apply {
+            put("showDiagnosticBannerInChat", cfg.showDiagnosticBannerInChat)
+            put("showDiagnosticInSettings", cfg.showDiagnosticInSettings)
+            put("hideModeBadgesInChat", cfg.hideModeBadgesInChat)
+            put("floatingHudCompactMode", cfg.floatingHudCompactMode)
+            put("updatedAtMillis", cfg.updatedAtMillis)
+        }.toString()
+
+    private fun decodeUiLayoutConfig(raw: String): com.example.model.JarvisUiLayoutConfig? =
+        runCatching {
+            val obj = JSONObject(raw)
+            com.example.model.JarvisUiLayoutConfig(
+                showDiagnosticBannerInChat = obj.optBoolean("showDiagnosticBannerInChat", false),
+                showDiagnosticInSettings = obj.optBoolean("showDiagnosticInSettings", true),
+                hideModeBadgesInChat = obj.optBoolean("hideModeBadgesInChat", true),
+                floatingHudCompactMode = obj.optBoolean("floatingHudCompactMode", false),
+                updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+            )
+        }.getOrNull()
+
+    private fun loadUiLayoutConfig(): com.example.model.JarvisUiLayoutConfig {
+        val raw = prefs.getString(KEY_UI_LAYOUT_CONFIG, null) ?: return com.example.model.JarvisUiLayoutConfig()
+        return decodeUiLayoutConfig(raw) ?: com.example.model.JarvisUiLayoutConfig()
+    }
+
+    // --- SAVED CONVERSATION SESSIONS (HISTORY SEPARATION) ---
+    fun saveConversationSessionSnapshot(title: String, preview: String, messageCount: Int, sessionId: String = UUID.randomUUID().toString()) {
+        if (messageCount <= 0 || title.isBlank()) return
+        val entry = com.example.model.SavedChatSession(
+            id = sessionId,
+            title = title.trim().take(72),
+            preview = preview.trim().take(120),
+            messageCount = messageCount,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        val updated = (listOf(entry) + _savedChatSessions.value.filterNot { it.id == sessionId }).take(40)
+        _savedChatSessions.value = updated
+        persistSavedChatSessions(updated)
+    }
+
+    fun deleteSavedConversationSession(sessionId: String) {
+        val updated = _savedChatSessions.value.filterNot { it.id == sessionId }
+        _savedChatSessions.value = updated
+        persistSavedChatSessions(updated)
+    }
+
+    private fun persistSavedChatSessions(list: List<com.example.model.SavedChatSession>) {
+        val arr = JSONArray()
+        list.forEach { s ->
+            arr.put(JSONObject().apply {
+                put("id", s.id)
+                put("title", s.title)
+                put("preview", s.preview)
+                put("messageCount", s.messageCount)
+                put("updatedAtMillis", s.updatedAtMillis)
+            })
+        }
+        prefs.edit().putString(KEY_SAVED_CHAT_SESSIONS, arr.toString()).apply()
+    }
+
+    private fun loadSavedChatSessions(): List<com.example.model.SavedChatSession> {
+        val raw = prefs.getString(KEY_SAVED_CHAT_SESSIONS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { idx ->
+                val obj = arr.getJSONObject(idx)
+                com.example.model.SavedChatSession(
+                    id = obj.optString("id"),
+                    title = obj.optString("title"),
+                    preview = obj.optString("preview"),
+                    messageCount = obj.optInt("messageCount", 0),
+                    updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                )
+            }.filter { it.title.isNotBlank() }
+        }.getOrDefault(emptyList())
     }
 
     private fun saveCreations(list: List<CreationItem>) {
@@ -993,5 +1147,11 @@ class JarvisVaultRepository(context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    fun getLastBiweeklyBackupTime(): Long = prefs.getLong(KEY_LAST_BIWEEKLY_BACKUP, 0L)
+
+    fun setLastBiweeklyBackupTime(timeMillis: Long) {
+        prefs.edit().putLong(KEY_LAST_BIWEEKLY_BACKUP, timeMillis).apply()
     }
 }

@@ -244,9 +244,9 @@ object LearnV2Engine {
         // 2. Greetings & casual gist in Study Mode converse naturally (covers "hi man", "hello dude", etc.)
         if (!isYes && !isNo && analysis.isGreeting) {
             val greetingMsg = if (attachedPdf != null) {
-                "Hey Boss! Ready to study \"${attachedPdf.title}\" with you. Ask any question from it, tell me which page or topic to break down step by step, or just chat!"
+                "Ready to study \"${attachedPdf.title}\" with you. Ask any question from it, tell me which page or topic to break down step by step, or just chat!"
             } else {
-                QualityControlGate.buildCleanGreetingFallback(analysis, "Boss")
+                QualityControlGate.buildCleanGreetingFallback(analysis, "Sir")
             }
             return SocraticStepResponse(
                 replyText = greetingMsg,
@@ -440,9 +440,9 @@ object LearnV2Engine {
         val validatedText = QualityControlGate.validateAndRefine(
             candidateReply = rawSocratic.replyText,
             analysis = analysis,
-            userName = "Boss"
+            userName = "Sir"
         ) {
-            QualityControlGate.buildCleanGreetingFallback(analysis, "Boss")
+            QualityControlGate.buildCleanGreetingFallback(analysis, "Sir")
         }
         return rawSocratic.copy(replyText = validatedText)
     }
@@ -1001,7 +1001,7 @@ object LearnV2Engine {
                 ConceptBit(
                     title = "Why Heat Only Flows Hot to Cold (2nd Law)",
                     simpleIntro = "Heat naturally flows from hot things to cold things, never backward on its own, and no engine can convert 100% of heat into work.",
-                    everydayExample = "A cold bottle of water left on your table in Gombe warms up to room temperature — it never freezes itself without a fridge using electricity.",
+                    everydayExample = "A cold bottle of water left on a table at room temperature warms up gradually — it never freezes itself without a fridge using electricity.",
                     simplerReExplain = "Think of a fridge compressor: you must pay electricity (work) to force heat out of cold food into a warm kitchen.",
                     altEverydayExample = "Even your car engine radiator has to dump waste heat into the air — that's why an engine exhaust always gets hot.",
                     fullExplanation = "Carnot efficiency η_max = 1 - (T_cold / T_hot) in Kelvin."
@@ -1212,10 +1212,10 @@ object LearnV2Engine {
         val pct = (score * 100) / total
         val missed = feedbacks.filter { !it.isCorrect }
         return when {
-            pct >= 85 -> "Outstanding performance Boss! You scored $score/$total ($pct%) on ${type.label}. Your conceptual grasp of \"$pdfTitle\" is razor-sharp. Ready for higher-level exam challenges!"
+            pct >= 85 -> "Outstanding performance! You scored $score/$total ($pct%) on ${type.label}. Your conceptual grasp of \"$pdfTitle\" is razor-sharp. Ready for higher-level exam challenges!"
             pct >= 65 -> {
                 val reviewCues = missed.take(2).joinToString { it.prompt.take(35) }
-                "Solid effort Boss ($score/$total, $pct%). You've got the foundation down; polish up on: $reviewCues. We'll conquer those in our next study sprint!"
+                "Solid effort ($score/$total, $pct%). You've got the foundation down; polish up on: $reviewCues. We'll conquer those in our next study sprint!"
             }
             pct >= 50 -> {
                 val reviewCues = missed.take(3).joinToString("; ") { "Q${it.questionIndex} (${it.pageCitation})" }
@@ -1223,7 +1223,7 @@ object LearnV2Engine {
             }
             else -> {
                 val reviewCues = missed.take(3).joinToString("; ") { "Q${it.questionIndex}: ${it.prompt.take(30)}" }
-                "Score is $score/$total ($pct%), Boss. Don't sweat it — this is where the real learning happens. Let's head over to Study with J and break down $reviewCues step by step from first principles!"
+                "Score is $score/$total ($pct%). Don't sweat it — this is where the real learning happens. Let's head over to Study with J and break down $reviewCues step by step from first principles!"
             }
         }
     }

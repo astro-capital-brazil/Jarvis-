@@ -43,6 +43,15 @@ object SpeechProsodyPlanner {
         Regex("\\bAPK\\b") to "A P K",
         Regex("\\bSQL\\b") to "S Q L",
         Regex("\\bHTML\\b") to "H T M L",
+        Regex("\\bHTTPS\\b") to "H T T P S",
+        Regex("\\bHTTP\\b") to "H T T P",
+        Regex("\\bWi-?Fi\\b", RegexOption.IGNORE_CASE) to "Wi Fi",
+        Regex("\\bUSB\\b") to "U S B",
+        Regex("\\bVPN\\b") to "V P N",
+        Regex("\\bGPS\\b") to "G P S",
+        Regex("\\bRAM\\b") to "ram",
+        Regex("\\bCPU\\b") to "C P U",
+        Regex("\\bTTS\\b") to "T T S",
         Regex("\\bBT\\b") to "Bluetooth",
         Regex("\\bETA\\b") to "estimated time of arrival",
         Regex("\\bvs\\.?\\b", RegexOption.IGNORE_CASE) to "versus",
@@ -65,24 +74,49 @@ object SpeechProsodyPlanner {
         return out.trim()
     }
 
-    fun inferDeliveryMode(sanitizedText: String): VocalDeliveryMode {
-        val lower = sanitizedText.lowercase()
-        return when {
-            lower.contains("warning") || lower.contains("security alert") ||
-                lower.contains("blocked") || lower.contains("sos") || lower.contains("critical") ->
-                VocalDeliveryMode.SERIOUS_URGENT
-            lower.contains("consider the downside") || lower.contains("verified facts") ||
-                lower.contains("sorry to hear") || lower.contains("take a breather") ||
-                lower.contains("next practical step") ->
-                VocalDeliveryMode.WARM_COUNSEL
-            lower.contains("hahaha") || lower.contains("well played") ||
-                lower.contains("bravo") || lower.contains("arc reactor") ->
-                VocalDeliveryMode.PLAYFUL_WIT
-            sanitizedText.length < 95 && !sanitizedText.contains("?") ->
-                VocalDeliveryMode.FOCUSED_BRIEF
-            else -> VocalDeliveryMode.BALANCED
+    /**
+     * Context-aware vocal delivery selector.
+     * Strictly disables playful wit or lightness during urgent, security, emergency, or distressed contexts.
+     */
+    fun evaluateDeliveryModeForContext(
+        userInput: String,
+        replyText: String,
+        isFocusOrQuietActive: Boolean = false
+    ): VocalDeliveryMode {
+        val combinedLower = "$userInput $replyText".lowercase()
+        val seriousTriggers = listOf(
+            "warning", "security alert", "blocked", "sos", "emergency", "critical",
+            "failed", "error", "crash", "phishing", "scam", "malware", "breach",
+            "hospital", "injured", "lost", "stressed", "overwhelmed", "anxious"
+        )
+        if (seriousTriggers.any { combinedLower.contains(it) }) {
+            return VocalDeliveryMode.SERIOUS_URGENT
+        }
+        if (isFocusOrQuietActive) {
+            return VocalDeliveryMode.FOCUSED_BRIEF
+        }
+        val warmTriggers = listOf(
+            "consider the downside", "verified facts", "sorry to hear",
+            "take a breather", "next practical step", "encourag", "you've got this"
+        )
+        if (warmTriggers.any { combinedLower.contains(it) }) {
+            return VocalDeliveryMode.WARM_COUNSEL
+        }
+        val playfulTriggers = listOf(
+            "hahaha", "well played", "bravo", "arc reactor", "loyal ai", "invoice shortly"
+        )
+        if (playfulTriggers.any { combinedLower.contains(it) }) {
+            return VocalDeliveryMode.PLAYFUL_WIT
+        }
+        return if (replyText.length < 95 && !replyText.contains("?")) {
+            VocalDeliveryMode.FOCUSED_BRIEF
+        } else {
+            VocalDeliveryMode.BALANCED
         }
     }
+
+    fun inferDeliveryMode(sanitizedText: String): VocalDeliveryMode =
+        evaluateDeliveryModeForContext(userInput = "", replyText = sanitizedText, isFocusOrQuietActive = false)
 
     fun planSegments(
         sanitizedText: String,

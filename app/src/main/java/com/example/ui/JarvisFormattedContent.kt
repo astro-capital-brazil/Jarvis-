@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -443,10 +444,11 @@ fun JarvisFormattedContent(
     val markerColor = if (isUserBubble) textColor else ArcCyan
     val inlineCodeBg = if (isUserBubble) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.10f)
 
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
+    SelectionContainer {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
         blocks.forEach { block ->
             when (block) {
                 is FormattedBlock.Heading -> {
@@ -548,4 +550,5 @@ fun JarvisFormattedContent(
             }
         }
     }
+}
 }

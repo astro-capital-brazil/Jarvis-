@@ -73,7 +73,7 @@ object SharedReasoningEngine {
     ): String? {
         val raw = analysis.normalizedInput
         val lower = raw.lowercase(Locale.ROOT)
-        val userName = profile?.userName?.takeIf { it.isNotBlank() } ?: "Boss"
+        val userName = profile?.userName?.takeIf { it.isNotBlank() } ?: "Sir"
 
         // 1. Correction handling with prior math/unit context (e.g., "No, I meant in Kelvin")
         if (analysis.isCorrection) {
@@ -245,7 +245,7 @@ object QualityControlGate {
     fun validateAndRefine(
         candidateReply: String,
         analysis: SharedTurnAnalysis,
-        userName: String = "Boss",
+        userName: String = "Sir",
         safeFallbackSupplier: () -> String
     ): String {
         val trimmed = candidateReply.trim()

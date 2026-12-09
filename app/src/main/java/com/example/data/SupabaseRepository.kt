@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.model.ChatMessageRecord
 import com.example.model.CreationItem
+import com.example.model.EmergencyProfile
 import com.example.model.ExamResultItem
 import com.example.model.ExpenseItem
 import com.example.model.FavouriteMediaItem
@@ -35,6 +36,7 @@ private const val KEY_URL = "supabase_url"
 private const val KEY_ANON = "supabase_anon_key"
 const val DEFAULT_SUPABASE_URL = "https://kfbuzhigmbminyaecyye.supabase.co"
 const val DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_BRc9LJFYLemHa7JzwVVD4Q_ojIC_DyY"
+const val DEFAULT_SUPABASE_STORAGE_BUCKET = "jarvis-vault"
 
 class SupabaseRepository(private val context: Context) {
 
@@ -66,7 +68,7 @@ class SupabaseRepository(private val context: Context) {
             anonKey = savedAnon,
             isConnected = savedUrl.isNotBlank() && savedAnon.isNotBlank(),
             isSyncing = false,
-            lastSyncMessage = "Supabase connected & ready to sync, Boss!"
+            lastSyncMessage = "Supabase connected & ready to sync."
         )
     )
     val configState: StateFlow<SupabaseConfig> = _configState.asStateFlow()
@@ -83,7 +85,7 @@ class SupabaseRepository(private val context: Context) {
             url = cleanUrl,
             anonKey = cleanKey,
             isConnected = cleanUrl.isNotBlank() && cleanKey.isNotBlank(),
-            lastSyncMessage = "Credentials saved locally, Boss."
+            lastSyncMessage = "Credentials saved locally."
         )
     }
 
@@ -100,7 +102,7 @@ class SupabaseRepository(private val context: Context) {
         val cleanUrl = url.trim().trimEnd('/')
         val cleanKey = anonKey.trim()
         if (cleanUrl.isBlank() || cleanKey.isBlank()) {
-            return@withContext Result.failure(IllegalArgumentException("Please enter both Supabase URL and Publishable/Anon Key, Boss."))
+            return@withContext Result.failure(IllegalArgumentException("Please enter both Supabase URL and Publishable/Anon Key."))
         }
 
         try {
@@ -121,7 +123,7 @@ class SupabaseRepository(private val context: Context) {
                         isConnected = true,
                         lastSyncMessage = "Connected to Supabase with Publishable Key! Ready to sync via RLS."
                     )
-                    return@withContext Result.success("Connection successful (HTTP $code)! Supabase client query verified, Boss.")
+                    return@withContext Result.success("Connection successful (HTTP $code)! Supabase client query verified.")
                 }
 
                 // 404 / PGRST205 means publishable key authenticated cleanly, tables just need SQL schema created
@@ -160,7 +162,10 @@ class SupabaseRepository(private val context: Context) {
         expenses: List<ExpenseItem> = emptyList(),
         creations: List<CreationItem> = emptyList(),
         examResults: List<ExamResultItem> = emptyList(),
-        sleepLogs: List<HealthSleepLog> = emptyList()
+        sleepLogs: List<HealthSleepLog> = emptyList(),
+        emergencyProfile: EmergencyProfile? = null,
+        backupSnapshotJson: String? = null,
+        memoryItems: List<com.example.model.JarvisMemoryItem> = emptyList()
     ): Result<String> = withContext(Dispatchers.IO) {
         val url = _configState.value.url
         val key = _configState.value.anonKey
@@ -212,6 +217,9 @@ class SupabaseRepository(private val context: Context) {
                     })
                 }
                 upsertTable(url, key, "memories", memoriesArray)
+            }
+            if (memoryItems.isNotEmpty()) {
+                syncMemoryItemsInternal(url, key, userId, memoryItems)
             }
 
             // 2. Sync Chat History
@@ -416,7 +424,32 @@ class SupabaseRepository(private val context: Context) {
                 upsertTable(url, key, "sleep_logs", arr)
             }
 
-            val msg = "Everything synced to Supabase: chats, timetable, tasks, notes, pictures, PDFs, timeline, favourites, expenses, exams & health!"
+            if (emergencyProfile != null) {
+                val epArr = JSONArray().put(JSONObject().apply {
+                    put("id", "${userId}_emergency")
+                    put("user_id", userId)
+                    put("blood_group", emergencyProfile.bloodGroup)
+                    put("genotype", emergencyProfile.genotype)
+                    put("emergency_contacts", emergencyProfile.emergencyContacts)
+                    put("emergency_phone", emergencyProfile.emergencyPhone)
+                    put("medical_notes", emergencyProfile.medicalNotes)
+                    put("updated_at_millis", System.currentTimeMillis())
+                })
+                upsertTable(url, key, "emergency_profiles", epArr)
+            }
+
+            if (!backupSnapshotJson.isNullOrBlank()) {
+                val backupArr = JSONArray().put(JSONObject().apply {
+                    put("id", "${userId}_biweekly_${System.currentTimeMillis()}")
+                    put("user_id", userId)
+                    put("backup_type", "BIWEEKLY_SNAPSHOT")
+                    put("payload_json", backupSnapshotJson.take(150000))
+                    put("created_at_millis", System.currentTimeMillis())
+                })
+                upsertTable(url, key, "jarvis_backups", backupArr)
+            }
+
+            val msg = "Everything synced to Supabase: chats, timetable, tasks, notes, pictures, PDFs, timeline, favourites, expenses, coding creations, emergency ID & biweekly backup!"
             _configState.value = _configState.value.copy(
                 isSyncing = false,
                 isConnected = true,
@@ -495,6 +528,48 @@ class SupabaseRepository(private val context: Context) {
         }.getOrDefault(emptyList())
 
         Triple(pdfs, timeline, favs)
+    }
+
+    suspend fun pullLatestBackupSnapshotAndEmergencyProfile(
+        userId: String
+    ): Pair<EmergencyProfile?, String?> = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) {
+            return@withContext null to null
+        }
+
+        val ep = runCatching {
+            val arr = getTableRows(url, key, "emergency_profiles", userId)
+            if (arr.length() == 0) null
+            else {
+                val obj = arr.getJSONObject(0)
+                EmergencyProfile(
+                    bloodGroup = obj.optString("blood_group", ""),
+                    genotype = obj.optString("genotype", ""),
+                    emergencyContacts = obj.optString("emergency_contacts", ""),
+                    emergencyPhone = obj.optString("emergency_phone", ""),
+                    medicalNotes = obj.optString("medical_notes", "")
+                )
+            }
+        }.getOrNull()
+
+        val latestBackupPayload = runCatching {
+            val arr = getTableRows(url, key, "jarvis_backups", userId)
+            var latestMillis = -1L
+            var payload: String? = null
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val ts = obj.optLong("created_at_millis", 0L)
+                if (ts >= latestMillis) {
+                    latestMillis = ts
+                    payload = obj.optString("payload_json").takeIf { it.isNotBlank() }
+                }
+            }
+            payload
+        }.getOrNull()
+
+        ep to latestBackupPayload
     }
 
     private fun getTableRows(url: String, key: String, table: String, userId: String): JSONArray {
@@ -688,6 +763,222 @@ class SupabaseRepository(private val context: Context) {
                 Log.w(TAG, "Table $table sync status=${response.code}")
             }
         }
+    }
+
+    private fun syncMemoryItemsInternal(
+        url: String,
+        key: String,
+        userId: String,
+        items: List<com.example.model.JarvisMemoryItem>
+    ): Int {
+        val valid = items.filterNot { it.isExpired() }.take(200)
+        if (valid.isEmpty()) return 0
+        val arr = JSONArray()
+        valid.forEach { item ->
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("user_id", userId)
+                put("key", item.key.take(120))
+                put("value", item.content.take(2000))
+                put("category", "${item.categoryId}|${item.retentionTier}|${item.updatedAtMillis}")
+            })
+        }
+        upsertTable(url, key, "memories", arr)
+        return valid.size
+    }
+
+    suspend fun syncMemoryItems(
+        userId: String,
+        items: List<com.example.model.JarvisMemoryItem>
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Supabase not configured."))
+        }
+        runCatching { syncMemoryItemsInternal(url, key, userId, items) }
+    }
+
+    suspend fun pullMemoriesFromSupabase(
+        userId: String
+    ): List<com.example.model.JarvisMemoryItem> = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) return@withContext emptyList()
+        runCatching {
+            val arr = getTableRows(url, key, "memories", userId)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.getJSONObject(i)
+                val memKey = obj.optString("key")
+                if (memKey in setOf("yesterday_note", "custom_memory", "friends")) return@mapNotNull null
+                val rawCat = obj.optString("category", com.example.model.MemoryCategory.PERSONAL_CONTEXT.id)
+                val parts = rawCat.split("|")
+                val catId = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: com.example.model.MemoryCategory.PERSONAL_CONTEXT.id
+                val tier = parts.getOrNull(1)?.takeIf { it.isNotBlank() } ?: com.example.model.MemoryRetentionTier.LONG_TERM.name
+                val updatedAt = parts.getOrNull(2)?.toLongOrNull() ?: System.currentTimeMillis()
+                val value = obj.optString("value")
+                if (memKey.isBlank() || value.isBlank()) return@mapNotNull null
+                com.example.model.JarvisMemoryItem(
+                    id = obj.optString("id").ifBlank { "supa_${memKey.hashCode()}" },
+                    categoryId = catId,
+                    key = memKey,
+                    content = value,
+                    source = "supabase_sync",
+                    retentionTier = tier,
+                    updatedAtMillis = updatedAt
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun deleteRemoteMemory(userId: String, memoryId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || memoryId.isBlank()) {
+            return@withContext Result.success(false)
+        }
+        runCatching {
+            val encodedId = java.net.URLEncoder.encode(memoryId, "UTF-8")
+            val encodedUser = java.net.URLEncoder.encode(userId, "UTF-8")
+            val req = Request.Builder()
+                .url("$url/rest/v1/memories?id=eq.$encodedId&user_id=eq.$encodedUser")
+                .addSupabaseHeaders(key)
+                .delete()
+                .build()
+            client.newCall(req).execute().use { resp -> resp.isSuccessful }
+        }
+    }
+
+    suspend fun uploadFileToStorage(
+        bucket: String = DEFAULT_SUPABASE_STORAGE_BUCKET,
+        remotePath: String,
+        bytes: ByteArray,
+        contentType: String = "application/octet-stream"
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Supabase credentials missing"))
+        }
+        if (bytes.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("File payload is empty"))
+        }
+        val safePath = remotePath.trimStart('/')
+            .split("/")
+            .filter { it.isNotBlank() && it != ".." }
+            .joinToString("/") { segment ->
+                java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+            }
+        runCatching {
+            val req = Request.Builder()
+                .url("$url/storage/v1/object/$bucket/$safePath")
+                .addSupabaseHeaders(key)
+                .addHeader("x-upsert", "true")
+                .addHeader("Content-Type", contentType)
+                .post(bytes.toRequestBody(contentType.toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val errBody = resp.body?.string().orEmpty().take(180)
+                    throw IllegalStateException("Storage upload HTTP ${resp.code}: $errBody")
+                }
+                "$url/storage/v1/object/public/$bucket/$safePath"
+            }
+        }
+    }
+
+    suspend fun uploadLocalFileToStorage(
+        remotePath: String,
+        file: java.io.File,
+        contentType: String,
+        bucket: String = DEFAULT_SUPABASE_STORAGE_BUCKET
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!file.exists() || !file.canRead()) {
+            return@withContext Result.failure(IllegalArgumentException("Local file unreadable: ${file.name}"))
+        }
+        uploadFileToStorage(bucket = bucket, remotePath = remotePath, bytes = file.readBytes(), contentType = contentType)
+    }
+
+    suspend fun downloadFileFromStorage(
+        remotePath: String,
+        bucket: String = DEFAULT_SUPABASE_STORAGE_BUCKET
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Supabase credentials missing"))
+        }
+        val safePath = remotePath.trimStart('/')
+        runCatching {
+            val req = Request.Builder()
+                .url("$url/storage/v1/object/authenticated/$bucket/$safePath")
+                .addSupabaseHeaders(key)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    // Fallback to public object path if bucket is public
+                    val pubReq = Request.Builder()
+                        .url("$url/storage/v1/object/public/$bucket/$safePath")
+                        .addSupabaseHeaders(key)
+                        .get()
+                        .build()
+                    client.newCall(pubReq).execute().use { pubResp ->
+                        if (!pubResp.isSuccessful) {
+                            throw IllegalStateException("Storage download HTTP ${pubResp.code}")
+                        }
+                        pubResp.body?.bytes() ?: ByteArray(0)
+                    }
+                } else {
+                    resp.body?.bytes() ?: ByteArray(0)
+                }
+            }
+        }
+    }
+
+    suspend fun upsertScreenAssignmentSafe(
+        userId: String,
+        record: com.example.intelligence.ScreenCapturedAssignmentRecord
+    ) = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) return@withContext
+        val row = JSONObject().apply {
+            put("id", record.id)
+            put("user_id", userId)
+            put("source_app", record.sourceLabel.take(80))
+            put("subject", record.title.take(100))
+            put("extracted_question", record.extractedPromptOrQuestions.joinToString("\n").take(3000))
+            put("deadline_hint", record.detectedDeadline.take(120))
+            put("draft_solution", record.generatedAnswerDraft.take(6000))
+            put("is_completed", record.isCompleted)
+            put("exported_txt_path", record.exportedTxtPath)
+            put("exported_pdf_path", record.exportedPdfPath)
+            put("captured_at_millis", record.createdAtMillis)
+        }
+        runCatching { upsertTable(url, key, "screen_assignments", JSONArray().put(row)) }
+    }
+
+    suspend fun upsertBackgroundTaskResultSafe(
+        userId: String,
+        id: String,
+        taskName: String,
+        status: String,
+        summary: String,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) = withContext(Dispatchers.IO) {
+        val url = _configState.value.url
+        val key = _configState.value.anonKey
+        if (url.isBlank() || key.isBlank() || userId.isBlank()) return@withContext
+        val row = JSONObject().apply {
+            put("id", id)
+            put("user_id", userId)
+            put("task_name", taskName.take(120))
+            put("status", status.take(40))
+            put("summary", summary.take(2000))
+            put("timestamp_millis", timestampMillis)
+        }
+        runCatching { upsertTable(url, key, "background_task_results", JSONArray().put(row)) }
     }
 
     companion object {
@@ -918,6 +1209,53 @@ class SupabaseRepository(private val context: Context) {
                 created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
             );
 
+            CREATE TABLE IF NOT EXISTS emergency_profiles (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                blood_group TEXT DEFAULT '',
+                genotype TEXT DEFAULT '',
+                emergency_contacts TEXT DEFAULT '',
+                emergency_phone TEXT DEFAULT '',
+                medical_notes TEXT DEFAULT '',
+                updated_at_millis BIGINT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS jarvis_backups (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                backup_type TEXT NOT NULL DEFAULT 'BIWEEKLY_SNAPSHOT',
+                payload_json TEXT NOT NULL,
+                created_at_millis BIGINT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS screen_assignments (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                source_app TEXT DEFAULT '',
+                subject TEXT DEFAULT '',
+                extracted_question TEXT DEFAULT '',
+                deadline_hint TEXT DEFAULT '',
+                draft_solution TEXT DEFAULT '',
+                is_completed BOOLEAN DEFAULT FALSE,
+                exported_txt_path TEXT DEFAULT '',
+                exported_pdf_path TEXT DEFAULT '',
+                captured_at_millis BIGINT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS background_task_results (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                task_name TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'COMPLETED',
+                summary TEXT DEFAULT '',
+                timestamp_millis BIGINT NOT NULL
+            );
+
+            -- Storage Bucket for PDFs, Uploaded Images, Exports & Voice Notes
+            INSERT INTO storage.buckets (id, name, public)
+            VALUES ('jarvis-vault', 'jarvis-vault', false)
+            ON CONFLICT (id) DO NOTHING;
+
             -- Enable Row Level Security (Works with Publishable Key ONLY, no Secret Key needed)
             DO $$
             DECLARE tbl TEXT;
@@ -927,7 +1265,9 @@ class SupabaseRepository(private val context: Context) {
                     'notes','pdfs','timeline','favourites','expenses','creations',
                     'exam_results','sleep_logs','agent_tasks','task_execution_logs',
                     'system_diagnostics','system_updates_changelog',
-                    'jarvis_device_bridges','jarvis_cross_device_commands'
+                    'jarvis_device_bridges','jarvis_cross_device_commands',
+                    'emergency_profiles','jarvis_backups',
+                    'screen_assignments','background_task_results'
                 ] LOOP
                     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY;', tbl);
                     EXECUTE format('DROP POLICY IF EXISTS "jarvis_client_access" ON %I;', tbl);

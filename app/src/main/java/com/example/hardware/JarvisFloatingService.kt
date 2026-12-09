@@ -1,9 +1,12 @@
 package com.example.hardware
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -36,10 +39,11 @@ class JarvisFloatingService : Service() {
 
     private var windowManager: WindowManager? = null
 
-    // Ephemeral status HUD card
+    // Ephemeral status HUD card with animated Arc Reactor
     private var hudCardView: View? = null
     private var statusTextView: TextView? = null
     private var badgeTextView: TextView? = null
+    private var arcReactorView: ArcReactorCanvasView? = null
 
     // Compact draggable tiny JARVIS icon orb
     private var floatingOrbView: View? = null
@@ -64,6 +68,9 @@ class JarvisFloatingService : Service() {
         const val ACTION_SHOW_FLOATING_ORB = "com.example.action.SHOW_FLOATING_ORB"
         const val ACTION_HIDE_FLOATING_ORB = "com.example.action.HIDE_FLOATING_ORB"
         const val ACTION_SET_ORB_STATE = "com.example.action.SET_ORB_STATE"
+
+        const val ACTION_UPDATE_HUD_RMS = "com.example.action.UPDATE_HUD_RMS"
+        const val EXTRA_RMS_LEVEL = "extra_rms_level"
 
         const val EXTRA_STATUS_TEXT = "extra_siri_status_text"
         const val EXTRA_BADGE_TEXT = "extra_siri_badge_text"
@@ -119,6 +126,11 @@ class JarvisFloatingService : Service() {
         }
 
         when (action) {
+            ACTION_UPDATE_HUD_RMS -> {
+                val rms = intent.getFloatExtra(EXTRA_RMS_LEVEL, 0f)
+                arcReactorView?.setLiveRms(rms)
+                return if (isFloatingOrbVisible) START_STICKY else START_NOT_STICKY
+            }
             ACTION_SHOW_FLOATING_ORB -> {
                 val initialState = intent.getStringExtra(EXTRA_ORB_STATE) ?: currentOrbState
                 showFloatingOrb()
@@ -152,17 +164,17 @@ class JarvisFloatingService : Service() {
     private fun showFloatingOrb() {
         if (floatingOrbView != null) return
         val density = resources.displayMetrics.density
-        val orbSizePx = (46 * density).toInt()
+        val orbSizePx = (26 * density).toInt()
 
         val orbBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor("#EB091220"))
-            setStroke((2 * density).toInt(), Color.parseColor("#00E5FF"))
+            setStroke((1.4f * density).toInt(), Color.parseColor("#00E5FF"))
         }
 
         val letterTv = TextView(this).apply {
             text = "J"
-            textSize = 16f
+            textSize = 11f
             paint.isFakeBoldText = true
             setTextColor(Color.parseColor("#00E5FF"))
             gravity = Gravity.CENTER
@@ -174,7 +186,7 @@ class JarvisFloatingService : Service() {
 
         val orbContainer = FrameLayout(this).apply {
             background = orbBg
-            elevation = 10 * density
+            elevation = 8 * density
             contentDescription = "Tap JARVIS icon to listen once"
             addView(letterTv)
         }
@@ -195,8 +207,8 @@ class JarvisFloatingService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenW - orbSizePx - (14 * density).toInt()
-            y = (220 * density).toInt()
+            x = screenW - orbSizePx - (12 * density).toInt()
+            y = (200 * density).toInt()
         }
 
         var initialX = 0
@@ -283,7 +295,7 @@ class JarvisFloatingService : Service() {
             else -> Color.parseColor("#EB091220")
         }
         orbBgDrawable?.setColor(fillColor)
-        orbBgDrawable?.setStroke((2.2f * density).toInt(), strokeColor)
+        orbBgDrawable?.setStroke((1.8f * density).toInt(), strokeColor)
         orbBadgeTv?.setTextColor(strokeColor)
         orbBadgeTv?.text = when (state) {
             ORB_STATE_LISTENING -> "●"
@@ -297,19 +309,52 @@ class JarvisFloatingService : Service() {
 
         if (hudCardView == null) {
             val density = resources.displayMetrics.density
-            val card = LinearLayout(this).apply {
+            val topRadius = 24f * density
+            val rootCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(
                     (18 * density).toInt(),
-                    (14 * density).toInt(),
+                    (16 * density).toInt(),
                     (18 * density).toInt(),
-                    (14 * density).toInt()
+                    0
                 )
                 background = GradientDrawable().apply {
-                    cornerRadius = 24 * density
-                    setColor(Color.parseColor("#F408101E"))
-                    setStroke((2 * density).toInt(), Color.parseColor("#00E5FF"))
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadii = floatArrayOf(
+                        topRadius, topRadius,
+                        topRadius, topRadius,
+                        0f, 0f,
+                        0f, 0f
+                    )
+                    setColor(Color.parseColor("#F511141B"))
+                    setStroke((1.2f * density).toInt(), Color.parseColor("#33FFFFFF"))
                 }
+            }
+
+            val innerRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            // Animated concentric Arc Reactor Canvas View
+            val reactorSizePx = (44 * density).toInt()
+            val reactor = ArcReactorCanvasView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(reactorSizePx, reactorSizePx).apply {
+                    setMargins(0, 0, (12 * density).toInt(), 0)
+                }
+                setHudMode(badge)
+            }
+            innerRow.addView(reactor)
+            arcReactorView = reactor
+
+            val textColumn = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
             val headerRow = LinearLayout(this).apply {
@@ -319,7 +364,7 @@ class JarvisFloatingService : Service() {
 
             val titleTv = TextView(this).apply {
                 text = "J.A.R.V.I.S."
-                textSize = 13f
+                textSize = 12f
                 setTextColor(Color.parseColor("#FFD166"))
                 paint.isFakeBoldText = true
             }
@@ -331,13 +376,13 @@ class JarvisFloatingService : Service() {
             }
 
             val stopBtn = TextView(this).apply {
-                text = "Stop Listening"
+                text = "Stop"
                 textSize = 11f
                 paint.isFakeBoldText = true
                 setTextColor(Color.parseColor("#FF5C7C"))
-                setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
+                setPadding((8 * density).toInt(), (3 * density).toInt(), (8 * density).toInt(), (3 * density).toInt())
                 background = GradientDrawable().apply {
-                    cornerRadius = 12 * density
+                    cornerRadius = 8 * density
                     setColor(Color.parseColor("#33FF5C7C"))
                     setStroke((1 * density).toInt(), Color.parseColor("#FF5C7C"))
                 }
@@ -364,15 +409,39 @@ class JarvisFloatingService : Service() {
             headerRow.addView(spacer)
             headerRow.addView(stopBtn)
 
+            val displayStatus = statusText.ifBlank { "Hi, how can I help?" }
             val bodyTv = TextView(this).apply {
-                text = statusText
-                textSize = 15f
+                text = displayStatus
+                textSize = 14f
                 setTextColor(Color.WHITE)
-                setPadding(0, (8 * density).toInt(), 0, 0)
+                maxLines = 3
+                setPadding(0, (4 * density).toInt(), 0, 0)
             }
 
-            card.addView(headerRow)
-            card.addView(bodyTv)
+            textColumn.addView(headerRow)
+            textColumn.addView(bodyTv)
+            innerRow.addView(textColumn)
+            rootCard.addView(innerRow)
+
+            // Bottom multi-color glowing edge bar (Google Assistant style bottom lightbar)
+            val glowingBar = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (5 * density).toInt()
+                ).apply {
+                    setMargins(0, (14 * density).toInt(), 0, 0)
+                }
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(
+                        Color.parseColor("#4285F4"), // Google Blue
+                        Color.parseColor("#EA4335"), // Google Red
+                        Color.parseColor("#FBBC05"), // Google Yellow
+                        Color.parseColor("#34A853")  // Google Green
+                    )
+                )
+            }
+            rootCard.addView(glowingBar)
 
             val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -382,26 +451,28 @@ class JarvisFloatingService : Service() {
             }
 
             val params = WindowManager.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.90f).toInt(),
+                WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 windowType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                y = (56 * density).toInt()
+                y = 0
             }
 
             badgeTextView = badgeTv
             statusTextView = bodyTv
-            hudCardView = card
+            hudCardView = rootCard
 
             runCatching {
-                windowManager?.addView(card, params)
+                windowManager?.addView(rootCard, params)
                 isWakeHudVisible = true
             }.onFailure {
                 Log.e(TAG, "Failed adding Siri Wake HUD window", it)
                 hudCardView = null
+                arcReactorView?.stopAnimation()
+                arcReactorView = null
                 isWakeHudVisible = false
                 stopSelfIfIdle()
                 return
@@ -409,6 +480,7 @@ class JarvisFloatingService : Service() {
         } else {
             badgeTextView?.text = "  •  $badge"
             statusTextView?.text = statusText
+            arcReactorView?.setHudMode(badge)
         }
 
         mainHandler.postDelayed(autoDismissHudRunnable, autoHideMs.coerceIn(2000L, 20_000L))
@@ -416,6 +488,8 @@ class JarvisFloatingService : Service() {
 
     private fun removeHudOverlay() {
         isWakeHudVisible = false
+        arcReactorView?.stopAnimation()
+        arcReactorView = null
         hudCardView?.let { v ->
             runCatching { windowManager?.removeView(v) }
         }
@@ -448,5 +522,162 @@ class JarvisFloatingService : Service() {
         removeHudOverlay()
         removeOrbOverlay()
         super.onDestroy()
+    }
+}
+
+/**
+ * Animated Arc Reactor Canvas View:
+ * Features concentric counter-rotating Cyan (#00E5FF) and Gold (#FFD166) rings,
+ * with a dynamic pulsing center core responding to live voice RMS input.
+ */
+class ArcReactorCanvasView(context: android.content.Context) : View(context) {
+    private val density = resources.displayMetrics.density
+
+    private val cyanPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#00E5FF")
+        style = Paint.Style.STROKE
+        strokeWidth = 2.4f * density
+    }
+
+    private val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FFD166")
+        style = Paint.Style.STROKE
+        strokeWidth = 2.0f * density
+    }
+
+    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#8000E5FF")
+        style = Paint.Style.FILL
+    }
+
+    private val coreGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#3300E5FF")
+        style = Paint.Style.FILL
+    }
+
+    private var outerAngle = 0f
+    private var middleAngle = 0f
+    private var innerAngle = 0f
+    private var liveRms = 0f
+    private var smoothedRms = 0f
+    private var hudMode = "LISTENING"
+    private var animator: ValueAnimator? = null
+
+    init {
+        startAnimation()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        startAnimation()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopAnimation()
+        super.onDetachedFromWindow()
+    }
+
+    private fun startAnimation() {
+        if (animator?.isRunning == true) return
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1000L
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener {
+                val speed = when (hudMode) {
+                    "THINKING" -> 3.2f
+                    "SPEAKING" -> 2.4f
+                    else -> 1.8f
+                }
+                outerAngle = (outerAngle + (1.5f * speed)) % 360f
+                middleAngle = (middleAngle - (2.2f * speed)) % 360f
+                innerAngle = (innerAngle + (3.0f * speed)) % 360f
+                smoothedRms += (liveRms - smoothedRms) * 0.25f
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    fun stopAnimation() {
+        animator?.cancel()
+        animator = null
+    }
+
+    fun setLiveRms(rms: Float) {
+        liveRms = rms.coerceIn(0f, 1f)
+    }
+
+    fun setHudMode(mode: String) {
+        hudMode = mode.uppercase()
+        when (hudMode) {
+            "THINKING" -> {
+                cyanPaint.color = Color.parseColor("#10B981")
+                corePaint.color = Color.parseColor("#8010B981")
+            }
+            "SPEAKING" -> {
+                cyanPaint.color = Color.parseColor("#00E5FF")
+                goldPaint.color = Color.parseColor("#FFD166")
+                corePaint.color = Color.parseColor("#A0FFD166")
+            }
+            else -> {
+                cyanPaint.color = Color.parseColor("#00E5FF")
+                goldPaint.color = Color.parseColor("#FFD166")
+                corePaint.color = Color.parseColor("#8000E5FF")
+            }
+        }
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val maxR = minOf(cx, cy) - (4f * density)
+        if (maxR <= 0) return
+
+        // 1. Center pulsing core reacting to voice RMS
+        val baseCoreR = maxR * 0.26f
+        val dynamicCoreR = baseCoreR + (smoothedRms * maxR * 0.22f)
+        canvas.drawCircle(cx, cy, dynamicCoreR * 1.4f, coreGlowPaint)
+        canvas.drawCircle(cx, cy, dynamicCoreR, corePaint)
+
+        // 2. Inner segmented Cyan ring (rotating clockwise)
+        canvas.save()
+        canvas.rotate(innerAngle, cx, cy)
+        val innerR = maxR * 0.52f
+        for (i in 0 until 4) {
+            val startA = i * 90f + 10f
+            canvas.drawArc(
+                cx - innerR, cy - innerR, cx + innerR, cy + innerR,
+                startA, 65f, false, cyanPaint
+            )
+        }
+        canvas.restore()
+
+        // 3. Middle Gold notched ring (rotating counter-clockwise)
+        canvas.save()
+        canvas.rotate(middleAngle, cx, cy)
+        val midR = maxR * 0.74f
+        for (i in 0 until 3) {
+            val startA = i * 120f + 15f
+            canvas.drawArc(
+                cx - midR, cy - midR, cx + midR, cy + midR,
+                startA, 90f, false, goldPaint
+            )
+        }
+        canvas.restore()
+
+        // 4. Outer thin segmented ring
+        canvas.save()
+        canvas.rotate(outerAngle, cx, cy)
+        val outR = maxR * 0.95f
+        for (i in 0 until 6) {
+            val startA = i * 60f + 5f
+            canvas.drawArc(
+                cx - outR, cy - outR, cx + outR, cy + outR,
+                startA, 48f, false, cyanPaint
+            )
+        }
+        canvas.restore()
     }
 }

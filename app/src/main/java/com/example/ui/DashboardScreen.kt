@@ -249,13 +249,13 @@ fun DashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ELIJAH LIMSON • MECH ENG 200L",
+                            text = "PERSONAL COMMAND WORKSPACE",
                             style = MaterialTheme.typography.titleSmall,
                             color = ArcCyan,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "MAU, Yola (Modibbo Adama Univ) • Gombe",
+                            text = "Study, Schedule & Autonomous Control",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -542,14 +542,14 @@ fun DashboardScreen(
                 ) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("AI Create 200L Mech Eng Semester Timetable", fontWeight = FontWeight.Bold)
+                    Text("AI Create Semester Timetable", fontWeight = FontWeight.Bold)
                 }
 
                 if (timetable.isEmpty()) {
                     EmptyDashboardCard(
                         icon = Icons.Filled.CalendarMonth,
                         title = "No Timetable Classes",
-                        subtitle = "Tap above to auto-build your MAU Yola semester timetable or say 'create timetable for me'."
+                        subtitle = "Tap above to build your semester timetable or say 'create timetable for me'."
                     )
                 } else {
                     timetable.forEach { entry ->
@@ -992,7 +992,6 @@ private fun MoneyTrackerSection(
     var expenseTitle by remember { mutableStateOf("") }
     var expenseAmount by remember { mutableStateOf("") }
     var expenseCategory by remember { mutableStateOf("Food") }
-    var budgetInput by remember(monthlyBudgetNaira) { mutableStateOf(monthlyBudgetNaira.toInt().toString()) }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
@@ -1000,35 +999,18 @@ private fun MoneyTrackerSection(
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("NAIRA MONEY & OPAY TRACKER", style = MaterialTheme.typography.titleSmall, color = EmeraldOnline, fontWeight = FontWeight.Bold)
+            Text("EXPENSE & OPAY TRACKER", style = MaterialTheme.typography.titleSmall, color = EmeraldOnline, fontWeight = FontWeight.Bold)
             Text(
-                text = "Spent this cycle: ₦${monthlySpent.toInt()} / ₦${monthlyBudgetNaira.toInt()}",
+                text = "Logged spending this cycle: ₦${monthlySpent.toInt()}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White,
                 fontWeight = FontWeight.SemiBold
             )
-            LinearProgressIndicator(
-                progress = { (monthlySpent / monthlyBudgetNaira.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f) },
-                color = if (monthlySpent > monthlyBudgetNaira) AlertCrimson else EmeraldOnline,
-                trackColor = HudSurface,
-                modifier = Modifier.fillMaxWidth()
+            Text(
+                text = "Budget targets are stored privately inside Jarvis. Ask Jarvis in chat to update your budget.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = budgetInput,
-                    onValueChange = { budgetInput = it },
-                    label = { Text("Monthly Budget (₦)") },
-                    singleLine = true,
-                    colors = hudTextFieldColors(),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedButton(
-                    onClick = { budgetInput.toDoubleOrNull()?.let { onUpdateBudget(it) } },
-                    border = BorderStroke(1.dp, StarkGold)
-                ) {
-                    Text("Set", color = StarkGold)
-                }
-            }
         }
     }
 
@@ -1213,7 +1195,7 @@ private fun CreatorStudioSection(
                     onCreateGraphicCard(
                         selectedCardType,
                         cardTitle.ifBlank { selectedCardType },
-                        cardSubtitle.ifBlank { "Elijah Limson • JARVIS Studio" },
+                        cardSubtitle.ifBlank { "JARVIS Creator Studio" },
                         cardBody.ifBlank { "Crafted cleanly in JARVIS Creator Studio." }
                     )
                     cardTitle = ""
@@ -1378,62 +1360,9 @@ private fun GuardAndSosSection(
     onCancelSos: () -> Unit = {},
     onLogSleep: (String, String, Double, String) -> Unit
 ) {
-    var bloodGroup by remember(emergencyProfile) { mutableStateOf(emergencyProfile.bloodGroup) }
-    var genotype by remember(emergencyProfile) { mutableStateOf(emergencyProfile.genotype) }
-    var contacts by remember(emergencyProfile) { mutableStateOf(emergencyProfile.emergencyContacts) }
-    var phone by remember(emergencyProfile) { mutableStateOf(emergencyProfile.emergencyPhone) }
-    var medNotes by remember(emergencyProfile) { mutableStateOf(emergencyProfile.medicalNotes) }
     var sleepHours by remember { mutableStateOf("7.0") }
 
-    // SOS & Medical ID Card
-    Card(colors = CardDefaults.cardColors(containerColor = AlertCrimson.copy(alpha = 0.1f)), border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.7f)), shape = RoundedCornerShape(14.dp)) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("MEDICAL ID & EMERGENCY SOS", style = MaterialTheme.typography.titleSmall, color = AlertCrimson, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = bloodGroup, onValueChange = { bloodGroup = it }, label = { Text("Blood Group") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.weight(1f))
-                OutlinedTextField(value = genotype, onValueChange = { genotype = it }, label = { Text("Genotype") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.weight(1f))
-            }
-            OutlinedTextField(value = contacts, onValueChange = { contacts = it }, label = { Text("Emergency Contacts") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("SOS Phone / WhatsApp (+234...)") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = medNotes, onValueChange = { medNotes = it }, label = { Text("Medical Notes / Allergies") }, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
-            if (sosCountdown.isActive) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "SOS firing in ${sosCountdown.secondsRemaining}s...",
-                        color = AlertCrimson,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Button(
-                        onClick = onCancelSos,
-                        colors = ButtonDefaults.buttonColors(containerColor = StarkGold, contentColor = ObsidianBlack),
-                        modifier = Modifier.testTag("cancel_sos_button")
-                    ) {
-                        Text("CANCEL SOS", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { onSaveEmergencyProfile(EmergencyProfile(bloodGroup, genotype, contacts, phone, medNotes)) },
-                    border = BorderStroke(1.dp, ArcCyan),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Save Medical ID", color = ArcCyan)
-                }
-                Button(
-                    onClick = onTriggerSos,
-                    colors = ButtonDefaults.buttonColors(containerColor = AlertCrimson, contentColor = Color.White),
-                    modifier = Modifier.weight(1f).testTag("trigger_sos_button")
-                ) {
-                    Text("TRIGGER SOS", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
+    // Medical ID & SOS are managed privately via Jarvis & Supabase (hidden from UI for bystander privacy)
 
     // Sleep & Health Log
     Card(colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated), border = BorderStroke(1.dp, HudSurfaceBorder), shape = RoundedCornerShape(14.dp)) {
@@ -1711,7 +1640,7 @@ private fun MissionsAndProactiveSection(
                 onClick = {
                     pendingEmailConfirm = EmailDraftSpec(
                         recipientEmail = emailTo,
-                        subject = emailSubject.ifBlank { "Update from Boss" },
+                        subject = emailSubject.ifBlank { "Follow-up Update" },
                         body = emailBody.ifBlank { "Hello, following up respectfully." }
                     )
                 },

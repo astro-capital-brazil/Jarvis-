@@ -164,7 +164,14 @@ class JarvisCoreLogicTest {
             "sup bro",
             com.example.model.JarvisMode.JIST
         )
-        assertTrue(casual.contains("Hey Boss"))
+        assertTrue("Expected default address Sir, got: $casual", casual.contains("Hey Sir"))
+
+        val customAddr = com.example.viewmodel.JarvisPersonalityEngine.pickHumanReaction(
+            "sup bro",
+            com.example.model.JarvisMode.JIST,
+            preferredAddress = "Commander"
+        )
+        assertTrue("Expected custom address Commander, got: $customAddr", customAddr.contains("Hey Commander"))
 
         val study = com.example.viewmodel.JarvisPersonalityEngine.pickHumanReaction(
             "solve MEE 201 problem",

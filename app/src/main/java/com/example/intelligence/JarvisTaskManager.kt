@@ -93,7 +93,7 @@ class JarvisTaskManager(context: Context) {
         return updated
     }
 
-    fun cancelTask(taskId: String, reason: String = "Cancelled by Boss"): AgentTaskRecord? {
+    fun cancelTask(taskId: String, reason: String = "Cancelled by user"): AgentTaskRecord? {
         return transitionTask(
             taskId = taskId,
             newState = AgentTaskLifecycleState.CANCELLED,

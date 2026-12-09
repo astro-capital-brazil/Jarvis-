@@ -343,7 +343,7 @@ class WirelessIntelligenceScanner(
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     fun startWifiScan() {
-        val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val wm = runCatching { appContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager }.getOrNull()
         if (wm == null) {
             _state.value = _state.value.copy(
                 wifiScanning = false,
@@ -351,9 +351,17 @@ class WirelessIntelligenceScanner(
             )
             return
         }
+        val hasWifiState = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_WIFI_STATE) == PackageManager.PERMISSION_GRANTED
+        if (!hasWifiState) {
+            _state.value = _state.value.copy(
+                wifiScanning = false,
+                wifiStatusNote = "Blocked: ACCESS_WIFI_STATE permission is missing in app configuration."
+            )
+            return
+        }
         val hasFineLoc = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val hasNearbyWifi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(appContext, "android.permission.NEARBY_WIFI_DEVICES") == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
         } else false
 
         if (!hasFineLoc && !hasNearbyWifi) {
@@ -363,7 +371,17 @@ class WirelessIntelligenceScanner(
             )
             return
         }
-        if (!wm.isWifiEnabled) {
+
+        val wifiEnabledResult = runCatching { wm.isWifiEnabled }
+        if (wifiEnabledResult.isFailure) {
+            val ex = wifiEnabledResult.exceptionOrNull()
+            _state.value = _state.value.copy(
+                wifiScanning = false,
+                wifiStatusNote = "Wi-Fi scan blocked by OS policy: ${ex?.javaClass?.simpleName ?: "SecurityError"} (${ex?.message ?: "access denied"})."
+            )
+            return
+        }
+        if (wifiEnabledResult.getOrDefault(false) == false) {
             _state.value = _state.value.copy(
                 wifiScanning = false,
                 wifiStatusNote = "Wi-Fi radio is OFF. Enable Wi-Fi to run an explicit scan."
@@ -395,16 +413,22 @@ class WirelessIntelligenceScanner(
         }
         wifiReceiver = rx
         runCatching {
-            appContext.registerReceiver(rx, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
+            ContextCompat.registerReceiver(
+                appContext,
+                rx,
+                IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),
+                ContextCompat.RECEIVER_EXPORTED
+            )
         }
 
-        val triggered = runCatching { wm.startScan() }.getOrDefault(false)
+        val hasChangeWifi = ContextCompat.checkSelfPermission(appContext, Manifest.permission.CHANGE_WIFI_STATE) == PackageManager.PERMISSION_GRANTED
+        val triggered = if (hasChangeWifi) runCatching { wm.startScan() }.getOrDefault(false) else false
         collectWifiResults(
             wm = wm,
             statusNote = if (triggered) {
                 "Active Wi-Fi scan triggered — displaying current scan cache while waiting for fresh OS frame..."
             } else {
-                "Android OS scan throttle active (startScan=false); showing latest OS-visible Wi-Fi results."
+                "Showing latest OS-visible Wi-Fi results (active startScan throttled or restricted by OS)."
             }
         )
         if (!triggered) {
@@ -417,8 +441,17 @@ class WirelessIntelligenceScanner(
     @Suppress("DEPRECATION")
     private fun collectWifiResults(wm: WifiManager, statusNote: String) {
         val activeInfo = runCatching { wm.connectionInfo }.getOrNull()
-        val activeBssid = activeInfo?.bssid.orEmpty()
-        val results = runCatching { wm.scanResults.orEmpty() }.getOrDefault(emptyList())
+        val activeBssid = runCatching { activeInfo?.bssid.orEmpty() }.getOrDefault("")
+        val resultsResult = runCatching { wm.scanResults.orEmpty() }
+        if (resultsResult.isFailure && activeInfo == null) {
+            val ex = resultsResult.exceptionOrNull()
+            _state.value = _state.value.copy(
+                wifiScanning = false,
+                wifiStatusNote = "Wi-Fi scan results blocked: ${ex?.message ?: "SecurityException"}"
+            )
+            return
+        }
+        val results = resultsResult.getOrDefault(emptyList())
         val mapped = results.map { sr ->
             val ssid = sr.SSID?.takeIf { it.isNotBlank() } ?: "<Hidden SSID>"
             val bssid = sr.BSSID.orEmpty().ifBlank { "Unavailable" }
@@ -446,8 +479,8 @@ class WirelessIntelligenceScanner(
 
         // Include connected network if scanResults returned empty (common on restricted emulators)
         if (mapped.isEmpty() && activeInfo != null && activeInfo.networkId != -1) {
-            val activeSsid = activeInfo.ssid?.removeSurrounding("\"").orEmpty().ifBlank { "Connected Wi-Fi" }
-            val bssid = activeInfo.bssid.orEmpty().ifBlank { "OS-Protected" }
+            val activeSsid = runCatching { activeInfo.ssid?.removeSurrounding("\"").orEmpty() }.getOrDefault("").ifBlank { "Connected Wi-Fi" }
+            val bssid = activeBssid.ifBlank { "OS-Protected" }
             mapped.add(
                 WifiDiscoveryEntry(
                     ssid = activeSsid,
@@ -479,7 +512,7 @@ class WirelessIntelligenceScanner(
 
     @SuppressLint("MissingPermission")
     fun startBluetoothDiscovery() {
-        val adapter = BluetoothAdapter.getDefaultAdapter()
+        val adapter = runCatching { BluetoothAdapter.getDefaultAdapter() }.getOrNull()
         if (adapter == null) {
             _state.value = _state.value.copy(
                 bluetoothScanning = false,
@@ -502,7 +535,14 @@ class WirelessIntelligenceScanner(
             )
             return
         }
-        if (!adapter.isEnabled) {
+        val btEnabled = runCatching { adapter.isEnabled }.getOrElse { ex ->
+            _state.value = _state.value.copy(
+                bluetoothScanning = false,
+                bluetoothStatusNote = "Bluetooth state unavailable: ${ex.message ?: "SecurityException"}"
+            )
+            return
+        }
+        if (!btEnabled) {
             _state.value = _state.value.copy(
                 bluetoothScanning = false,
                 bluetoothStatusNote = "Bluetooth radio is OFF. Enable Bluetooth before scanning."

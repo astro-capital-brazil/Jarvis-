@@ -268,7 +268,7 @@ private fun JarvisAppRoot(
         JarvisSessionHost(
             isOfflineMode = isOfflineMode,
             userId = effectiveUserId,
-            userDisplayName = currentFirebaseUser?.displayName ?: effectiveEmail?.substringBefore("@") ?: "Elijah Limson (Boss)",
+            userDisplayName = currentFirebaseUser?.displayName ?: effectiveEmail?.substringBefore("@") ?: "",
             userEmail = liveUserEmail,
             lastCrashReport = lastCrashReport,
             incomingShare = incomingShare,

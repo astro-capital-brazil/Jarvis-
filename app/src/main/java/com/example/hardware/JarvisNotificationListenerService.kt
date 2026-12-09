@@ -25,8 +25,15 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val body: String,
         val isEmail: Boolean,
         val timestampMillis: Long,
-        val contentIntent: android.app.PendingIntent? = null
-    )
+        val contentIntent: android.app.PendingIntent? = null,
+        val notificationKey: String = "",
+        val replyActionIntent: android.app.PendingIntent? = null,
+        val replyRemoteInputs: List<android.app.RemoteInput> = emptyList(),
+        val replyActionLabel: String = ""
+    ) {
+        val supportsInlineReply: Boolean
+            get() = replyActionIntent != null && replyRemoteInputs.isNotEmpty()
+    }
 
     companion object {
         var activeInstance: JarvisNotificationListenerService? = null
@@ -40,10 +47,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         @Synchronized
         fun recordNotification(item: CapturedNotification) {
-            // Avoid exact duplicate spam back-to-back
+            // Avoid exact duplicate spam back-to-back unless newer one carries RemoteInput reply capability
             val top = recentBuffer.firstOrNull()
             if (top != null && top.appPackage == item.appPackage &&
-                top.senderOrTitle == item.senderOrTitle && top.body == item.body
+                top.senderOrTitle == item.senderOrTitle && top.body == item.body &&
+                !item.supportsInlineReply
             ) {
                 return
             }
@@ -77,6 +85,79 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     item.appName.lowercase().contains(q)
                 appOk && qOk
             }.take(limit)
+        }
+
+        @Synchronized
+        fun findReplyableNotifications(
+            senderOrTopicQuery: String = "",
+            appFilter: String? = null,
+            limit: Int = 5
+        ): List<CapturedNotification> {
+            val q = senderOrTopicQuery.trim().lowercase()
+            val f = appFilter?.trim()?.lowercase().orEmpty()
+            return recentBuffer.filter { item ->
+                val appOk = f.isBlank() || item.appName.lowercase().contains(f) || item.appPackage.lowercase().contains(f)
+                val queryOk = q.isBlank() ||
+                    item.senderOrTitle.lowercase().contains(q) ||
+                    item.body.lowercase().contains(q)
+                appOk && queryOk && item.supportsInlineReply
+            }.take(limit)
+        }
+
+        fun sendInlineReply(
+            context: Context,
+            target: CapturedNotification,
+            replyMessage: String
+        ): com.example.intelligence.ActionExecutionResult {
+            val cleanReply = replyMessage.trim()
+            if (cleanReply.isBlank()) {
+                return com.example.intelligence.ActionExecutionResult(
+                    success = false,
+                    toolName = "notification_inline_reply",
+                    target = target.senderOrTitle,
+                    userMessage = "Reply message was empty; nothing sent.",
+                    failureReason = "Empty message body"
+                )
+            }
+            val replyIntent = target.replyActionIntent
+            val remoteInputs = target.replyRemoteInputs
+            if (replyIntent == null || remoteInputs.isEmpty()) {
+                return com.example.intelligence.ActionExecutionResult(
+                    success = false,
+                    toolName = "notification_inline_reply",
+                    target = target.senderOrTitle,
+                    userMessage = "No active Android inline-reply handle is available for ${target.senderOrTitle}.",
+                    failureReason = "Notification action lacks RemoteInput",
+                    rootCause = com.example.intelligence.FailureRootCause.ACTIVITY_NOT_FOUND
+                )
+            }
+            return try {
+                val fillIntent = android.content.Intent()
+                val bundle = android.os.Bundle()
+                remoteInputs.forEach { input ->
+                    bundle.putCharSequence(input.resultKey, cleanReply)
+                }
+                android.app.RemoteInput.addResultsToIntent(remoteInputs.toTypedArray(), fillIntent, bundle)
+                replyIntent.send(context.applicationContext, 0, fillIntent)
+                com.example.intelligence.ActionExecutionResult(
+                    success = true,
+                    toolName = "notification_inline_reply",
+                    target = target.senderOrTitle,
+                    methodUsed = "Android RemoteInput (${target.appName})",
+                    packageLaunched = target.appPackage,
+                    userMessage = "Sent your ${target.appName} reply to ${target.senderOrTitle}: \"$cleanReply\""
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Inline RemoteInput reply failed for ${target.senderOrTitle}", e)
+                com.example.intelligence.ActionExecutionResult(
+                    success = false,
+                    toolName = "notification_inline_reply",
+                    target = target.senderOrTitle,
+                    userMessage = "Could not send inline reply to ${target.senderOrTitle}: ${e.localizedMessage ?: "PendingIntent expired"}.",
+                    failureReason = e.localizedMessage ?: "Inline reply send exception",
+                    rootCause = com.example.intelligence.FailureRootCause.UNKNOWN
+                )
+            }
         }
 
         @Synchronized
@@ -143,6 +224,32 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val appLabel = resolveFriendlyAppName(pkg)
         val isEmail = isEmailPackage(pkg)
 
+        val vault = runCatching { com.example.data.JarvisVaultRepository.getInstance(applicationContext) }.getOrNull()
+        val settings = vault?.loadSettings() ?: com.example.model.JarvisSettingsState()
+
+        val classification = com.example.intelligence.NotificationPriorityEngine.evaluateFromAndroidContext(
+            context = this,
+            packageName = pkg,
+            appName = appLabel,
+            title = title,
+            body = text,
+            category = sbn.notification.category,
+            isOngoing = sbn.isOngoing,
+            isEmail = isEmail,
+            isUrgentWatcher = false,
+            isScam = false,
+            settings = settings
+        )
+
+        if (!classification.shouldNotifyUser) {
+            Log.d(TAG, "Notification suppressed by priority engine: ${classification.suppressReason}")
+            return
+        }
+
+        val replyAction = sbn.notification.actions?.firstOrNull { act ->
+            act.actionIntent != null && !act.remoteInputs.isNullOrEmpty()
+        }
+
         recordNotification(
             CapturedNotification(
                 appPackage = pkg,
@@ -151,7 +258,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 body = text,
                 isEmail = isEmail,
                 timestampMillis = sbn.postTime,
-                contentIntent = sbn.notification.contentIntent
+                contentIntent = sbn.notification.contentIntent,
+                notificationKey = sbn.key.orEmpty(),
+                replyActionIntent = replyAction?.actionIntent,
+                replyRemoteInputs = replyAction?.remoteInputs?.toList().orEmpty(),
+                replyActionLabel = replyAction?.title?.toString().orEmpty()
             )
         )
 

@@ -2,6 +2,10 @@ package com.example.intelligence
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.intelligence.inventory.CodeAnalysisAndFormattingTools
+import com.example.intelligence.inventory.DiagnosticSeverity
+import com.example.intelligence.inventory.SandboxId
+import com.example.intelligence.inventory.SandboxProtectionEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +31,19 @@ enum class CodeLanguage(
         </html>
         """.trimIndent()
     ),
+    CSS(
+        "CSS",
+        "css",
+        """
+        .card {
+          background: #1d1f25;
+          border: 1px solid #2e323c;
+          border-radius: 14px;
+          padding: 16px;
+          color: #f4f5f7;
+        }
+        """.trimIndent()
+    ),
     JAVASCRIPT(
         "JavaScript",
         "js",
@@ -35,11 +52,19 @@ enum class CodeLanguage(
         console.log("Carnot Efficiency:", efficiency(600, 300) + "%");
         """.trimIndent()
     ),
-    CSS(
-        "CSS",
-        "css",
+    TYPESCRIPT(
+        "TypeScript",
+        "ts",
         """
-        .card { background: #1d1f25; border: 1px solid #2e323c; border-radius: 14px; padding: 16px; color: #f4f5f7; }
+        interface MetricResult {
+          label: string;
+          value: number;
+        }
+
+        function formatMetric(metric: MetricResult): string {
+          return `${'$'}{metric.label}: ${'$'}{metric.value.toFixed(2)}`;
+        }
+        console.log(formatMetric({ label: "Stress (MPa)", value: 80.5 }));
         """.trimIndent()
     ),
     PYTHON(
@@ -52,24 +77,15 @@ enum class CodeLanguage(
         print("Axial Stress (MPa):", result)
         """.trimIndent()
     ),
-    KOTLIN(
-        "Kotlin",
-        "kt",
+    C(
+        "C",
+        "c",
         """
-        fun main() {
-            val status = "JARVIS Lab Module Ready"
-            println(status)
-        }
-        """.trimIndent()
-    ),
-    JAVA(
-        "Java",
-        "java",
-        """
-        public class LabTool {
-            public static void main(String[] args) {
-                System.out.println("Java Prototype Initialized");
-            }
+        #include <stdio.h>
+
+        int main(void) {
+            printf("C Module Active\n");
+            return 0;
         }
         """.trimIndent()
     ),
@@ -84,11 +100,95 @@ enum class CodeLanguage(
         }
         """.trimIndent()
     ),
+    JAVA(
+        "Java",
+        "java",
+        """
+        public class LabTool {
+            public static void main(String[] args) {
+                System.out.println("Java Prototype Initialized");
+            }
+        }
+        """.trimIndent()
+    ),
+    KOTLIN(
+        "Kotlin",
+        "kt",
+        """
+        fun main() {
+            val status = "JARVIS Lab Module Ready"
+            println(status)
+        }
+        """.trimIndent()
+    ),
     SQL(
         "SQL",
         "sql",
         """
+        CREATE TABLE IF NOT EXISTS courses (course_code TEXT, course_title TEXT, credit_units INTEGER);
+        INSERT INTO courses VALUES ('MEE 201', 'Thermodynamics I', 3), ('CSC 202', 'Algorithms', 3);
         SELECT course_code, course_title, credit_units FROM courses ORDER BY credit_units DESC;
+        """.trimIndent()
+    ),
+    XML(
+        "XML",
+        "xml",
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <manifest package="com.jarvis.lab">
+            <service name="SandboxWorker" exported="false" />
+        </manifest>
+        """.trimIndent()
+    ),
+    JSON(
+        "JSON",
+        "json",
+        """
+        {
+          "module": "jarvis-inventory",
+          "version": "1.0.0",
+          "sandboxed": true
+        }
+        """.trimIndent()
+    ),
+    PHP(
+        "PHP",
+        "php",
+        """
+        <?php
+        function greetUser(string ${'$'}name): string {
+            return "Ready: " . htmlspecialchars(${'$'}name, ENT_QUOTES, 'UTF-8');
+        }
+        echo greetUser("Engineer");
+        ?>
+        """.trimIndent()
+    ),
+    MARKDOWN(
+        "Markdown",
+        "md",
+        """
+        # J.A.R.V.I.S. Documentation
+        - Verified architecture notes
+        - Sandbox isolation boundaries
+        """.trimIndent()
+    ),
+    YAML(
+        "YAML",
+        "yaml",
+        """
+        service: jarvis-sandbox
+        network:
+          enabled: false
+          allowlist: []
+        """.trimIndent()
+    ),
+    BASH(
+        "Bash",
+        "sh",
+        """
+        #!/usr/bin/env bash
+        set -euo pipefail
+        echo "Shell diagnostic script ready"
         """.trimIndent()
     )
 }
@@ -195,17 +295,17 @@ class InventoryWorkspaceEngine(
     val simulationLabEngine: SimulationLabEngine,
     val agentFactoryEngine: AgentFactoryEngine,
     private val securityAgent: SecurityAgent,
-    private val historyStore: GlobalHistoryStore? = null
+    private val historyStore: GlobalHistoryStore? = null,
+    val sandboxProtection: SandboxProtectionEngine = SandboxProtectionEngine(context, securityAgent)
 ) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val qaIsolatedPrefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(QA_ISOLATED_PREFS_NAME, Context.MODE_PRIVATE)
+    private val qaIsolatedPrefs: SharedPreferences
+        get() = sandboxProtection.isolatedPrefs(SandboxId.TEST_SANDBOX)
 
-    private val qaSandboxRoot: File by lazy {
-        File(context.filesDir, "jarvis_qa_sandbox").apply { if (!exists()) mkdirs() }
-    }
+    private val qaSandboxRoot: File
+        get() = sandboxProtection.rootDir(SandboxId.TEST_SANDBOX)
 
     private val _prototypes = MutableStateFlow(loadPrototypes())
     val prototypes: StateFlow<List<LabPrototypeItem>> = _prototypes.asStateFlow()
@@ -308,7 +408,14 @@ class InventoryWorkspaceEngine(
                     executionTimeMs = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
                 )
             }
-            CodeLanguage.KOTLIN, CodeLanguage.JAVA, CodeLanguage.CPP -> {
+            CodeLanguage.KOTLIN, CodeLanguage.JAVA, CodeLanguage.CPP, CodeLanguage.C,
+            CodeLanguage.TYPESCRIPT, CodeLanguage.PHP, CodeLanguage.XML, CodeLanguage.JSON,
+            CodeLanguage.MARKDOWN, CodeLanguage.YAML, CodeLanguage.BASH -> {
+                val extraPreview = if (language == CodeLanguage.MARKDOWN) {
+                    "<html><body style='background:#141519;color:#f3f4f6;font-family:sans-serif;padding:16px;white-space:pre-wrap;'>" +
+                        code.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") +
+                        "</body></html>"
+                } else null
                 val checkSummary = buildString {
                     appendLine("Static Syntax & Structure Check (${language.displayName}): ${if (issues.isEmpty()) "PASSED" else "${issues.size} issue(s)"}")
                     if (issues.isNotEmpty()) {
@@ -319,13 +426,16 @@ class InventoryWorkspaceEngine(
                         appendLine("Detected output statement(s):")
                         prints.forEach { appendLine("  > $it") }
                     }
-                    appendLine("Note: On-device Android does not bundle javac/kotlinc/g++ toolchains; full static analysis ran cleanly.")
+                    if (language in setOf(CodeLanguage.KOTLIN, CodeLanguage.JAVA, CodeLanguage.CPP, CodeLanguage.C, CodeLanguage.PHP, CodeLanguage.TYPESCRIPT, CodeLanguage.BASH)) {
+                        appendLine("Note: On-device Android does not bundle external native compilers/runtimes for ${language.displayName}; full static diagnostics ran cleanly.")
+                    }
                 }
                 CodeExecutionResult(
                     language = language,
                     syntaxValid = issues.isEmpty(),
                     issues = issues,
                     outputText = checkSummary.trim(),
+                    htmlPreviewPayload = extraPreview,
                     executionTimeMs = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
                 )
             }
@@ -705,36 +815,11 @@ class InventoryWorkspaceEngine(
             issues.add("Source code is empty.")
             return issues
         }
-        when (language) {
-            CodeLanguage.KOTLIN, CodeLanguage.JAVA, CodeLanguage.CPP, CodeLanguage.JAVASCRIPT, CodeLanguage.CSS -> {
-                var curly = 0
-                var paren = 0
-                code.forEach { ch ->
-                    when (ch) {
-                        '{' -> curly++
-                        '}' -> curly--
-                        '(' -> paren++
-                        ')' -> paren--
-                    }
-                    if (curly < 0) issues.add("Unexpected closing '}'")
-                    if (paren < 0) issues.add("Unexpected closing ')'")
-                }
-                if (curly > 0) issues.add("$curly unclosed '{'")
-                if (paren > 0) issues.add("$paren unclosed '('")
-            }
-            CodeLanguage.HTML -> {
-                if (!code.contains("<") || !code.contains(">")) {
-                    issues.add("No valid HTML tags found.")
-                }
-            }
-            CodeLanguage.PYTHON -> {
-                var paren = 0
-                code.forEach { if (it == '(') paren++ else if (it == ')') paren-- }
-                if (paren != 0) issues.add("Unbalanced parentheses in Python script.")
-            }
-            CodeLanguage.SQL -> {
-                if (!code.contains(";")) issues.add("Missing trailing ';'")
-            }
+        val diagnostics = CodeAnalysisAndFormattingTools.inspectDiagnostics(language, code)
+        diagnostics.filter { it.severity == DiagnosticSeverity.ERROR || it.severity == DiagnosticSeverity.WARNING }
+            .forEach { issues.add("Line ${it.line}: ${it.message}") }
+        if (language == CodeLanguage.HTML && (!code.contains("<") || !code.contains(">"))) {
+            issues.add("No valid HTML tags found.")
         }
         return issues.distinct()
     }

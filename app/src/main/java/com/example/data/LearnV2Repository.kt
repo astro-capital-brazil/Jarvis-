@@ -83,6 +83,24 @@ class LearnV2Repository(context: Context) {
         }
     }
 
+    fun editAndTruncateStudyMessage(sessionId: String, messageId: String, editedText: String): StudySession? {
+        val clean = editedText.trim()
+        if (clean.isEmpty()) return null
+        val target = _studySessions.value.firstOrNull { it.id == sessionId } ?: return null
+        val idx = target.messages.indexOfFirst { it.id == messageId }
+        if (idx < 0) return null
+        val updatedMessages = target.messages.take(idx + 1).mapIndexed { i, m ->
+            if (i == idx) m.copy(text = clean, isEdited = true) else m
+        }
+        val updatedSession = target.copy(
+            messages = updatedMessages,
+            awaitingUnderstandConfirm = false,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        upsertStudySession(updatedSession)
+        return updatedSession
+    }
+
     fun appendAttemptRecord(record: LearnAttemptRecord) {
         val updated = listOf(record) + _learnHistory.value
         _learnHistory.value = updated
@@ -103,6 +121,9 @@ class LearnV2Repository(context: Context) {
                         isFromUser = mo.optBoolean("isFromUser", true),
                         text = mo.optString("text"),
                         attachmentLabel = mo.optString("attachmentLabel").takeIf { it.isNotBlank() },
+                        attachmentPath = mo.optString("attachmentPath").takeIf { it.isNotBlank() },
+                        attachmentMimeType = mo.optString("attachmentMimeType").takeIf { it.isNotBlank() },
+                        isEdited = mo.optBoolean("isEdited", false),
                         timestampMillis = mo.optLong("timestampMillis", System.currentTimeMillis())
                     )
                 }
@@ -132,6 +153,9 @@ class LearnV2Repository(context: Context) {
                     put("isFromUser", m.isFromUser)
                     put("text", m.text)
                     put("attachmentLabel", m.attachmentLabel.orEmpty())
+                    put("attachmentPath", m.attachmentPath.orEmpty())
+                    put("attachmentMimeType", m.attachmentMimeType.orEmpty())
+                    put("isEdited", m.isEdited)
                     put("timestampMillis", m.timestampMillis)
                 })
             }

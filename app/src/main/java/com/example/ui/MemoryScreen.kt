@@ -464,12 +464,11 @@ fun MemoryScreen(
                     }
                 }
 
-                MemoryFactRow("Boss Name:", profile?.userName ?: "Elijah Limson")
-                MemoryFactRow("University:", profile?.school ?: "Modibbo Adama University (MAU), Yola")
-                MemoryFactRow("Courses & Level:", profile?.courses ?: "MEE 201, MEE 202, MEE 203, MTH 201, GST 201 (200L Mech Eng)")
-                MemoryFactRow("Home City:", "Gombe (Weather & Local Context)")
-                MemoryFactRow("Close Friends:", profile?.friends ?: "Michael Yakubu, David, Simon, Joseph")
-                MemoryFactRow("Custom Style:", profile?.customMemory ?: "Gombe & MAU Yola Mech Eng 200L vibes • Multi-modal Super-Intelligence")
+                MemoryFactRow("Preferred Name:", profile?.userName?.takeIf { it.isNotBlank() } ?: "User")
+                MemoryFactRow("Institution:", profile?.school?.takeIf { it.isNotBlank() } ?: "Not set")
+                MemoryFactRow("Courses & Focus:", profile?.courses?.takeIf { it.isNotBlank() } ?: "Not set")
+                MemoryFactRow("Local Context:", profile?.customMemory?.takeIf { it.isNotBlank() } ?: "Configured dynamically from memory")
+                MemoryFactRow("Contacts:", profile?.friends?.takeIf { it.isNotBlank() } ?: "Not set")
             }
         }
 

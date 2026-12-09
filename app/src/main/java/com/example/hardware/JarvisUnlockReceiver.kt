@@ -16,12 +16,20 @@ class JarvisUnlockReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        if (action == Intent.ACTION_USER_PRESENT || action == Intent.ACTION_SCREEN_ON) {
+        if (action == Intent.ACTION_USER_PRESENT) {
             Log.d(TAG, "Device unlock event received: $action")
             try {
-                val vault = JarvisVaultRepository(context.applicationContext)
-                vault.markDeviceUnlockedNow()
-                onDeviceUnlockedCallback?.invoke()
+                val vault = JarvisVaultRepository.getInstance(context.applicationContext)
+                val settings = vault.loadSettings()
+                if (com.example.intelligence.GoodMorningIntelligenceEngine.canTriggerMorningBriefing(
+                        System.currentTimeMillis(),
+                        settings,
+                        isScreenUnlockedInteractive = true
+                    )
+                ) {
+                    vault.markDeviceUnlockedNow()
+                    onDeviceUnlockedCallback?.invoke()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Unlock handler warning", e)
             }

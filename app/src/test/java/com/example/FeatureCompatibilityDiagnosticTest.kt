@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.JarvisAiRepository
 import com.example.data.JarvisCredentialVault
@@ -357,9 +358,17 @@ class FeatureCompatibilityDiagnosticTest {
                 }
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("diag_notifier_bar").assertIsDisplayed()
-            composeRule.onNodeWithTag("main_more_menu_btn").assertIsDisplayed()
+            composeRule.onNodeWithTag("main_hamburger_menu_btn").assertIsDisplayed()
             composeRule.onNodeWithTag("chat_text_input").assertIsDisplayed()
+
+            // Navigate to Settings -> System Diagnostics where diagnostic notifier is housed cleanly
+            composeRule.onNodeWithTag("main_hamburger_menu_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("menu_item_settings").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_tab_system").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("diag_notifier_bar").assertIsDisplayed()
         } finally {
             speech.release()
         }

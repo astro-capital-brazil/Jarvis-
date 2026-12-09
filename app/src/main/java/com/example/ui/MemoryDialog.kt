@@ -49,12 +49,12 @@ fun MemoryDialog(
         customMemory: String
     ) -> Unit
 ) {
-    var userName by remember(profile) { mutableStateOf(profile?.userName ?: "Elijah Limson (Boss)") }
-    var school by remember(profile) { mutableStateOf(profile?.school ?: "Modibbo Adama University (MAU), Yola") }
-    var courses by remember(profile) { mutableStateOf(profile?.courses ?: "MEE 201, MEE 202, MEE 203, MTH 201, GST 201") }
-    var friends by remember(profile) { mutableStateOf(profile?.friends ?: "Michael Yakubu, David, Simon, Joseph") }
-    var yesterdayNote by remember(profile) { mutableStateOf(profile?.yesterdayNote ?: "") }
-    var customMemory by remember(profile) { mutableStateOf(profile?.customMemory ?: "Lives in Gombe • Mechanical Engineering 200 Level") }
+    var userName by remember(profile) { mutableStateOf(profile?.userName.orEmpty()) }
+    var school by remember(profile) { mutableStateOf(profile?.school.orEmpty()) }
+    var courses by remember(profile) { mutableStateOf(profile?.courses.orEmpty()) }
+    var friends by remember(profile) { mutableStateOf(profile?.friends.orEmpty()) }
+    var yesterdayNote by remember(profile) { mutableStateOf(profile?.yesterdayNote.orEmpty()) }
+    var customMemory by remember(profile) { mutableStateOf(profile?.customMemory.orEmpty()) }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(

@@ -79,7 +79,8 @@ class IntelligenceOrchestrator(
     val personalKnowledgeUniverse: PersonalKnowledgeUniverse? = null,
     val opportunityEngine: OpportunityIntelligenceEngine? = null,
     val learningLabEngine: AutonomousLearningLabEngine? = null,
-    val interactionEngine: HumanInteractionIntelligenceEngine? = null
+    val interactionEngine: HumanInteractionIntelligenceEngine? = null,
+    val internalBrainManager: JarvisInternalBrainManager? = null
 ) {
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastRepeatableAction: (() -> ActionExecutionResult)? = null
@@ -107,7 +108,73 @@ class IntelligenceOrchestrator(
         }.awaitAll()
     }
 
+    private fun recordOutcomeToBrainPipeline(rawCommand: String, outcome: OrchestratorOutcome): OrchestratorOutcome {
+        val brain = internalBrainManager ?: return outcome
+        when (outcome) {
+            is OrchestratorOutcome.ExecutedReply -> {
+                val res = outcome.results
+                val status = when {
+                    res.any {
+                        !it.success && (
+                            it.rootCause == FailureRootCause.PERMISSION_DENIED ||
+                                it.failureReason?.contains("permission", ignoreCase = true) == true ||
+                                it.userMessage.contains("grant ", ignoreCase = true) ||
+                                it.userMessage.contains("permission", ignoreCase = true)
+                            )
+                    } -> AutonomousOutcomeStatus.BLOCKED_MISSING_PERMISSION
+                    res.any { !it.success } -> AutonomousOutcomeStatus.FAILED
+                    else -> AutonomousOutcomeStatus.COMPLETED
+                }
+                brain.recordPipelineOutcome(
+                    command = rawCommand,
+                    stage = AutonomousExecutionStage.REPORT,
+                    status = status,
+                    summary = outcome.replyText.lineSequence().firstOrNull().orEmpty().ifBlank { outcome.categoryTag }
+                )
+            }
+            is OrchestratorOutcome.NeedsConfirmation -> {
+                brain.recordPipelineOutcome(
+                    command = rawCommand,
+                    stage = AutonomousExecutionStage.AUTHORISE,
+                    status = AutonomousOutcomeStatus.UNTESTED,
+                    summary = "Awaiting authorization: ${outcome.pending.title}"
+                )
+            }
+            is OrchestratorOutcome.ClarifyFirst -> {
+                brain.recordPipelineOutcome(
+                    command = rawCommand,
+                    stage = AutonomousExecutionStage.UNDERSTAND,
+                    status = AutonomousOutcomeStatus.UNTESTED,
+                    summary = "Clarification requested: ${outcome.question.take(80)}"
+                )
+            }
+            is OrchestratorOutcome.DelegateToReasoningAi -> Unit
+        }
+        return outcome
+    }
+
     fun processCommand(
+        rawInput: String,
+        autonomyLevel: AutonomyLevel,
+        hasActivePdfOrStudyTopic: Boolean,
+        onOpenStudyWorkspace: () -> String,
+        onRunFullDiagnosticsText: () -> String,
+        liveBrainReportOverride: String? = null
+    ): OrchestratorOutcome {
+        return recordOutcomeToBrainPipeline(
+            rawCommand = rawInput,
+            outcome = processCommandCore(
+                rawInput = rawInput,
+                autonomyLevel = autonomyLevel,
+                hasActivePdfOrStudyTopic = hasActivePdfOrStudyTopic,
+                onOpenStudyWorkspace = onOpenStudyWorkspace,
+                onRunFullDiagnosticsText = onRunFullDiagnosticsText,
+                liveBrainReportOverride = liveBrainReportOverride
+            )
+        )
+    }
+
+    private fun processCommandCore(
         rawInput: String,
         autonomyLevel: AutonomyLevel,
         hasActivePdfOrStudyTopic: Boolean,
@@ -354,7 +421,7 @@ class IntelligenceOrchestrator(
                 priority = if (lowerCmd.contains("critical") || lowerCmd.contains("urgent")) MissionPriority.HIGH else MissionPriority.NORMAL,
                 subtasks = listOf(
                     MissionSubtask(title = "Prepare workspace for ${cleanGoal.take(36)}", actionHint = "study_prep"),
-                    MissionSubtask(title = "Verify completion & notify Boss", actionHint = "notify")
+                    MissionSubtask(title = "Verify completion & notify user", actionHint = "notify")
                 )
             )
             cognitiveCoordinator?.recordStage(CoreCognitiveAbility.ACT, "Mission scheduled=${mission.title} new=$createdNew", 92)

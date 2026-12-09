@@ -135,7 +135,7 @@ class JarvisAiRepository(
                 null to (caption ?: "No image was returned by Gemini image generation.")
             }
         } catch (e: TimeoutCancellationException) {
-            null to "Image generation timed out after 60 seconds, Boss. Please try again."
+            null to "Image generation timed out after 60 seconds. Please try again."
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -169,7 +169,7 @@ class JarvisAiRepository(
                 null to (caption ?: "No refined image was returned by the model.")
             }
         } catch (e: TimeoutCancellationException) {
-            null to "Image refinement timed out after 60 seconds, Boss. Please try again."
+            null to "Image refinement timed out after 60 seconds. Please try again."
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -195,7 +195,8 @@ class JarvisAiRepository(
         earlierConversationRecap: String = "",
         preferSupabaseBrain: Boolean = true,
         intelligenceContextAddendum: String = "",
-        preferredBrain: BrainId = BrainId.GROQ
+        preferredBrain: BrainId = BrainId.GROQ,
+        preferredAddress: String = "Sir"
     ): Flow<String> = flow {
         val systemInstruction = JarvisPromptEngine.buildChatSystemInstruction(
             mode = mode,
@@ -210,7 +211,8 @@ class JarvisAiRepository(
             generalMemorySummary = generalMemorySummary,
             relevantMemoriesSummary = relevantMemoriesSummary,
             earlierConversationRecap = earlierConversationRecap,
-            intelligenceContextAddendum = intelligenceContextAddendum
+            intelligenceContextAddendum = intelligenceContextAddendum,
+            preferredAddress = preferredAddress
         )
 
         val historyTurns = JarvisPromptEngine.buildChatHistoryTurns(recentMessages, userMessage)
@@ -444,12 +446,14 @@ class JarvisAiRepository(
         request: String,
         memory: UserProfileMemory?
     ): String {
+        val studentName = memory?.userName?.takeIf { it.isNotBlank() } ?: "the student"
+        val schoolContext = memory?.school?.takeIf { it.isNotBlank() } ?: "university level"
         val prompt = """
-            You are JARVIS writing a complete, university-grade assignment for ${memory?.userName ?: "Elijah Limson"} (Modibbo Adama University, MAU Yola — Mechanical Engineering, 200 Level, Gombe).
+            You are JARVIS writing a complete, university-grade assignment for $studentName ($schoolContext).
             Request: "$request"
 
             Format cleanly in plain text (no markdown symbols like ** or ##) suitable for direct printing into an A4 PDF:
-            1. Title & Course Header (MAU Yola — Department of Mechanical Engineering)
+            1. Title & Course Header ($schoolContext)
             2. Introduction / Objective
             3. Theory, Governing Equations & Step-by-Step Analysis / Worked Calculations
             4. Practical Engineering Applications
@@ -473,13 +477,16 @@ class JarvisAiRepository(
         request: String,
         memory: UserProfileMemory?
     ): String {
+        val studentName = memory?.userName?.takeIf { it.isNotBlank() } ?: "the user"
+        val schoolContext = memory?.school?.takeIf { it.isNotBlank() } ?: "university"
+        val coursesContext = memory?.courses?.takeIf { it.isNotBlank() } ?: "core enrolled courses"
         val prompt = """
-            You are JARVIS creating a realistic university semester timetable JSON array for ${memory?.userName ?: "Elijah Limson"} — Mechanical Engineering 200 Level at Modibbo Adama University (MAU), Yola.
-            Courses context: ${memory?.courses ?: "MEE 201, MEE 202, MEE 203, MTH 201, GST 201"}
+            You are JARVIS creating a realistic semester timetable JSON array for $studentName ($schoolContext).
+            Courses context: $coursesContext
             User request: "$request"
 
             Return ONLY a valid JSON array of 6 to 8 class objects (no markdown fences, no extra text) with exact keys:
-            [{"courseCode":"MEE 201","dayOfWeek":"Monday","timeLabel":"8:00 AM","venue":"SEET Lecture Theatre","lecturer":"Engr. Dr. Bello"}]
+            [{"courseCode":"COURSE 101","dayOfWeek":"Monday","timeLabel":"8:00 AM","venue":"Main Lecture Hall","lecturer":"Course Lecturer"}]
         """.trimIndent()
 
         val sb = StringBuilder()
@@ -528,7 +535,7 @@ class JarvisAiRepository(
     ): String {
         val count = questionCount.coerceIn(5, 30)
         val prompt = """
-            You are JARVIS generating a CBT Mock Exam JSON array of $count unique multiple-choice questions for $courseCode (${memory?.school ?: "MAU Yola"} — 200L Mechanical Engineering / university level).
+            You are JARVIS generating a CBT Mock Exam JSON array of $count unique multiple-choice questions for $courseCode (${memory?.school?.takeIf { it.isNotBlank() } ?: "university level"}).
             Return ONLY a valid JSON array (no markdown fences) with exact keys per item:
             [{"question":"...","options":["A text","B text","C text","D text"],"correctIndex":0,"explanation":"Step-by-step teacher explanation"}]
         """.trimIndent()
@@ -550,7 +557,7 @@ class JarvisAiRepository(
         memory: UserProfileMemory?
     ): String {
         val prompt = """
-            Create a 5-slide university presentation outline in JSON array format for "${topic}" (${memory?.school ?: "MAU Yola"} — Mechanical Engineering 200L).
+            Create a 5-slide university presentation outline in JSON array format for "${topic}" (${memory?.school?.takeIf { it.isNotBlank() } ?: "academic & professional level"}).
             Return ONLY a JSON array (no markdown fences):
             [{"heading":"Slide 1: Title & Overview","body":"Clear concise bullet points in plain text"}]
         """.trimIndent()
@@ -585,7 +592,8 @@ class JarvisAiRepository(
         researchContext: String = "",
         intelligenceContextAddendum: String = "",
         studentPerformanceSummary: String = "",
-        preferredBrain: BrainId? = null
+        preferredBrain: BrainId? = null,
+        preferredAddress: String = "Sir"
     ): Flow<String> = flow {
         val systemInstruction = JarvisPromptEngine.buildStudySystemPrompt(
             persona = persona,
@@ -595,7 +603,8 @@ class JarvisAiRepository(
             relevantMemoriesSummary = relevantMemoriesSummary,
             researchContext = researchContext,
             intelligenceContextAddendum = intelligenceContextAddendum,
-            studentPerformanceSummary = studentPerformanceSummary
+            studentPerformanceSummary = studentPerformanceSummary,
+            preferredAddress = preferredAddress
         )
         val historyTurns = JarvisPromptEngine.buildStudyHistoryTurns(history, userMessage)
 

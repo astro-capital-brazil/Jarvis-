@@ -105,7 +105,7 @@ class CommunicationIntelligenceEngine {
         contextOrPrompt: String,
         languageHint: String = "English"
     ): EmailDraftSpec {
-        val cleanSubj = subject.trim().ifBlank { "Follow-up from Boss" }
+        val cleanSubj = subject.trim().ifBlank { "Follow-up Update" }
         val cleanBody = contextOrPrompt.trim().ifBlank {
             "Hello,\n\nI am writing to follow up on our recent update. Please let me know your availability.\n\nBest regards."
         }

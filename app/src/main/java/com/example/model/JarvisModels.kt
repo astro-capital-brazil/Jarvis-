@@ -9,7 +9,7 @@ import com.google.firebase.firestore.ServerTimestamp
 
 enum class JarvisMode(val label: String) {
     NORMAL("Normal Mode"),
-    JIST("Cruise Mode"),
+    JIST("Conversational"),
     STUDY("Teacher Mode"),
     ROAST("Roast Mode"),
     HYPE("Hype Mode"),
@@ -91,12 +91,12 @@ enum class VoiceStyle(val label: String) {
 data class UserProfileMemory(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val userName: String = "Elijah Limson (Boss)",
-    val school: String = "Modibbo Adama University (MAU), Yola",
-    val courses: String = "MEE 201, MEE 202, MEE 203, MTH 201, GST 201",
-    val friends: String = "Michael Yakubu, David, Simon, Joseph",
-    val yesterdayNote: String = "Studied Mechanical Engineering 200L (Thermodynamics & Fluid Mechanics) for MAU Yola.",
-    val customMemory: String = "Lives in Gombe. Mechanical Engineering 200 Level student at MAU, Yola. Prefers crisp American English phrasing with a calm British voice accent.",
+    val userName: String = "",
+    val school: String = "",
+    val courses: String = "",
+    val friends: String = "",
+    val yesterdayNote: String = "",
+    val customMemory: String = "",
     val voiceGender: String = VoiceGender.MALE.name,
     val jokesUsedToday: List<String> = emptyList(),
     val lastJokeDate: String = "",
@@ -137,7 +137,7 @@ data class NoteItem(
     val userId: String = "",
     val title: String = "",
     val content: String = "",
-    val courseCode: String = "MEE 201",
+    val courseCode: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -156,7 +156,7 @@ data class SavedImageItem(
 data class PdfVaultItem(
     val id: String,
     val title: String,
-    val subject: String = "Mechanical Eng",
+    val subject: String = "General Study",
     val filePath: String = "",
     val summaryText: String = "",
     val extractedContent: String = "",
@@ -214,6 +214,22 @@ data class CallButlerLog(
     val actionTaken: String = "Auto-rejected during class"
 )
 
+data class JarvisUiLayoutConfig(
+    val showDiagnosticBannerInChat: Boolean = false,
+    val showDiagnosticInSettings: Boolean = true,
+    val hideModeBadgesInChat: Boolean = true,
+    val floatingHudCompactMode: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class SavedChatSession(
+    val id: String,
+    val title: String,
+    val preview: String,
+    val messageCount: Int,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
 data class JarvisSettingsState(
     val morningGreetingEnabled: Boolean = true,
     val greetingStartHour: Int = 6,
@@ -239,7 +255,15 @@ data class JarvisSettingsState(
     val reminderLeadMinutes: Set<Int> = setOf(60, 30, 15, 10, 5),
     val ambientAlertsEnabled: Boolean = true,
     val ambientStorageAlertsEnabled: Boolean = true,
-    val crossDeviceRelayEnabled: Boolean = false
+    val crossDeviceRelayEnabled: Boolean = false,
+    val preferredAddress: String = "Sir",
+    val lowBatteryThresholdPercent: Int = 20,
+    val quietHoursEnabled: Boolean = false,
+    val quietStartHour: Int = 23,
+    val quietEndHour: Int = 6,
+    val announceNotificationsWhenLocked: Boolean = false,
+    val suppressChargerSpam: Boolean = true,
+    val suppressMediaPlaybackSpam: Boolean = true
 )
 
 data class SystemConsciousnessState(
@@ -284,11 +308,11 @@ data class HealthSleepLog(
 )
 
 data class EmergencyProfile(
-    val bloodGroup: String = "O+",
-    val genotype: String = "AA",
-    val emergencyContacts: String = "Mummy, Ghee (Michael Yakubu)",
+    val bloodGroup: String = "",
+    val genotype: String = "",
+    val emergencyContacts: String = "",
     val emergencyPhone: String = "",
-    val medicalNotes: String = "No known drug allergies"
+    val medicalNotes: String = ""
 )
 
 data class ScamAlertItem(
@@ -362,12 +386,12 @@ data class QuizQuestion(
     val options: List<String>,
     val correctIndex: Int,
     val explanation: String,
-    val courseCode: String = "MEE 201"
+    val courseCode: String = "Study"
 )
 
 data class QuizState(
-    val courseCode: String = "MEE 201",
-    val topic: String = "Thermodynamics & Cycles",
+    val courseCode: String = "Study",
+    val topic: String = "Core Concepts",
     val questions: List<QuizQuestion> = emptyList(),
     val questionCountTarget: Int = 10,
     val selectedAnswers: Map<Int, Int> = emptyMap(),
@@ -396,6 +420,10 @@ data class ChatMessageRecord(
     val text: String = "",
     val mood: String = JarvisMode.JIST.name,
     val hasImage: Boolean = false,
+    val attachmentPath: String = "",
+    val attachmentMimeType: String = "",
+    val attachmentLabel: String = "",
+    val isEdited: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -465,7 +493,8 @@ data class DraftReplyState(
 data class PendingImageAttachment(
     val bitmap: Bitmap,
     val label: String,
-    val isHandwrittenNote: Boolean = false
+    val isHandwrittenNote: Boolean = false,
+    val savedFilePath: String? = null
 )
 
 sealed interface UiState<out T> {

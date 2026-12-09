@@ -142,7 +142,7 @@ class AutonomousDecisionEngine(
 
         val reason = when {
             secCheck != null -> "Security gate: $secCheck"
-            best.riskTier.equals("HIGH", ignoreCase = true) -> "High-impact action requires explicit Boss confirmation"
+            best.riskTier.equals("HIGH", ignoreCase = true) -> "High-impact action requires explicit user confirmation"
             !best.reversible -> "Irreversible change requires explicit confirmation"
             requiresConfirm -> "Autonomy ${autonomyLevel.label} requests approval before acting"
             else -> null

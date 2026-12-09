@@ -83,15 +83,16 @@ object JarvisPromptEngine {
         generalMemorySummary: String,
         relevantMemoriesSummary: String = "",
         earlierConversationRecap: String = "",
-        intelligenceContextAddendum: String = ""
+        intelligenceContextAddendum: String = "",
+        preferredAddress: String = "Sir"
     ): String {
-        val name = memory?.userName?.takeIf { it.isNotBlank() } ?: "Elijah Limson (Boss)"
-        val school = memory?.school?.takeIf { it.isNotBlank() } ?: "Modibbo Adama University (MAU), Yola"
-        val courses = memory?.courses?.takeIf { it.isNotBlank() } ?: "MEE 201, MEE 202, MEE 203, MTH 201, GST 201"
-        val friends = memory?.friends?.takeIf { it.isNotBlank() } ?: "Michael Yakubu, David, Simon, Joseph"
+        val address = preferredAddress.trim().ifBlank { "Sir" }
+        val name = memory?.userName?.takeIf { it.isNotBlank() } ?: address
+        val school = memory?.school?.takeIf { it.isNotBlank() }.orEmpty()
+        val courses = memory?.courses?.takeIf { it.isNotBlank() }.orEmpty()
+        val friends = memory?.friends?.takeIf { it.isNotBlank() }.orEmpty()
         val yesterday = memory?.yesterdayNote.orEmpty()
-        val custom = memory?.customMemory?.takeIf { it.isNotBlank() }
-            ?: "Lives in Gombe. Mechanical Engineering 200L at MAU Yola."
+        val custom = memory?.customMemory?.takeIf { it.isNotBlank() }.orEmpty()
 
         val pendingTasksText = tasks.filter { !it.completed }
             .take(10)
@@ -176,18 +177,29 @@ object JarvisPromptEngine {
             """.trimIndent()
         }
 
+        val profileContextLines = buildList {
+            add("- User preferred form of address: $address${if (name != address) " (Name: $name)" else ""}")
+            if (school.isNotBlank()) add("- School/Institution: $school")
+            if (courses.isNotBlank()) add("- Enrolled Courses: $courses")
+            if (friends.isNotBlank()) add("- Saved Circle: $friends")
+            if (custom.isNotBlank()) add("- User Profile Notes: $custom")
+            if (yesterday.isNotBlank()) add("- Yesterday Note: $yesterday")
+            add("- Pending tasks: $pendingTasksText")
+            add("- Timetable: $timetableText")
+            add("- Saved PDFs: $pdfsText")
+        }.joinToString("\n")
+
         return """
             ${coreIntelligenceDirective(voiceStyle)}
+
+            ADDRESSING & BOUNDARY RULE:
+            - Address the user naturally and respectfully as "$address" occasionally where appropriate — never force it into every sentence and NEVER use "Boss" unless the user explicitly asked to be called "Boss".
+            - Treat ONLY facts present below or saved in memory as known. Never guess or invent unverified personal details (location, school, courses, contacts, or medical info).
 
             $modeDirective
 
             PERSISTENT USER CONTEXT (reference accurately only when relevant):
-            - User: $name | City: Gombe | School: $school | Courses: $courses
-            - Close circle: $friends
-            - Notes & profile: $custom${if (yesterday.isNotBlank()) " | Yesterday: $yesterday" else ""}
-            - Pending tasks: $pendingTasksText
-            - Timetable: $timetableText
-            - Saved PDFs: $pdfsText
+            $profileContextLines
             - Timeline logs:
             $timelineText
             - Recent cross-app activity:
@@ -206,10 +218,14 @@ object JarvisPromptEngine {
         relevantMemoriesSummary: String = "",
         researchContext: String = "",
         intelligenceContextAddendum: String = "",
-        studentPerformanceSummary: String = ""
+        studentPerformanceSummary: String = "",
+        preferredAddress: String = "Sir"
     ): String {
+        val address = preferredAddress.trim().ifBlank { "Sir" }
         val humanIntentDirective = """
-        STUDY INTENT & HUMAN CONVERSATION DIRECTIVE:
+        STUDY INTENT & PERSONALITY PARITY DIRECTIVE:
+        - You are the EXACT SAME J.A.R.V.I.S. from Main Chat: sharp, warm, encouraging, witty, human, and never robotic.
+        - Address the student naturally as "$address" where appropriate (never "Boss" unless explicitly chosen).
         - Understand the student's true intention before responding.
         - If the student is greeting you ("hi", "hello", "how far", "good afternoon"), joking, teasing, or chatting casually, reply warmly, wittily, and naturally as JARVIS first before gently steering into study, without forcing textbook headings or robotic check questions.
         - Effortlessly understand Nigerian English, Pidgin ("abeg explain this thermodynamics give me", "make i study physics", "you dey craze", "wetin be this"), slang, and colloquial phrasing. Translate their intent into the academic concept requested.
@@ -282,8 +298,10 @@ object JarvisPromptEngine {
         memory: UserProfileMemory?,
         isScreenCapture: Boolean,
         isHandwrittenNote: Boolean,
-        voiceStyle: VoiceStyle
+        voiceStyle: VoiceStyle,
+        preferredAddress: String = "Sir"
     ): Pair<String, String> {
+        val address = memory?.userName?.takeIf { it.isNotBlank() } ?: preferredAddress.ifBlank { "Sir" }
         val cleanPrompt = userPrompt.trim().ifBlank {
             when {
                 isHandwrittenNote -> "Transcribe this handwritten note or board completely, clean up unclear phrasing, and explain the concepts step by step."
@@ -294,21 +312,21 @@ object JarvisPromptEngine {
         }
         val roleDirective = when {
             isHandwrittenNote -> """
-                Analyze a photo of handwritten notes, whiteboard, or textbook page for ${memory?.userName ?: "Boss"}:
+                Analyze a photo of handwritten notes, whiteboard, or textbook page for $address:
                 1. Start lines 1–2 with `TITLE: <concise title>` and `SUBJECT: <course or topic>`.
                 2. Transcribe all visible text, formulas, and diagram labels accurately.
                 3. Explain key concepts and worked steps clearly.
             """.trimIndent()
             isScreenCapture -> """
-                Inspect a live screenshot of ${memory?.userName ?: "Boss"}'s phone screen:
+                Inspect a live screenshot of $address's phone screen:
                 - Read all visible text, numbers, equations, code, chats, or UI carefully without inventing details not on screen.
                 - Explain step by step, solve visible problems cleanly, or translate if requested.
             """.trimIndent()
             mode == JarvisMode.STUDY -> """
-                Solve an uploaded study problem or diagram for ${memory?.userName ?: "Boss"}:
+                Solve an uploaded study problem or diagram for $address:
                 - State given data, governing formulas, step-by-step substitution, and final answer with units.
             """.trimIndent()
-            else -> "Examine the uploaded image accurately and answer ${memory?.userName ?: "Boss"}'s request concisely and thoroughly."
+            else -> "Examine the uploaded image accurately and answer $address's request concisely and thoroughly."
         }
         val sys = """
             ${coreIntelligenceDirective(voiceStyle)}
@@ -321,11 +339,13 @@ object JarvisPromptEngine {
         pdfItem: PdfVaultItem,
         userPrompt: String,
         memory: UserProfileMemory?,
-        voiceStyle: VoiceStyle
+        voiceStyle: VoiceStyle,
+        preferredAddress: String = "Sir"
     ): Pair<String, String> {
+        val address = memory?.userName?.takeIf { it.isNotBlank() } ?: preferredAddress.ifBlank { "Sir" }
         val sys = """
             ${coreIntelligenceDirective(voiceStyle)}
-            Analyze saved PDF "${pdfItem.title}" (Subject: ${pdfItem.subject}, ${pdfItem.pageCount} pages) for ${memory?.userName ?: "Boss"}.
+            Analyze saved PDF "${pdfItem.title}" (Subject: ${pdfItem.subject}, ${pdfItem.pageCount} pages) for $address.
             Summary: ${pdfItem.summaryText.take(1500)}
             Extracted Text: ${pdfItem.extractedContent.take(6500)}
             - Base answers strictly on the PDF content and attached page images; distinguish what is explicitly in the handout from general background explanation.

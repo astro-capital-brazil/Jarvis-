@@ -228,36 +228,8 @@ class JarvisSpeechManager(private val context: Context) {
             return overlap >= 0.45f
         }
 
-        fun sanitizeForSpeech(raw: String): String {
-            return raw
-                .replace(Regex("\\[STUDIO_IMG:[^\\]]+\\]"), " ")
-                .replace(Regex("https?://\\S+"), "link available on screen")
-                .replace(Regex("[\\uD83C-\\uDBFF\\uDC00-\\uDFFF]+"), " ")
-                .replace(Regex("[\\u2600-\\u27BF\\uFE0F\\u200D]+"), " ")
-                .replace("²", " squared ")
-                .replace("³", " cubed ")
-                .replace("√", " square root of ")
-                .replace("π", " pi ")
-                .replace("Δ", " delta ")
-                .replace("η", " eta ")
-                .replace("σ", " sigma ")
-                .replace("ε", " epsilon ")
-                .replace("θ", " theta ")
-                .replace("→", " gives ")
-                .replace("≥", " greater than or equal to ")
-                .replace("≤", " less than or equal to ")
-                .replace("≠", " not equal to ")
-                .replace("≈", " approximately ")
-                .replace("**", "")
-                .replace("__", "")
-                .replace(Regex("---+"), " ")
-                .replace(Regex("\\*[^*\\n]{1,45}\\*"), " ") // strip *dramatic stage directions* for clean voice
-                .replace(Regex("[*_`#>$]"), "")
-                .replace("\n", ". ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-                .take(3200)
-        }
+        fun sanitizeForSpeech(raw: String): String =
+            com.example.intelligence.NaturalSpeechNormalizer.normalizeForSpeech(raw, maxLength = 3200)
 
         fun applyMcuJarvisVoice(engine: TextToSpeech, gender: VoiceGender, speedRate: Float = 1.0f) {
             val defaultPersona = if (gender == VoiceGender.FEMALE) {
@@ -473,7 +445,8 @@ class JarvisSpeechManager(private val context: Context) {
         fastOneShot: Boolean = true
     ) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            val msg = "No Speech Recognition app/service found on this device (install Google app/Speech Services). Type below, Boss."
+            val addr = runCatching { com.example.data.JarvisVaultRepository(context.applicationContext).getPreferredAddress() }.getOrDefault("Sir")
+            val msg = "No Speech Recognition app/service found on this device (install Google app/Speech Services). Type below, $addr."
             _lastDiagnosticError.value = msg
             onError(msg)
             return
@@ -527,9 +500,10 @@ class JarvisSpeechManager(private val context: Context) {
                             return
                         }
 
+                        val addr = runCatching { com.example.data.JarvisVaultRepository(context.applicationContext).getPreferredAddress() }.getOrDefault("Sir")
                         val message = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH -> "I didn't hear words clearly, Boss. Speak closer and try again."
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No voice detected. Tap the JARVIS icon and speak right away, Boss."
+                            SpeechRecognizer.ERROR_NO_MATCH -> "I didn't hear words clearly, $addr. Speak closer and try again."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No voice detected. Tap the JARVIS icon and speak right away, $addr."
                             SpeechRecognizer.ERROR_AUDIO -> "Microphone hardware audio error on device."
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required — grant it once in Permissions."
                             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech engine was busy; tap mic again in a moment."
@@ -557,7 +531,8 @@ class JarvisSpeechManager(private val context: Context) {
                             _lastDiagnosticError.value = null
                             onResult(spoken)
                         } else {
-                            onError("Nothing recognized, Boss. Try again.")
+                            val addr = runCatching { com.example.data.JarvisVaultRepository(context.applicationContext).getPreferredAddress() }.getOrDefault("Sir")
+                            onError("Nothing recognized, $addr. Try again.")
                         }
                     }
 

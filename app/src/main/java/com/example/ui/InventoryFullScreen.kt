@@ -1,12 +1,9 @@
 package com.example.ui
 
-import android.annotation.SuppressLint
-import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,43 +11,39 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,17 +52,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.example.intelligence.AutonomousDevStage
+import com.example.intelligence.AutonomousDevPipelineState
+import com.example.intelligence.CodeExecutionResult
 import com.example.intelligence.CodeLanguage
+import com.example.intelligence.GlobalHistoryEvent
 import com.example.intelligence.HistoryDomain
-import com.example.intelligence.PrototypeKind
-import com.example.intelligence.PrototypeLifecycleStatus
+import com.example.intelligence.LabPrototypeItem
 import com.example.intelligence.VerifiedAppRecord
-import com.example.ui.theme.AlertCrimson
+import com.example.ui.inventory.AppsAndMapWorkspacePane
+import com.example.ui.inventory.AppsSubSection
+import com.example.ui.inventory.CodeBaseTopTab
+import com.example.ui.inventory.CodeBaseWorkspacePane
+import com.example.ui.inventory.LabSubSection
+import com.example.ui.inventory.LabWorkspacePane
+import com.example.ui.inventory.TestSubSection
+import com.example.ui.inventory.TestWorkspacePane
+import com.example.ui.inventory.languageAccentColor
 import com.example.ui.theme.ArcCyan
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.HudSurface
@@ -77,7 +77,6 @@ import com.example.ui.theme.HudSurfaceBorder
 import com.example.ui.theme.HudSurfaceElevated
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StarkGold
-import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.viewmodel.JarvisViewModel
@@ -89,44 +88,300 @@ enum class InventoryCategoryTab(val label: String) {
     APPS("APPS")
 }
 
-private enum class CodeBaseTopTab(val label: String) {
-    CODE_EDITOR("CODE EDITOR"),
-    PREVIEW("PREVIEW"),
-    SUPPORT("SUPPORT")
-}
-
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun InventoryFullScreen(
     viewModel: JarvisViewModel,
-    prototypes: List<com.example.intelligence.LabPrototypeItem>,
+    prototypes: List<LabPrototypeItem>,
     verifiedApps: List<VerifiedAppRecord>,
-    autonomousPipeline: com.example.intelligence.AutonomousDevPipelineState,
-    codeExecutionResult: com.example.intelligence.CodeExecutionResult?,
-    globalHistory: List<com.example.intelligence.GlobalHistoryEvent>,
+    autonomousPipeline: AutonomousDevPipelineState,
+    codeExecutionResult: CodeExecutionResult?,
+    globalHistory: List<GlobalHistoryEvent>,
     onBack: () -> Unit
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     var activeCategory by remember { mutableStateOf(InventoryCategoryTab.CODE_BASE) }
     var codeBaseTab by remember { mutableStateOf(CodeBaseTopTab.CODE_EDITOR) }
+    var labSubSection by remember { mutableStateOf(LabSubSection.PROTOTYPES) }
+    var testSubSection by remember { mutableStateOf(TestSubSection.TEST_SUITES) }
+    var appsSubSection by remember { mutableStateOf(AppsSubSection.VERIFIED_APPS) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var showLanguagePicker by remember { mutableStateOf(false) }
 
-    // CODE BASE state
+    // Shared CODE BASE / workspace state preserved across sections
     var selectedLang by remember { mutableStateOf(CodeLanguage.HTML) }
     var fileNameInput by remember { mutableStateOf("app_preview.html") }
     var codeEditorContent by remember { mutableStateOf(CodeLanguage.HTML.starterSnippet) }
+
+    // Floating Code Base Support Dialog state
     var supportQuestion by remember { mutableStateOf("") }
     var supportReply by remember { mutableStateOf("") }
     var showFloatingSupportDialog by remember { mutableStateOf(false) }
 
-    // LAB & AUTONOMOUS DEV state
-    var protoName by remember { mutableStateOf("") }
-    var protoDesc by remember { mutableStateOf("") }
-    var protoKind by remember { mutableStateOf(PrototypeKind.APP) }
-    var autoGoalInput by remember { mutableStateOf("") }
-    var labMathOrSqlInput by remember { mutableStateOf("101325 * (0.08 / 0.02)") }
-
-    // APPS workspace modal state
+    // Verified App inspection dialog state
     var openedVerifiedApp by remember { mutableStateOf<VerifiedAppRecord?>(null) }
+
+    val requestedDestination by viewModel.requestedInventoryDestination.collectAsState()
+    LaunchedEffect(requestedDestination) {
+        when (requestedDestination) {
+            "CODE_BASE" -> {
+                activeCategory = InventoryCategoryTab.CODE_BASE
+                viewModel.clearRequestedInventoryDestination()
+            }
+            "LAB" -> {
+                activeCategory = InventoryCategoryTab.LAB
+                viewModel.clearRequestedInventoryDestination()
+            }
+            "TEST" -> {
+                activeCategory = InventoryCategoryTab.TEST
+                viewModel.clearRequestedInventoryDestination()
+            }
+            "APPS" -> {
+                activeCategory = InventoryCategoryTab.APPS
+                viewModel.clearRequestedInventoryDestination()
+            }
+        }
+    }
+
+    val currentLangAccent = languageAccentColor(selectedLang)
+
+    val menuSections = remember(activeCategory, codeBaseTab, labSubSection, testSubSection, appsSubSection, selectedLang, showHistorySheet) {
+        val list = mutableListOf<GptMenuSection>()
+
+        // 1. ACTIVE WORKSPACE SUB-SECTIONS (Contextual at top)
+        when (activeCategory) {
+            InventoryCategoryTab.CODE_BASE -> {
+                list.add(
+                    GptMenuSection(
+                        heading = "CODE BASE TOOLS",
+                        items = listOf(
+                            GptMenuActionItem(
+                                label = "Language (${selectedLang.displayName})",
+                                icon = Icons.Filled.Translate,
+                                testTag = "inventory_menu_language_btn",
+                                badgeText = ".${selectedLang.extension}",
+                                accentColor = currentLangAccent,
+                                onClick = {
+                                    showLanguagePicker = true
+                                    activeCategory = InventoryCategoryTab.CODE_BASE
+                                    showHistorySheet = false
+                                }
+                            ),
+                            GptMenuActionItem(
+                                label = "Code Editor",
+                                icon = Icons.Filled.Code,
+                                testTag = "codebase_subtab_code_editor",
+                                selected = activeCategory == InventoryCategoryTab.CODE_BASE && codeBaseTab == CodeBaseTopTab.CODE_EDITOR && !showHistorySheet,
+                                accentColor = currentLangAccent,
+                                onClick = {
+                                    activeCategory = InventoryCategoryTab.CODE_BASE
+                                    codeBaseTab = CodeBaseTopTab.CODE_EDITOR
+                                    showHistorySheet = false
+                                }
+                            ),
+                            GptMenuActionItem(
+                                label = "AI Lab",
+                                icon = Icons.Filled.AutoAwesome,
+                                testTag = "codebase_subtab_ai_lab",
+                                selected = activeCategory == InventoryCategoryTab.CODE_BASE && codeBaseTab == CodeBaseTopTab.AI_LAB && !showHistorySheet,
+                                accentColor = StarkGold,
+                                onClick = {
+                                    activeCategory = InventoryCategoryTab.CODE_BASE
+                                    codeBaseTab = CodeBaseTopTab.AI_LAB
+                                    showHistorySheet = false
+                                }
+                            ),
+                            GptMenuActionItem(
+                                label = "Live Preview",
+                                icon = Icons.Filled.Visibility,
+                                testTag = "codebase_subtab_preview",
+                                selected = activeCategory == InventoryCategoryTab.CODE_BASE && codeBaseTab == CodeBaseTopTab.PREVIEW && !showHistorySheet,
+                                accentColor = ArcCyan,
+                                onClick = {
+                                    activeCategory = InventoryCategoryTab.CODE_BASE
+                                    codeBaseTab = CodeBaseTopTab.PREVIEW
+                                    showHistorySheet = false
+                                }
+                            ),
+                            GptMenuActionItem(
+                                label = "Support Docs",
+                                icon = Icons.Filled.SupportAgent,
+                                testTag = "codebase_subtab_support",
+                                selected = activeCategory == InventoryCategoryTab.CODE_BASE && codeBaseTab == CodeBaseTopTab.SUPPORT && !showHistorySheet,
+                                accentColor = EmeraldOnline,
+                                onClick = {
+                                    activeCategory = InventoryCategoryTab.CODE_BASE
+                                    codeBaseTab = CodeBaseTopTab.SUPPORT
+                                    showHistorySheet = false
+                                }
+                            )
+                        )
+                    )
+                )
+            }
+            InventoryCategoryTab.LAB -> {
+                list.add(
+                    GptMenuSection(
+                        heading = "LAB SECTIONS",
+                        items = listOf(
+                            GptMenuActionItem(
+                                label = "AI Tools (21)",
+                                icon = Icons.Filled.AutoAwesome,
+                                testTag = "lab_subtab_ai_tools",
+                                selected = labSubSection == LabSubSection.AI_TOOLS && !showHistorySheet,
+                                onClick = { labSubSection = LabSubSection.AI_TOOLS; showHistorySheet = false }
+                            ),
+                            GptMenuActionItem(
+                                label = "Ethical Hacking Lab",
+                                icon = Icons.Filled.Security,
+                                testTag = "lab_subtab_ethical_hacking",
+                                selected = labSubSection == LabSubSection.ETHICAL_HACKING && !showHistorySheet,
+                                onClick = { labSubSection = LabSubSection.ETHICAL_HACKING; showHistorySheet = false }
+                            ),
+                            GptMenuActionItem(
+                                label = "Prototypes & Sim",
+                                icon = Icons.Filled.Science,
+                                testTag = "lab_subtab_prototypes",
+                                selected = labSubSection == LabSubSection.PROTOTYPES && !showHistorySheet,
+                                onClick = { labSubSection = LabSubSection.PROTOTYPES; showHistorySheet = false }
+                            ),
+                            GptMenuActionItem(
+                                label = "Lab Sandbox",
+                                icon = Icons.Filled.Shield,
+                                testTag = "lab_subtab_lab_sandbox",
+                                selected = labSubSection == LabSubSection.LAB_SANDBOX && !showHistorySheet,
+                                onClick = { labSubSection = LabSubSection.LAB_SANDBOX; showHistorySheet = false }
+                            )
+                        )
+                    )
+                )
+            }
+            InventoryCategoryTab.TEST -> {
+                list.add(
+                    GptMenuSection(
+                        heading = "TEST SECTIONS",
+                        items = listOf(
+                            GptMenuActionItem(
+                                label = "6 Test Suites",
+                                icon = Icons.Filled.FactCheck,
+                                testTag = "test_subtab_test_suites",
+                                selected = testSubSection == TestSubSection.TEST_SUITES && !showHistorySheet,
+                                onClick = { testSubSection = TestSubSection.TEST_SUITES; showHistorySheet = false }
+                            ),
+                            GptMenuActionItem(
+                                label = "Prototype QA Pipeline",
+                                icon = Icons.Filled.Science,
+                                testTag = "test_subtab_prototype_qa",
+                                selected = testSubSection == TestSubSection.PROTOTYPE_QA && !showHistorySheet,
+                                onClick = { testSubSection = TestSubSection.PROTOTYPE_QA; showHistorySheet = false }
+                            ),
+                            GptMenuActionItem(
+                                label = "Test Sandbox",
+                                icon = Icons.Filled.Shield,
+                                testTag = "test_subtab_test_sandbox",
+                                selected = testSubSection == TestSubSection.TEST_SANDBOX && !showHistorySheet,
+                                onClick = { testSubSection = TestSubSection.TEST_SANDBOX; showHistorySheet = false }
+                            )
+                        )
+                    )
+                )
+            }
+            InventoryCategoryTab.APPS -> {
+                list.add(
+                    GptMenuSection(
+                        heading = "APPS SECTIONS",
+                        items = listOf(
+                            GptMenuActionItem(
+                                label = "Verified Apps",
+                                icon = Icons.Filled.Verified,
+                                testTag = "apps_subtab_verified_apps",
+                                selected = appsSubSection == AppsSubSection.VERIFIED_APPS && !showHistorySheet,
+                                onClick = { appsSubSection = AppsSubSection.VERIFIED_APPS; showHistorySheet = false }
+                            ),
+                            GptMenuActionItem(
+                                label = "Live Project Map",
+                                icon = Icons.Filled.Map,
+                                testTag = "apps_subtab_project_map",
+                                selected = appsSubSection == AppsSubSection.PROJECT_MAP && !showHistorySheet,
+                                onClick = { appsSubSection = AppsSubSection.PROJECT_MAP; showHistorySheet = false }
+                            ),
+                            GptMenuActionItem(
+                                label = "Self-Dev & Evolution",
+                                icon = Icons.Filled.AutoFixHigh,
+                                testTag = "apps_subtab_self_dev",
+                                selected = appsSubSection == AppsSubSection.SELF_DEV && !showHistorySheet,
+                                onClick = { appsSubSection = AppsSubSection.SELF_DEV; showHistorySheet = false }
+                            )
+                        )
+                    )
+                )
+            }
+        }
+
+        // 2. PRIMARY WORKSPACES (Always available)
+        list.add(
+            GptMenuSection(
+                heading = "WORKSPACES",
+                items = listOf(
+                    GptMenuActionItem(
+                        label = "CODE BASE",
+                        icon = Icons.Filled.Code,
+                        testTag = "inventory_tab_code_base",
+                        selected = activeCategory == InventoryCategoryTab.CODE_BASE && !showHistorySheet,
+                        accentColor = ArcCyan,
+                        onClick = {
+                            activeCategory = InventoryCategoryTab.CODE_BASE
+                            showHistorySheet = false
+                        }
+                    ),
+                    GptMenuActionItem(
+                        label = "LAB",
+                        icon = Icons.Filled.Science,
+                        testTag = "inventory_tab_lab",
+                        selected = activeCategory == InventoryCategoryTab.LAB && !showHistorySheet,
+                        accentColor = ArcCyan,
+                        onClick = {
+                            activeCategory = InventoryCategoryTab.LAB
+                            showHistorySheet = false
+                        }
+                    ),
+                    GptMenuActionItem(
+                        label = "TEST",
+                        icon = Icons.Filled.FactCheck,
+                        testTag = "inventory_tab_test",
+                        selected = activeCategory == InventoryCategoryTab.TEST && !showHistorySheet,
+                        accentColor = ArcCyan,
+                        onClick = {
+                            activeCategory = InventoryCategoryTab.TEST
+                            showHistorySheet = false
+                        }
+                    ),
+                    GptMenuActionItem(
+                        label = "APPS",
+                        icon = Icons.Filled.Apps,
+                        testTag = "inventory_tab_apps",
+                        selected = activeCategory == InventoryCategoryTab.APPS && !showHistorySheet,
+                        accentColor = ArcCyan,
+                        onClick = {
+                            activeCategory = InventoryCategoryTab.APPS
+                            showHistorySheet = false
+                        }
+                    ),
+                    GptMenuActionItem(
+                        label = "Workspace History",
+                        icon = Icons.Filled.History,
+                        testTag = "inventory_menu_history_btn",
+                        selected = showHistorySheet,
+                        accentColor = StarkGold,
+                        onClick = {
+                            showHistorySheet = true
+                        }
+                    )
+                )
+            )
+        )
+
+        list
+    }
 
     Box(
         modifier = Modifier
@@ -136,37 +391,28 @@ fun InventoryFullScreen(
             .testTag("inventory_fullscreen")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar
-            Surface(color = HudSurface, border = BorderStroke(1.dp, HudSurfaceBorder)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("inventory_back_btn")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Chat", tint = TextPrimary)
-                        }
-                        Icon(Icons.Filled.Code, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(8.dp))
-                        Text("Inventory", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
-                    }
-                    TextButton(onClick = { showHistorySheet = !showHistorySheet }) {
-                        Text(if (showHistorySheet) "Workspace" else "History", color = StarkGold)
-                    }
-                }
-            }
+            // GPT-style Workspace Top Bar with ☰ Menu
+            GptWorkspaceTopBar(
+                title = "Inventory",
+                subtitle = when {
+                    showHistorySheet -> "Global Activity History"
+                    activeCategory == InventoryCategoryTab.CODE_BASE -> "${selectedLang.displayName} • $fileNameInput"
+                    activeCategory == InventoryCategoryTab.LAB -> "LAB • ${labSubSection.label}"
+                    activeCategory == InventoryCategoryTab.TEST -> "TEST • ${testSubSection.label}"
+                    activeCategory == InventoryCategoryTab.APPS -> "APPS • ${appsSubSection.label}"
+                    else -> activeCategory.label
+                },
+                accentColor = if (activeCategory == InventoryCategoryTab.CODE_BASE) currentLangAccent else ArcCyan,
+                menuButtonTestTag = "inventory_gpt_menu_btn",
+                rightBadgeText = if (showHistorySheet) "History" else activeCategory.label,
+                onOpenMenu = { menuOpen = true }
+            )
 
             if (showHistorySheet) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(14.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item {
@@ -179,560 +425,75 @@ fun InventoryFullScreen(
                     }
                 }
             } else {
-                // 4 Main Inventory Categories: CODE BASE | LAB | TEST | APPS
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    InventoryCategoryTab.entries.forEach { cat ->
-                        FilterChip(
-                            selected = activeCategory == cat,
-                            onClick = { activeCategory = cat },
-                            label = { Text(cat.label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ArcCyan.copy(alpha = 0.22f),
-                                selectedLabelColor = ArcCyan
-                            ),
-                            modifier = Modifier.testTag("inventory_tab_${cat.name.lowercase()}")
-                        )
-                    }
-                }
-
-                when (activeCategory) {
-                    InventoryCategoryTab.CODE_BASE -> {
-                        // Top-level tabs inside CODE BASE: CODE EDITOR | PREVIEW | SUPPORT
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CodeBaseTopTab.entries.forEach { sub ->
-                                FilterChip(
-                                    selected = codeBaseTab == sub,
-                                    onClick = { codeBaseTab = sub },
-                                    label = { Text(sub.label, style = MaterialTheme.typography.labelSmall) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = StarkGold.copy(alpha = 0.2f),
-                                        selectedLabelColor = StarkGold
-                                    ),
-                                    modifier = Modifier.testTag("codebase_subtab_${sub.name.lowercase()}")
-                                )
-                            }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (activeCategory) {
+                        InventoryCategoryTab.CODE_BASE -> {
+                            CodeBaseWorkspacePane(
+                                viewModel = viewModel,
+                                activeSubTab = codeBaseTab,
+                                onSelectSubTab = { codeBaseTab = it },
+                                selectedLang = selectedLang,
+                                onSelectLang = { selectedLang = it },
+                                fileNameInput = fileNameInput,
+                                onUpdateFileName = { fileNameInput = it },
+                                codeEditorContent = codeEditorContent,
+                                onUpdateCodeContent = { codeEditorContent = it },
+                                codeExecutionResult = codeExecutionResult,
+                                onSentToLab = { activeCategory = InventoryCategoryTab.LAB },
+                                onSentToTest = { activeCategory = InventoryCategoryTab.TEST },
+                                showLanguagePicker = showLanguagePicker,
+                                onDismissLanguagePicker = { showLanguagePicker = false }
+                            )
                         }
 
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 760.dp)
-                                .align(Alignment.CenterHorizontally)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            when (codeBaseTab) {
-                                CodeBaseTopTab.CODE_EDITOR -> {
-                                    item {
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            CodeLanguage.entries.forEach { lang ->
-                                                FilterChip(
-                                                    selected = selectedLang == lang,
-                                                    onClick = {
-                                                        selectedLang = lang
-                                                        fileNameInput = "workspace_${lang.name.lowercase()}.${lang.extension}"
-                                                        codeEditorContent = lang.starterSnippet
-                                                    },
-                                                    label = { Text(lang.displayName, style = MaterialTheme.typography.labelSmall) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                    item {
-                                        OutlinedTextField(
-                                            value = fileNameInput,
-                                            onValueChange = { fileNameInput = it },
-                                            label = { Text("Workspace File Name") },
-                                            singleLine = true,
-                                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ArcCyan, unfocusedBorderColor = HudSurfaceBorder),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                    item {
-                                        OutlinedTextField(
-                                            value = codeEditorContent,
-                                            onValueChange = { codeEditorContent = it },
-                                            label = { Text("${selectedLang.displayName} Code Editor") },
-                                            minLines = 10,
-                                            maxLines = 18,
-                                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedContainerColor = HudSurfaceElevated,
-                                                unfocusedContainerColor = HudSurface,
-                                                focusedBorderColor = ArcCyan,
-                                                unfocusedBorderColor = HudSurfaceBorder,
-                                                focusedTextColor = TextPrimary,
-                                                unfocusedTextColor = TextPrimary
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("codebase_editor_input")
-                                        )
-                                    }
-                                    item {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = {
-                                                    viewModel.executeInventoryCode(selectedLang, fileNameInput, codeEditorContent)
-                                                    codeBaseTab = CodeBaseTopTab.PREVIEW
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = Color.Black),
-                                                modifier = Modifier.testTag("codebase_run_btn")
-                                            ) {
-                                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.size(4.dp))
-                                                Text("Run & Preview")
-                                            }
-                                            OutlinedButton(onClick = {
-                                                viewModel.saveSandboxLabFile(fileNameInput, codeEditorContent)
-                                            }) {
-                                                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.size(4.dp))
-                                                Text("Save")
-                                            }
-                                            OutlinedButton(onClick = {
-                                                viewModel.rollbackSandboxLabFile(fileNameInput)
-                                            }) {
-                                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.size(4.dp))
-                                                Text("Rollback")
-                                            }
-                                        }
-                                    }
-                                    item {
-                                        OutlinedButton(
-                                            onClick = {
-                                                viewModel.createLabPrototype(
-                                                    name = fileNameInput.substringBeforeLast(".").ifBlank { "Lab Build" },
-                                                    description = "Promoted from Code Base (${selectedLang.displayName})",
-                                                    kind = PrototypeKind.APP,
-                                                    language = selectedLang,
-                                                    sourceCode = codeEditorContent
-                                                )
-                                                activeCategory = InventoryCategoryTab.LAB
-                                            },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text("Send Snapshot to Lab Prototypes")
-                                        }
-                                    }
-                                }
-
-                                CodeBaseTopTab.PREVIEW -> {
-                                    item {
-                                        Surface(
-                                            color = HudSurface,
-                                            border = BorderStroke(1.dp, HudSurfaceBorder),
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                    Text("Runtime & Visual Preview", fontWeight = FontWeight.Bold, color = TextPrimary)
-                                                    Button(onClick = { viewModel.executeInventoryCode(selectedLang, fileNameInput, codeEditorContent) }) {
-                                                        Text("Refresh")
-                                                    }
-                                                }
-                                                val htmlPayload = codeExecutionResult?.htmlPreviewPayload
-                                                    ?: if (selectedLang == CodeLanguage.HTML) codeEditorContent else null
-                                                if (htmlPayload != null) {
-                                                    AndroidView(
-                                                        factory = { ctx ->
-                                                            WebView(ctx).apply {
-                                                                settings.javaScriptEnabled = true
-                                                                settings.allowFileAccess = false
-                                                                settings.allowContentAccess = false
-                                                                loadDataWithBaseURL(null, htmlPayload, "text/html", "utf-8", null)
-                                                            }
-                                                        },
-                                                        update = { wv ->
-                                                            wv.loadDataWithBaseURL(null, htmlPayload, "text/html", "utf-8", null)
-                                                        },
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .height(240.dp)
-                                                    )
-                                                }
-                                                Text(
-                                                    text = codeExecutionResult?.outputText ?: "Tap 'Run & Preview' to execute or analyze $fileNameInput.",
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                                    color = if (codeExecutionResult?.syntaxValid == false) AlertCrimson else EmeraldOnline
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                CodeBaseTopTab.SUPPORT -> {
-                                    item {
-                                        Surface(
-                                            color = HudSurface,
-                                            border = BorderStroke(1.dp, HudSurfaceBorder),
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text("Code Base Context Support", fontWeight = FontWeight.Bold, color = TextPrimary)
-                                                Text(
-                                                    "Ask about syntax checks, structure, or security on \"$fileNameInput\". You can also tap the floating Code Base support button.",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = TextSecondary
-                                                )
-                                                OutlinedTextField(
-                                                    value = supportQuestion,
-                                                    onValueChange = { supportQuestion = it },
-                                                    placeholder = { Text("Check errors or explain $fileNameInput...") },
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                                Button(onClick = {
-                                                    supportReply = viewModel.inventoryWorkspaceEngine.answerCodeBaseQuestion(
-                                                        fileNameInput, selectedLang, codeEditorContent, supportQuestion
-                                                    )
-                                                }) {
-                                                    Text("Ask Code Support")
-                                                }
-                                                if (supportReply.isNotBlank()) {
-                                                    Text(supportReply, style = MaterialTheme.typography.bodySmall, color = ArcCyan)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            item { Spacer(Modifier.height(72.dp)) }
+                        InventoryCategoryTab.LAB -> {
+                            LabWorkspacePane(
+                                viewModel = viewModel,
+                                subSection = labSubSection,
+                                prototypes = prototypes,
+                                selectedLang = selectedLang,
+                                activeCodeContent = codeEditorContent,
+                                onEditPrototypeInCodeBase = { proto ->
+                                    selectedLang = proto.primaryLanguage
+                                    fileNameInput = proto.entryFilePath.ifBlank { "${proto.name.lowercase().replace(" ", "_")}.${proto.primaryLanguage.extension}" }
+                                    codeEditorContent = proto.sourceCode
+                                    activeCategory = InventoryCategoryTab.CODE_BASE
+                                    codeBaseTab = CodeBaseTopTab.CODE_EDITOR
+                                },
+                                onSentPrototypeToTest = { activeCategory = InventoryCategoryTab.TEST }
+                            )
                         }
-                    }
 
-                    InventoryCategoryTab.LAB -> {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 760.dp)
-                                .align(Alignment.CenterHorizontally)
-                                .padding(horizontal = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            item {
-                                Surface(
-                                    color = HudSurface,
-                                    border = BorderStroke(1.dp, HudSurfaceBorder),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("Create Experimental Prototype / AI Assistant", fontWeight = FontWeight.Bold, color = TextPrimary)
-                                        Text("Experimental Lab builds are isolated and never appear in Verified Apps until Test QA passes.", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                        OutlinedTextField(
-                                            value = protoName,
-                                            onValueChange = { protoName = it },
-                                            label = { Text("Prototype / Assistant Name") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth().testTag("lab_proto_name_input")
-                                        )
-                                        OutlinedTextField(
-                                            value = protoDesc,
-                                            onValueChange = { protoDesc = it },
-                                            label = { Text("Purpose / Role / Behavior") },
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            PrototypeKind.entries.forEach { k ->
-                                                FilterChip(
-                                                    selected = protoKind == k,
-                                                    onClick = { protoKind = k },
-                                                    label = { Text(k.label, style = MaterialTheme.typography.labelSmall) }
-                                                )
-                                            }
-                                        }
-                                        Button(
-                                            onClick = {
-                                                viewModel.createLabPrototype(
-                                                    name = protoName.ifBlank { "Lab Experiment" },
-                                                    description = protoDesc,
-                                                    kind = protoKind,
-                                                    language = selectedLang,
-                                                    sourceCode = codeEditorContent
-                                                )
-                                                protoName = ""
-                                                protoDesc = ""
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = Color.Black),
-                                            modifier = Modifier.testTag("lab_create_proto_btn")
-                                        ) {
-                                            Text("Save in Lab (Unverified Draft)")
-                                        }
-                                    }
-                                }
-                            }
-                            item {
-                                Surface(
-                                    color = HudSurface,
-                                    border = BorderStroke(1.dp, HudSurfaceBorder),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("Simulation & Algorithm Runner", fontWeight = FontWeight.Bold, color = TextPrimary)
-                                        OutlinedTextField(
-                                            value = labMathOrSqlInput,
-                                            onValueChange = { labMathOrSqlInput = it },
-                                            label = { Text("Formula / Expression / SQL") },
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(onClick = { viewModel.runSimulationLabMath(labMathOrSqlInput) }) {
-                                                Text("Eval Math")
-                                            }
-                                            OutlinedButton(onClick = { viewModel.runSimulationLabSql(labMathOrSqlInput) }) {
-                                                Text("Run SQL")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            prototypes.forEach { proto ->
-                                item(key = proto.id) {
-                                    Surface(
-                                        color = HudSurface,
-                                        border = BorderStroke(1.dp, HudSurfaceBorder),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("${proto.name} (${proto.kind.label})", fontWeight = FontWeight.Bold, color = TextPrimary)
-                                                Text(proto.status.label, style = MaterialTheme.typography.labelSmall, color = StarkGold)
-                                            }
-                                            Text("File: ${proto.entryFilePath} • Lang: ${proto.primaryLanguage.displayName}", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Button(onClick = {
-                                                    viewModel.runIsolatedTestOnPrototype(proto.id)
-                                                    activeCategory = InventoryCategoryTab.TEST
-                                                }) {
-                                                    Text("Send to Isolated Test QA")
-                                                }
-                                                OutlinedButton(onClick = {
-                                                    fileNameInput = proto.entryFilePath
-                                                    selectedLang = proto.primaryLanguage
-                                                    codeEditorContent = proto.sourceCode
-                                                    activeCategory = InventoryCategoryTab.CODE_BASE
-                                                }) {
-                                                    Text("Edit Code")
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            item { Spacer(Modifier.height(24.dp)) }
+                        InventoryCategoryTab.TEST -> {
+                            TestWorkspacePane(
+                                viewModel = viewModel,
+                                subSection = testSubSection,
+                                prototypes = prototypes,
+                                autonomousPipeline = autonomousPipeline,
+                                activeFileName = fileNameInput,
+                                activeLanguage = selectedLang,
+                                activeCodeContent = codeEditorContent,
+                                onPromotedToApps = { activeCategory = InventoryCategoryTab.APPS }
+                            )
                         }
-                    }
 
-                    InventoryCategoryTab.TEST -> {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 760.dp)
-                                .align(Alignment.CenterHorizontally)
-                                .padding(horizontal = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            item {
-                                Surface(
-                                    color = HudSurface,
-                                    border = BorderStroke(1.dp, HudSurfaceBorder),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Icon(Icons.Filled.Science, contentDescription = null, tint = StarkGold, modifier = Modifier.size(18.dp))
-                                            Text("Autonomous Internal Dev Pipeline (Permission-Gated)", fontWeight = FontWeight.Bold, color = TextPrimary)
-                                        }
-                                        Text(autonomousPipeline.stage.label, style = MaterialTheme.typography.labelMedium, color = ArcCyan)
-                                        LinearProgressIndicator(progress = { autonomousPipeline.progressPercent / 100f }, modifier = Modifier.fillMaxWidth())
-                                        Text(autonomousPipeline.statusNote, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-
-                                        OutlinedTextField(
-                                            value = autoGoalInput,
-                                            onValueChange = { autoGoalInput = it },
-                                            label = { Text("New App or Assistant Goal") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(onClick = {
-                                                viewModel.requestAutonomousDevBuild(autoGoalInput.ifBlank { "Engineering Calculator Widget" }, protoKind)
-                                            }) {
-                                                Text("Request Build")
-                                            }
-                                            if (autonomousPipeline.stage == AutonomousDevStage.AWAITING_RUN_APPROVAL ||
-                                                autonomousPipeline.stage == AutonomousDevStage.PAUSED
-                                            ) {
-                                                Button(
-                                                    onClick = { viewModel.approveRunAutonomousDevBuild() },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldOnline, contentColor = Color.Black)
-                                                ) { Text("Approve & Run QA") }
-                                            }
-                                            if (autonomousPipeline.stage == AutonomousDevStage.AWAITING_PROMOTE_APPROVAL) {
-                                                Button(
-                                                    onClick = { viewModel.confirmPromoteAutonomousDevBuild() },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = Color.Black)
-                                                ) { Text("Confirm Register to Apps") }
-                                            }
-                                            if (autonomousPipeline.stage != AutonomousDevStage.IDLE) {
-                                                OutlinedButton(onClick = { viewModel.pauseAutonomousDevBuild() }) { Text("Pause") }
-                                                OutlinedButton(onClick = { viewModel.cancelAutonomousDevBuild() }) { Text("Cancel & Rollback", color = AlertCrimson) }
-                                            }
-                                        }
-                                    }
+                        InventoryCategoryTab.APPS -> {
+                            AppsAndMapWorkspacePane(
+                                viewModel = viewModel,
+                                subSection = appsSubSection,
+                                verifiedApps = verifiedApps,
+                                activeFileName = fileNameInput,
+                                activeLanguage = selectedLang,
+                                activeCodeContent = codeEditorContent,
+                                onOpenVerifiedApp = { app -> openedVerifiedApp = app },
+                                onOpenSourceInEditor = { app ->
+                                    fileNameInput = app.entryFilePath
+                                    selectedLang = app.primaryLanguage
+                                    codeEditorContent = app.sourceCode
+                                    activeCategory = InventoryCategoryTab.CODE_BASE
+                                    codeBaseTab = CodeBaseTopTab.CODE_EDITOR
                                 }
-                            }
-                            item {
-                                Surface(
-                                    color = HudSurfaceElevated,
-                                    border = BorderStroke(1.dp, HudSurfaceBorder),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Isolated QA Sandbox Guarantee: Uses separate jarvis_qa_sandbox/ storage and isolated preferences with automatic rollback. Unverified Lab items cannot enter Verified Apps until Functional, Integration, Performance, and Security tests all pass.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
-                                }
-                            }
-                            prototypes.forEach { proto ->
-                                val qa = proto.latestQaReport
-                                item(key = "qa_${proto.id}") {
-                                    Surface(
-                                        color = HudSurface,
-                                        border = BorderStroke(1.dp, if (qa?.allPassed == true) EmeraldOnline else HudSurfaceBorder),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text(proto.name, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                                Text(
-                                                    text = when {
-                                                        qa == null -> "Not Tested"
-                                                        qa.allPassed -> "ALL 4 PASSED"
-                                                        else -> "FAILED QA"
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = when {
-                                                        qa == null -> TextMuted
-                                                        qa.allPassed -> EmeraldOnline
-                                                        else -> AlertCrimson
-                                                    }
-                                                )
-                                            }
-                                            qa?.details?.forEach { line ->
-                                                Text("• $line", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                            }
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Button(
-                                                    onClick = { viewModel.runIsolatedTestOnPrototype(proto.id) },
-                                                    modifier = Modifier.testTag("test_run_qa_${proto.name}")
-                                                ) { Text("Run Isolated QA") }
-                                                Button(
-                                                    enabled = qa?.allPassed == true && proto.status != PrototypeLifecycleStatus.REGISTERED_APP,
-                                                    onClick = {
-                                                        viewModel.promoteLabPrototypeToApps(proto.id, userConfirmed = true)
-                                                        activeCategory = InventoryCategoryTab.APPS
-                                                    },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = Color.Black),
-                                                    modifier = Modifier.testTag("promote_app_btn")
-                                                ) { Text("Register in Apps") }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            item { Spacer(Modifier.height(24.dp)) }
-                        }
-                    }
-
-                    InventoryCategoryTab.APPS -> {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 760.dp)
-                                .align(Alignment.CenterHorizontally)
-                                .padding(horizontal = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (verifiedApps.isEmpty()) {
-                                item {
-                                    Surface(
-                                        color = HudSurface,
-                                        border = BorderStroke(1.dp, HudSurfaceBorder),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Icon(Icons.Filled.Apps, contentDescription = null, tint = TextMuted)
-                                            Text("No Verified Apps Registered Yet", fontWeight = FontWeight.Bold, color = TextPrimary)
-                                            Text(
-                                                "Build a prototype in Lab, run Isolated QA inside Test until all checks pass, then register it here cleanly.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = TextSecondary
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                verifiedApps.forEach { app ->
-                                    item(key = app.id) {
-                                        Surface(
-                                            color = HudSurface,
-                                            border = BorderStroke(1.dp, EmeraldOnline.copy(alpha = 0.55f)),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        Icon(Icons.Filled.Verified, contentDescription = "Verified App", tint = EmeraldOnline, modifier = Modifier.size(18.dp))
-                                                        Text(app.name, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                                    }
-                                                    Text("v${app.versionHistory.firstOrNull() ?: "1.0.0"}", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
-                                                }
-                                                Text(app.description, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                                Text(app.architectureSummary, style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    Button(onClick = { openedVerifiedApp = app }) { Text("Open & Run") }
-                                                    OutlinedButton(onClick = {
-                                                        fileNameInput = app.entryFilePath
-                                                        selectedLang = app.primaryLanguage
-                                                        codeEditorContent = app.sourceCode
-                                                        activeCategory = InventoryCategoryTab.CODE_BASE
-                                                        codeBaseTab = CodeBaseTopTab.CODE_EDITOR
-                                                    }) { Text("Source") }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            item { Spacer(Modifier.height(24.dp)) }
+                            )
                         }
                     }
                 }
@@ -787,7 +548,7 @@ fun InventoryFullScreen(
                         OutlinedTextField(
                             value = supportQuestion,
                             onValueChange = { supportQuestion = it },
-                            label = { Text("Ask about this code or error") },
+                            label = { Text("Ask about this code, syntax, or error") },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("codebase_support_popup_input")
@@ -813,9 +574,15 @@ fun InventoryFullScreen(
                             Spacer(Modifier.size(8.dp))
                             Button(
                                 onClick = {
-                                    supportReply = viewModel.inventoryWorkspaceEngine.answerCodeBaseQuestion(
+                                    val codeAnswer = viewModel.inventoryWorkspaceEngine.answerCodeBaseQuestion(
                                         fileNameInput, selectedLang, codeEditorContent, supportQuestion
                                     )
+                                    val docSupport = viewModel.aiLabEngine.querySupportDocumentation(
+                                        language = selectedLang,
+                                        query = supportQuestion,
+                                        currentCode = codeEditorContent
+                                    )
+                                    supportReply = "$codeAnswer\n\n$docSupport"
                                 },
                                 modifier = Modifier.testTag("codebase_support_popup_submit")
                             ) { Text("Inspect") }
@@ -824,13 +591,29 @@ fun InventoryFullScreen(
                 }
             }
         }
+
+        // GPT-Style Workspace Menu Drawer with top Dashboard button
+        GptWorkspaceMenuDrawer(
+            visible = menuOpen,
+            workspaceTitle = "Inventory",
+            dashboardTestTag = "inventory_back_btn",
+            sections = menuSections,
+            onDashboardClick = onBack,
+            onDismiss = { menuOpen = false }
+        )
     }
 
     openedVerifiedApp?.let { app ->
         AlertDialog(
             onDismissRequest = { openedVerifiedApp = null },
             containerColor = HudSurface,
-            title = { Text("${app.name} (v${app.versionHistory.firstOrNull() ?: "1.0.0"})", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    "${app.name} (v${app.versionHistory.firstOrNull() ?: "1.0.0"})",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Architecture: ${app.architectureSummary}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)

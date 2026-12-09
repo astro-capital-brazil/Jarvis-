@@ -64,6 +64,8 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
@@ -130,6 +132,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -186,6 +189,7 @@ fun JarvisScreen(
     val favourites by viewModel.favouritesState.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val gombeYolaWeather by viewModel.gombeYolaWeather.collectAsStateWithLifecycle()
+    val uiLayoutConfig by viewModel.uiLayoutConfig.collectAsStateWithLifecycle()
 
     val deviceControls by viewModel.deviceControls.collectAsStateWithLifecycle()
     val streamingReply by viewModel.streamingReply.collectAsStateWithLifecycle()
@@ -245,6 +249,7 @@ fun JarvisScreen(
     val studyOrchestratorStatus by viewModel.studyOrchestratorStatusState.collectAsStateWithLifecycle()
     val pendingStudyImage by viewModel.pendingStudyImageState.collectAsStateWithLifecycle()
     val replyingToStudyMessage by viewModel.replyingToStudyMessageState.collectAsStateWithLifecycle()
+    val studyDraftText by viewModel.studyDraftTextState.collectAsStateWithLifecycle()
     val learnAssessmentState by viewModel.learnAssessmentState.collectAsStateWithLifecycle()
     val learnHistory by viewModel.learnHistoryState.collectAsStateWithLifecycle()
     val selectedHistoryRecord by viewModel.selectedHistoryRecordState.collectAsStateWithLifecycle()
@@ -282,6 +287,7 @@ fun JarvisScreen(
     val codeExecutionResult by viewModel.codeExecutionResultState.collectAsStateWithLifecycle()
     val managementAssignments by viewModel.managementAssignmentsState.collectAsStateWithLifecycle()
     val ecosystemBackupPreview by viewModel.ecosystemBackupPreview.collectAsStateWithLifecycle()
+    val requestedInventoryDestination by viewModel.requestedInventoryDestination.collectAsStateWithLifecycle()
 
     val onRequestBatteryOptimization: () -> Unit = {
         viewModel.permissionManager.markBatteryAsked()
@@ -325,7 +331,11 @@ fun JarvisScreen(
     var showVoiceSettingsDialog by remember { mutableStateOf(false) }
     var showBriefingExpanded by remember { mutableStateOf(true) }
     var showCameraVisionModal by remember { mutableStateOf(false) }
-    var inputText by remember { mutableStateOf("") }
+    val inputText by viewModel.chatDraftText.collectAsStateWithLifecycle()
+    var chatPreviewImage by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var chatPreviewDoc by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var chatEditingMessage by remember { mutableStateOf<ChatMessageRecord?>(null) }
+    var chatEditDraftText by remember { mutableStateOf("") }
     var chatRefineImagePath by remember { mutableStateOf<String?>(null) }
     var chatRefinePrompt by remember { mutableStateOf("") }
     var showImageGenDialog by remember { mutableStateOf(false) }
@@ -338,6 +348,12 @@ fun JarvisScreen(
     LaunchedEffect(navigateToLearnSignal) {
         if (navigateToLearnSignal > 0) {
             selectedDestination = JarvisDestination.LEARN
+        }
+    }
+
+    LaunchedEffect(requestedInventoryDestination) {
+        if (requestedInventoryDestination != null) {
+            selectedDestination = JarvisDestination.INVENTORY
         }
     }
 
@@ -465,9 +481,7 @@ fun JarvisScreen(
                         }
                     )
 
-                    LiveDiagnosticNotifierBanner(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                    )
+                    // Diagnostic banner is managed internally and in Settings -> System Diagnostics
 
                     // Active recording banner if recording is active
                     AnimatedVisibility(visible = recordingStatus.state != com.example.intelligence.RecordingSessionState.IDLE) {
@@ -780,9 +794,15 @@ fun JarvisScreen(
                                         onOpenUrl = { url -> viewModel.openExternalUrl(url) },
                                         onCopyText = { txt -> clipboard.setText(AnnotatedString(txt)) },
                                         onReply = { viewModel.setReplyTarget(msg) },
+                                        onEdit = { cleanTxt ->
+                                            chatEditingMessage = msg
+                                            chatEditDraftText = cleanTxt
+                                        },
                                         onSpeakAloud = { txt -> viewModel.speakMessageAloud(txt) },
                                         onSaveAsNote = { txt -> viewModel.saveMessageAsNote(txt) },
                                         onExportPdf = { txt -> viewModel.exportMessageAsPdf(txt) },
+                                        onOpenImagePreview = { path, label -> chatPreviewImage = path to label },
+                                        onOpenDocPreview = { path, label, fallback -> chatPreviewDoc = Triple(path, label, fallback) },
                                         onRefineImage = { imgPath ->
                                             chatRefineImagePath = imgPath
                                             chatRefinePrompt = ""
@@ -991,12 +1011,12 @@ fun JarvisScreen(
 
                             BottomComposerBar(
                                 inputText = inputText,
-                                onInputChange = { inputText = it },
+                                onInputChange = { viewModel.updateChatDraft(it) },
                                 isListening = isListening,
                                 onOpenAttachments = { showAttachmentSheet = true },
                                 onSend = {
                                     val toSend = inputText.trim()
-                                    inputText = ""
+                                    viewModel.updateChatDraft("")
                                     if (JarvisResearchClassifier.isBareImageGenRequest(toSend)) {
                                         showImageGenDialog = true
                                     } else {
@@ -1119,6 +1139,13 @@ fun JarvisScreen(
                             studyEdgeFunctionSlug = it
                             viewModel.setStudyEdgeFunctionSlug(it)
                         },
+                        studyDraftText = studyDraftText,
+                        onUpdateStudyDraft = { viewModel.learnCoordinator.updateStudyDraft(it) },
+                        onEditStudyMessage = { id, edited -> viewModel.learnCoordinator.editAndResendStudyMessage(id, edited) },
+                        onGenerateStudyImage = { prompt -> viewModel.learnCoordinator.generateStudyAiImage(prompt) },
+                        onRefineStudyImage = { instr, path -> viewModel.learnCoordinator.refineStudyImage(instr, path) },
+                        onSaveStudyImageToGallery = { path -> viewModel.saveImageFileToGallery(path) },
+                        onShareStudyFile = { path, mime -> viewModel.shareFile(path, mime, null) },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -1237,6 +1264,75 @@ fun JarvisScreen(
                         globalHistory = globalHistory,
                         onBack = { selectedDestination = JarvisDestination.CHAT }
                     )
+                }
+            }
+        }
+
+        if (chatEditingMessage != null) {
+            val target = chatEditingMessage!!
+            BackHandler { chatEditingMessage = null }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .clickable { chatEditingMessage = null }
+                    .padding(18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = HudSurface,
+                    border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
+                        .clickable(enabled = false) {}
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            "Edit Message & Resend",
+                            color = ArcCyan,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = chatEditDraftText,
+                            onValueChange = { chatEditDraftText = it },
+                            placeholder = { Text("Edit your message", color = TextMuted) },
+                            singleLine = false,
+                            colors = hudTextFieldColors(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 84.dp, max = 160.dp)
+                                .testTag("chat_edit_message_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { chatEditingMessage = null }) {
+                                Text("Cancel", color = TextSecondary)
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    val updated = chatEditDraftText.trim()
+                                    if (updated.isNotBlank()) {
+                                        chatEditingMessage = null
+                                        viewModel.editAndResendMessage(target.id, updated, activity)
+                                    }
+                                },
+                                enabled = chatEditDraftText.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
+                                modifier = Modifier.testTag("chat_edit_resend_btn")
+                            ) {
+                                Text("Save & Resend", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1571,6 +1667,35 @@ fun JarvisScreen(
             }
         )
     }
+
+    if (chatPreviewImage != null) {
+        val (imgPath, caption) = chatPreviewImage!!
+        ZoomableImageViewerDialog(
+            imagePath = imgPath,
+            caption = caption,
+            onDismiss = { chatPreviewImage = null },
+            onSaveToGallery = { viewModel.saveImageFileToGallery(imgPath) },
+            onShare = { viewModel.shareFile(imgPath, "image/png", null) },
+            onRefine = {
+                chatRefineImagePath = imgPath
+                chatRefinePrompt = ""
+            }
+        )
+    }
+
+    if (chatPreviewDoc != null) {
+        val (docPath, docTitle, fallback) = chatPreviewDoc!!
+        DocumentPreviewDialog(
+            filePath = docPath,
+            title = docTitle,
+            fallbackText = fallback,
+            onDismiss = { chatPreviewDoc = null },
+            onShare = { viewModel.shareFile(docPath, "application/pdf", null) },
+            onAskAboutDocument = {
+                viewModel.updateChatDraft("Summarize and explain key points from $docTitle")
+            }
+        )
+    }
 }
 
 @Composable
@@ -1599,125 +1724,87 @@ private fun ChatTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
+                // Top Left: Hamburger menu icon (☰) matching reference image
+                Box {
+                    IconButton(
+                        onClick = { onToggleMenu(true) },
                         modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    isListening || isSpeaking -> StarkGold
-                                    isThinking -> ArcCyan
-                                    isOnline -> EmeraldOnline
-                                    else -> TextMuted
-                                }
-                            )
-                    )
-                    Column {
-                        Text(
-                            text = "J.A.R.V.I.S.",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
+                            .minimumInteractiveComponentSize()
+                            .testTag("main_hamburger_menu_btn")
+                    ) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Filled.Menu,
+                            contentDescription = "Open Navigation Menu",
+                            tint = TextPrimary
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = activeMode.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ArcCyan
-                            )
-                            Text("•", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            Text(
-                                text = if (isOnline) "Online" else "Local",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isOnline) EmeraldOnline else StarkGold
-                            )
-                            if (isScreenSharing) {
-                                Text("•", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                Text("Screen", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
-                            }
-                        }
+                    }
+
+                    // Exact menu destinations
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { onToggleMenu(false) },
+                        modifier = Modifier
+                            .background(HudSurfaceElevated)
+                            .border(1.dp, HudSurfaceBorder, RoundedCornerShape(8.dp))
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("SETTINGS", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                            leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null, tint = TextSecondary) },
+                            onClick = { onSelectDestination(JarvisDestination.SETTINGS) },
+                            modifier = Modifier.testTag("menu_item_settings")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("STUDY / LEARN", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                            leadingIcon = { Icon(Icons.Filled.School, contentDescription = null, tint = StarkGold) },
+                            onClick = { onSelectDestination(JarvisDestination.LEARN) },
+                            modifier = Modifier.testTag("menu_item_study_learn")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("INVENTORY", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null, tint = ArcCyan) },
+                            onClick = { onSelectDestination(JarvisDestination.INVENTORY) },
+                            modifier = Modifier.testTag("menu_item_inventory")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("MANAGEMENT", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                            leadingIcon = { Icon(Icons.Filled.Assignment, contentDescription = null, tint = ArcCyan) },
+                            onClick = { onSelectDestination(JarvisDestination.MANAGEMENT) },
+                            modifier = Modifier.testTag("menu_item_management")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("ACCESSIBILITY", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                            leadingIcon = { Icon(Icons.Filled.AccessibilityNew, contentDescription = null, tint = StarkGold) },
+                            onClick = { onSelectDestination(JarvisDestination.ACCESSIBILITY) },
+                            modifier = Modifier.testTag("menu_item_accessibility")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("SECURITY", color = TextPrimary, fontWeight = FontWeight.Medium) },
+                            leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = EmeraldOnline) },
+                            onClick = { onSelectDestination(JarvisDestination.SECURITY) },
+                            modifier = Modifier.testTag("menu_item_security")
+                        )
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onToggleMute,
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                // Top Right: Pill dropdown button (like "ChatGPT v" in reference image)
+                Surface(
+                    color = Color.White,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .clickable { onToggleMenu(true) }
+                        .testTag("chatgpt_style_pill_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                            contentDescription = if (isMuted) "Unmute voice" else "Mute voice",
-                            tint = if (isMuted) TextMuted else TextSecondary,
-                            modifier = Modifier.size(20.dp)
+                        Text(
+                            text = "Jarvis ∨",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold
                         )
-                    }
-
-                    Box {
-                        IconButton(
-                            onClick = { onToggleMenu(true) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("main_more_menu_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "Open Navigation Menu",
-                                tint = TextPrimary
-                            )
-                        }
-
-                        // Exact 6 menu destinations in strict required order
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { onToggleMenu(false) },
-                            modifier = Modifier
-                                .background(HudSurfaceElevated)
-                                .border(1.dp, HudSurfaceBorder, RoundedCornerShape(8.dp))
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("SETTINGS", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                                leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null, tint = TextSecondary) },
-                                onClick = { onSelectDestination(JarvisDestination.SETTINGS) },
-                                modifier = Modifier.testTag("menu_item_settings")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("STUDY / LEARN", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                                leadingIcon = { Icon(Icons.Filled.School, contentDescription = null, tint = StarkGold) },
-                                onClick = { onSelectDestination(JarvisDestination.LEARN) },
-                                modifier = Modifier.testTag("menu_item_study_learn")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("INVENTORY", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                                leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null, tint = ArcCyan) },
-                                onClick = { onSelectDestination(JarvisDestination.INVENTORY) },
-                                modifier = Modifier.testTag("menu_item_inventory")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("MANAGEMENT", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                                leadingIcon = { Icon(Icons.Filled.Assignment, contentDescription = null, tint = ArcCyan) },
-                                onClick = { onSelectDestination(JarvisDestination.MANAGEMENT) },
-                                modifier = Modifier.testTag("menu_item_management")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("ACCESSIBILITY", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                                leadingIcon = { Icon(Icons.Filled.AccessibilityNew, contentDescription = null, tint = StarkGold) },
-                                onClick = { onSelectDestination(JarvisDestination.ACCESSIBILITY) },
-                                modifier = Modifier.testTag("menu_item_accessibility")
-                            )
-                            DropdownMenuItem(
-                                text = { Text("SECURITY", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                                leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = EmeraldOnline) },
-                                onClick = { onSelectDestination(JarvisDestination.SECURITY) },
-                                modifier = Modifier.testTag("menu_item_security")
-                            )
-                        }
                     }
                 }
             }
@@ -1731,41 +1818,33 @@ private fun CleanChatHeroEmptyState(onSelectPrompt: (String) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 28.dp, horizontal = 8.dp),
+            .padding(vertical = 28.dp, horizontal = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_jarvis_core),
-            contentDescription = "J.A.R.V.I.S. Core",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .border(1.dp, ArcCyan.copy(alpha = 0.55f), CircleShape)
-        )
         Text(
-            text = "What can I help you build or solve?",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
+            text = "Welcome.",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
             color = TextPrimary
         )
         Text(
-            text = "Ask anything, attach photos/PDFs, or open the 3-dot menu for Study, Inventory, Management, Accessibility & Security.",
-            style = MaterialTheme.typography.bodySmall,
+            text = "What can I help you with today?",
+            style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary
         )
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             listOf(
-                "Explain any topic or PDF step-by-step",
-                "Help me organize today's tasks and study plan",
-                "Analyze code, math, or engineering formulas",
-                "Summarize my notifications and messages"
+                "Make a recipe",
+                "Generate image",
+                "Generate text",
+                "Generate code"
             ).forEach { prompt ->
                 Surface(
                     color = HudSurface,
                     border = BorderStroke(1.dp, HudSurfaceBorder),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onSelectPrompt(prompt) }
@@ -1773,8 +1852,9 @@ private fun CleanChatHeroEmptyState(onSelectPrompt: (String) -> Unit) {
                     Text(
                         text = prompt,
                         style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = TextPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
                     )
                 }
             }
@@ -1820,9 +1900,12 @@ private fun ChatBubble(
     onOpenUrl: (String) -> Unit = {},
     onCopyText: (String) -> Unit = {},
     onReply: () -> Unit = {},
+    onEdit: (String) -> Unit = {},
     onSpeakAloud: (String) -> Unit = {},
     onSaveAsNote: (String) -> Unit = {},
     onExportPdf: (String) -> Unit = {},
+    onOpenImagePreview: (String, String) -> Unit = { _, _ -> },
+    onOpenDocPreview: (String, String, String) -> Unit = { _, _, _ -> },
     onRefineImage: (String) -> Unit = {},
     onShareImage: (String) -> Unit = {},
     onSaveToGallery: (String) -> Unit = {}
@@ -1833,13 +1916,34 @@ private fun ChatBubble(
     val studioImagePath = remember(message.text) {
         Regex("\\[STUDIO_IMG:([^\\]]+)\\]").find(message.text)?.groupValues?.getOrNull(1)?.trim()
     }
+    val attachedMediaMeta = remember(message.text, message.attachmentPath, message.attachmentMimeType, message.attachmentLabel) {
+        val match = Regex("\\[ATTACH_MEDIA:([^|\\]]*)\\|([^|\\]]*)\\|([^\\]]+)\\]").find(message.text)
+        if (match != null) {
+            Triple(match.groupValues[1].trim(), match.groupValues[2].trim(), match.groupValues[3].trim())
+        } else if (message.attachmentPath.isNotBlank()) {
+            Triple(message.attachmentMimeType, message.attachmentLabel, message.attachmentPath)
+        } else null
+    }
     val displayText = remember(message.text) {
-        message.text.replace(Regex("\\n?\\[STUDIO_IMG:[^\\]]+\\]"), "").trim()
+        message.text
+            .replace(Regex("\\n?\\[STUDIO_IMG:[^\\]]+\\]"), "")
+            .replace(Regex("\\n?\\[ATTACH_MEDIA:[^\\]]+\\]"), "")
+            .trim()
     }
     val studioBitmap = remember(studioImagePath) {
         if (studioImagePath.isNullOrBlank()) null
         else runCatching {
             val f = java.io.File(studioImagePath)
+            if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+        }.getOrNull()
+    }
+    val attachedImgBitmap = remember(attachedMediaMeta) {
+        val meta = attachedMediaMeta ?: return@remember null
+        if (!meta.first.startsWith("image/", ignoreCase = true) && !meta.third.endsWith(".png", true) && !meta.third.endsWith(".jpg", true)) {
+            return@remember null
+        }
+        runCatching {
+            val f = java.io.File(meta.third)
             if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
         }.getOrNull()
     }
@@ -1895,11 +1999,49 @@ private fun ChatBubble(
                         fontWeight = FontWeight.SemiBold,
                         color = ArcCyan
                     )
-                    Text(
-                        text = "• ${mode.label}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
+                }
+            }
+            if (attachedImgBitmap != null && attachedMediaMeta != null) {
+                Image(
+                    bitmap = attachedImgBitmap,
+                    contentDescription = attachedMediaMeta.second.ifBlank { "Attached Photo" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, HudSurfaceBorder, RoundedCornerShape(12.dp))
+                        .clickable {
+                            onOpenImagePreview(
+                                attachedMediaMeta.third,
+                                attachedMediaMeta.second.ifBlank { "Attached Image" }
+                            )
+                        }
+                )
+            } else if (attachedMediaMeta != null && (attachedMediaMeta.first == "application/pdf" || attachedMediaMeta.third.endsWith(".pdf", true))) {
+                val docLabel = attachedMediaMeta.second.ifBlank { java.io.File(attachedMediaMeta.third).name }
+                Surface(
+                    color = StarkGold.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenDocPreview(attachedMediaMeta.third, docLabel, displayText) }
+                        .testTag("chat_pdf_preview_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = docLabel, tint = StarkGold, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Open $docLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StarkGold,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
             if (displayText.isNotBlank()) {
@@ -1921,6 +2063,7 @@ private fun ChatBubble(
                         .heightIn(max = 260.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .border(1.dp, HudSurfaceBorder, RoundedCornerShape(12.dp))
+                        .clickable { onOpenImagePreview(studioImagePath, "JARVIS Generated Visual") }
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1929,6 +2072,23 @@ private fun ChatBubble(
                     BubbleToolPill("Save Gallery", Icons.Filled.Download, EmeraldOnline) { onSaveToGallery(studioImagePath) }
                     BubbleToolPill("Refine Image", Icons.Filled.AutoAwesome, StarkGold) { onRefineImage(studioImagePath) }
                     BubbleToolPill("Share PNG", Icons.Filled.Share, ArcCyan) { onShareImage(studioImagePath) }
+                }
+            }
+            if (isUser && !isStreaming && displayText.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (message.isEdited) {
+                        Text(
+                            text = "Edited",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = TextMuted,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                    }
+                    BubbleToolPill("Edit", Icons.Filled.Edit, ArcCyan) { onEdit(displayText) }
                 }
             }
             if (!isUser && !isStreaming && displayText.isNotBlank()) {
@@ -1992,7 +2152,7 @@ private fun BottomComposerBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             IconButton(
@@ -2011,14 +2171,11 @@ private fun BottomComposerBar(
             OutlinedTextField(
                 value = inputText,
                 onValueChange = onInputChange,
-                placeholder = { Text("Message J.A.R.V.I.S...", color = TextMuted) },
+                placeholder = { Text("Ask me anything...", color = TextMuted) },
                 singleLine = false,
-                maxLines = 5,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = {
-                    onSend()
-                    runCatching { inputFocusRequester.requestFocus() }
-                }),
+                minLines = 1,
+                maxLines = 6,
+                keyboardOptions = KeyboardOptions.Default,
                 modifier = Modifier
                     .weight(1f)
                     .widthIn(min = 96.dp)

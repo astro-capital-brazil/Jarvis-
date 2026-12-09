@@ -49,10 +49,29 @@ class JarvisMemoryManager private constructor(context: Context) {
     val isAutoCollectionEnabled: StateFlow<Boolean> = _isAutoCollectionEnabled.asStateFlow()
 
     init {
+        migrateLegacyFabricatedSeeds()
         if (_memories.value.isEmpty()) {
             val defaults = generateDefaultSeedMemories()
             _memories.value = defaults
             persistMemories(defaults)
+        }
+    }
+
+    private fun migrateLegacyFabricatedSeeds() {
+        val legacySeedIds = setOf("seed_id_1", "seed_id_2", "seed_id_3", "seed_id_5", "seed_id_8", "seed_id_9")
+        val current = _memories.value
+        val cleaned = current.filterNot { item ->
+            item.source == "system" && (
+                item.id in legacySeedIds ||
+                    item.content.contains("Elijah Limson", ignoreCase = true) ||
+                    item.content.contains("MAU", ignoreCase = true) ||
+                    item.content.contains("Michael Yakubu", ignoreCase = true) ||
+                    item.content.contains("Gombe", ignoreCase = true)
+                )
+        }
+        if (cleaned.size != current.size) {
+            _memories.value = cleaned
+            persistMemories(cleaned)
         }
     }
 
@@ -259,6 +278,48 @@ class JarvisMemoryManager private constructor(context: Context) {
         persistMemories(emptyList())
     }
 
+    @Synchronized
+    fun mergeRemoteMemories(remote: List<JarvisMemoryItem>): Int {
+        if (remote.isEmpty()) return 0
+        val current = _memories.value.toMutableList()
+        var mergedCount = 0
+        remote.forEach { r ->
+            if (r.isExpired() || isSensitiveContent(r.content) || isSensitiveContent(r.key)) return@forEach
+            val idx = current.indexOfFirst { it.id == r.id || it.key.equals(r.key, ignoreCase = true) }
+            if (idx < 0) {
+                current.add(0, r)
+                mergedCount++
+            } else if (r.updatedAtMillis > current[idx].updatedAtMillis && current[idx].source != "user_manual") {
+                current[idx] = r
+                mergedCount++
+            }
+        }
+        if (mergedCount > 0) {
+            _memories.value = current
+            persistMemories(current)
+        }
+        return mergedCount
+    }
+
+    @Synchronized
+    fun forgetMatchingMemories(query: String): List<JarvisMemoryItem> {
+        val clean = query.trim().lowercase(Locale.ROOT)
+        if (clean.length < 2) return emptyList()
+        val matched = _memories.value.filter { item ->
+            item.source != "system" && (
+                item.key.lowercase(Locale.ROOT).contains(clean) ||
+                    item.content.lowercase(Locale.ROOT).contains(clean)
+                )
+        }
+        if (matched.isNotEmpty()) {
+            val ids = matched.map { it.id }.toSet()
+            val next = _memories.value.filterNot { it.id in ids }
+            _memories.value = next
+            persistMemories(next)
+        }
+        return matched
+    }
+
     fun resetToDefaults() {
         val defaults = generateDefaultSeedMemories()
         _memories.value = defaults
@@ -277,7 +338,7 @@ class JarvisMemoryManager private constructor(context: Context) {
         if (isSensitiveContent(text) || isSensitiveContent(aiReply)) return
 
         val lower = text.lowercase(Locale.ROOT)
-        if (isTransientQuery(lower)) return
+        if (isTransientQuery(lower) || isHypotheticalOrExampleStatement(lower)) return
 
         runCatching {
             val candidate = extractMemoryCandidate(text, lower)
@@ -285,6 +346,53 @@ class JarvisMemoryManager private constructor(context: Context) {
                 saveCandidateWithDeduplication(candidate)
             }
         }.onFailure { Log.w(TAG, "Memory extraction skipped", it) }
+    }
+
+    /**
+     * Distinguishes hypotheticals, classroom examples, roleplay, and questions from real user facts.
+     */
+    fun isHypotheticalOrExampleStatement(lower: String): Boolean {
+        val trimmed = lower.trim()
+        val cues = listOf(
+            "suppose ", "suppose i", "suppose you", "imagine ", "for example", "e.g.",
+            "let's say", "lets say", "hypothetically", "pretend ", "what if ", "if i were",
+            "if someone ", "assume that ", "as an example", "in a story", "in this problem"
+        )
+        return cues.any { trimmed.contains(it) }
+    }
+
+    /**
+     * Extracts an explicit preferred form of address if user states e.g.
+     * "Jarvis, don't call me Boss again; call me Elijah" or "call me Sir".
+     */
+    fun parsePreferredAddressRequest(rawInput: String): String? {
+        val clean = rawInput.trim()
+        val lower = clean.lowercase()
+
+        val matches = Regex(
+            "(?:call\\s+me|address\\s+me\\s+as)\\s+([A-Za-z][A-Za-z\\s'-]{1,25}?)(?:[,.;!?]|\\s+instead|\\s+from\\s+now|$)",
+            RegexOption.IGNORE_CASE
+        ).findAll(clean).toList()
+
+        val validMatches = matches.filter { m ->
+            val g = m.groupValues.getOrNull(1)?.trim()?.lowercase().orEmpty()
+            g !in setOf("boss", "me", "that", "it", "boss anymore")
+        }
+
+        val targetMatch = validMatches.lastOrNull()
+        val extracted = targetMatch?.groupValues?.getOrNull(1)?.trim()?.trimEnd('.', ',', '!', ';')
+
+        if (!extracted.isNullOrBlank() && extracted.lowercase() !in setOf("boss", "maybe", "later", "back", "on", "when")) {
+            return extracted
+        }
+
+        val hasNegative = lower.contains("don't call me") || lower.contains("dont call me") ||
+            lower.contains("stop calling me") || lower.contains("never call me")
+
+        if (hasNegative || lower.contains("call me sir")) {
+            return "Sir"
+        }
+        return null
     }
 
     private data class MemoryCandidate(
@@ -717,43 +825,10 @@ class JarvisMemoryManager private constructor(context: Context) {
         val now = System.currentTimeMillis()
         return listOf(
             JarvisMemoryItem(
-                id = "seed_id_1",
-                categoryId = MemoryCategory.PERSONAL_CONTEXT.id,
-                key = "User Identity",
-                content = "Elijah Limson (Boss). Lives in Gombe, Nigeria.",
-                confidence = 1.0f,
-                source = "system",
-                isAutoCollected = false,
-                createdAtMillis = now,
-                updatedAtMillis = now
-            ),
-            JarvisMemoryItem(
-                id = "seed_id_2",
-                categoryId = MemoryCategory.EDUCATION_LEARNING.id,
-                key = "Academic Enrollment",
-                content = "Modibbo Adama University (MAU), Yola • Mechanical Engineering 200 Level.",
-                confidence = 1.0f,
-                source = "system",
-                isAutoCollected = false,
-                createdAtMillis = now,
-                updatedAtMillis = now
-            ),
-            JarvisMemoryItem(
-                id = "seed_id_3",
-                categoryId = MemoryCategory.EDUCATION_LEARNING.id,
-                key = "Core Semester Courses",
-                content = "MEE 201 (Thermodynamics), MEE 202 (Fluid Mechanics), MEE 203, MTH 201 (Mathematical Methods), GST 201.",
-                confidence = 1.0f,
-                source = "system",
-                isAutoCollected = false,
-                createdAtMillis = now,
-                updatedAtMillis = now
-            ),
-            JarvisMemoryItem(
-                id = "seed_id_4",
+                id = "seed_sys_pref",
                 categoryId = MemoryCategory.USER_PREFERENCES.id,
-                key = "Conversation & Teaching Style",
-                content = "Values first-principles rigor, concise mathematical proofs with explicit units, real engineering applications, and sharp witty humor.",
+                key = "Preferred Address & Style",
+                content = "Default address is Sir unless customized. Clear first-principles explanations and warm concise replies.",
                 confidence = 1.0f,
                 source = "system",
                 isAutoCollected = false,
@@ -761,10 +836,10 @@ class JarvisMemoryManager private constructor(context: Context) {
                 updatedAtMillis = now
             ),
             JarvisMemoryItem(
-                id = "seed_id_5",
-                categoryId = MemoryCategory.RELATIONSHIPS.id,
-                key = "Close Circle",
-                content = "Trusted study partners and friends: Michael Yakubu, David, Simon, Joseph.",
+                id = "seed_sys_context",
+                categoryId = MemoryCategory.PERSONAL_CONTEXT.id,
+                key = "Personal Context Management",
+                content = "User profile and personal preferences are managed securely and updated via conversational interactions.",
                 confidence = 1.0f,
                 source = "system",
                 isAutoCollected = false,
@@ -772,10 +847,21 @@ class JarvisMemoryManager private constructor(context: Context) {
                 updatedAtMillis = now
             ),
             JarvisMemoryItem(
-                id = "seed_id_6",
+                id = "seed_sys_learning",
+                categoryId = MemoryCategory.EDUCATION_LEARNING.id,
+                key = "Learning & Problem Solving",
+                content = "First-principles explanations with explicit formulas, step-by-step derivations, and proper engineering units.",
+                confidence = 1.0f,
+                source = "system",
+                isAutoCollected = false,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            ),
+            JarvisMemoryItem(
+                id = "seed_sys_projects",
                 categoryId = MemoryCategory.PROJECTS.id,
-                key = "Primary Project",
-                content = "JARVIS AI System: Voice-automated autonomous Android companion, university tutor, and hardware controller.",
+                key = "Project Tracking",
+                content = "Engineering designs, research topics, and workflows are tracked with milestone checkpoints.",
                 confidence = 1.0f,
                 source = "system",
                 isAutoCollected = false,
@@ -783,10 +869,10 @@ class JarvisMemoryManager private constructor(context: Context) {
                 updatedAtMillis = now
             ),
             JarvisMemoryItem(
-                id = "seed_id_7",
-                categoryId = MemoryCategory.TECHNICAL_CONFIG.id,
-                key = "AI & Backend Architecture",
-                content = "Dual AI brain support: Firebase AI Logic (Gemini) + Supabase Edge Functions (Groq, OpenRouter, OpenAI).",
+                id = "seed_sys_relations",
+                categoryId = MemoryCategory.RELATIONSHIPS.id,
+                key = "Contact & Communication Privacy",
+                content = "Emergency contacts and personal communications are handled with strict device privacy and no data leakage.",
                 confidence = 1.0f,
                 source = "system",
                 isAutoCollected = false,
@@ -794,10 +880,10 @@ class JarvisMemoryManager private constructor(context: Context) {
                 updatedAtMillis = now
             ),
             JarvisMemoryItem(
-                id = "seed_id_8",
+                id = "seed_sys_goals",
                 categoryId = MemoryCategory.GOALS_PLANS.id,
-                key = "Academic & Technical Goal",
-                content = "Graduate top of class in Mechanical Engineering and build cutting-edge intelligent autonomous engineering systems.",
+                key = "Goals & Schedule Prioritization",
+                content = "Academic commitments, exams, and daily priorities take precedence in automated schedule reminders.",
                 confidence = 1.0f,
                 source = "system",
                 isAutoCollected = false,
@@ -805,10 +891,32 @@ class JarvisMemoryManager private constructor(context: Context) {
                 updatedAtMillis = now
             ),
             JarvisMemoryItem(
-                id = "seed_id_9",
+                id = "seed_sys_tech",
+                categoryId = MemoryCategory.TECHNICAL_CONFIG.id,
+                key = "System Architecture & Routing",
+                content = "Multi-provider AI routing, offline neural fallback, and persistent background execution via Android services.",
+                confidence = 1.0f,
+                source = "system",
+                isAutoCollected = false,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            ),
+            JarvisMemoryItem(
+                id = "seed_sys_tasks",
                 categoryId = MemoryCategory.ONGOING_TASKS.id,
-                key = "Daily Review",
-                content = "Regular engineering calculations, fluid dynamics practice, and timetable exam preparation.",
+                key = "Autonomous Task Execution",
+                content = "Background research, timers, and device actions continue safely even when the main app is closed.",
+                confidence = 1.0f,
+                source = "system",
+                isAutoCollected = false,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            ),
+            JarvisMemoryItem(
+                id = "seed_sys_safety",
+                categoryId = MemoryCategory.TECHNICAL_CONFIG.id,
+                key = "Android Policy & Security Compliance",
+                content = "Zero unauthorized data sharing, respectful background execution, and strict Android sandbox compliance.",
                 confidence = 1.0f,
                 source = "system",
                 isAutoCollected = false,

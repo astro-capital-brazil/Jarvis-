@@ -27,6 +27,7 @@ data class ScreenCapturedAssignmentRecord(
     val isCompleted: Boolean = false,
     val exportedTxtPath: String = "",
     val exportedPdfPath: String = "",
+    val screenshotPath: String = "",
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -56,10 +57,45 @@ class ManagementScreenIntelligenceEngine(
     private val _assignments = MutableStateFlow(loadAssignments())
     val assignments: StateFlow<List<ScreenCapturedAssignmentRecord>> = _assignments.asStateFlow()
 
+    private val recentFingerprints = mutableSetOf<String>()
+
+    fun isMeaningfulCapture(rawScreenText: String, sourceLabel: String = ""): Boolean {
+        val trimmed = rawScreenText.trim()
+        if (trimmed.length < 24) return false
+        val lower = trimmed.lowercase(Locale.ROOT)
+        // Ignore Jarvis's own status banners/navigation chrome unless it actually holds a question/task
+        if (sourceLabel.contains("Jarvis", ignoreCase = true) && !lower.contains("assignment") && !lower.contains("question")) {
+            return false
+        }
+        val noiseMarkers = listOf("share my screen", "screen share is on", "type message", "ask jarvis", "inventory ->")
+        if (noiseMarkers.any { lower.startsWith(it) } && trimmed.lines().size <= 2) return false
+        val academicOrWorkCues = listOf(
+            "?", "assignment", "homework", "question", "solve", "calculate", "derive",
+            "explain", "submit", "deadline", "due ", "exam", "quiz", "test", "lecture",
+            "timetable", "meeting", "appointment", "task", "project", "chapter", "mee ", "mth ", "gst "
+        )
+        return academicOrWorkCues.any { lower.contains(it) }
+    }
+
+    fun isDuplicateCapture(rawScreenText: String): Boolean {
+        val fp = rawScreenText.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim().take(180)
+        if (fp.isBlank()) return true
+        return synchronized(recentFingerprints) {
+            if (recentFingerprints.contains(fp)) {
+                true
+            } else {
+                if (recentFingerprints.size > 40) recentFingerprints.clear()
+                recentFingerprints.add(fp)
+                false
+            }
+        }
+    }
+
     fun analyzeScreenCaptureText(
         rawScreenText: String,
         sourceLabel: String = "Screen Share Capture",
-        generatedDraftAnswer: String = ""
+        generatedDraftAnswer: String = "",
+        screenshotPath: String = ""
     ): ScreenCapturedAssignmentRecord {
         val clean = rawScreenText.trim()
         val lines = clean.lines().map { it.trim() }.filter { it.isNotBlank() }
@@ -87,7 +123,8 @@ class ManagementScreenIntelligenceEngine(
             extractedPromptOrQuestions = questionLines,
             generatedAnswerDraft = draftAnswer,
             detectedDeadline = deadlineMatch,
-            isCompleted = false
+            isCompleted = generatedDraftAnswer.isNotBlank(),
+            screenshotPath = screenshotPath
         )
 
         val updated = (listOf(record) + _assignments.value).take(50)
@@ -98,7 +135,7 @@ class ManagementScreenIntelligenceEngine(
             "Screen Capture Extraction",
             "Extracted ${questionLines.size} item(s): $title",
             "Deadline=$deadlineMatch",
-            targetArtifact = sourceLabel
+            targetArtifact = screenshotPath.ifBlank { sourceLabel }
         )
         return record
     }
@@ -315,6 +352,7 @@ class ManagementScreenIntelligenceEngine(
                     put("isCompleted", a.isCompleted)
                     put("exportedTxtPath", a.exportedTxtPath)
                     put("exportedPdfPath", a.exportedPdfPath)
+                    put("screenshotPath", a.screenshotPath)
                     put("createdAtMillis", a.createdAtMillis)
                 })
             }
@@ -340,6 +378,7 @@ class ManagementScreenIntelligenceEngine(
                     isCompleted = o.optBoolean("isCompleted", false),
                     exportedTxtPath = o.optString("exportedTxtPath"),
                     exportedPdfPath = o.optString("exportedPdfPath"),
+                    screenshotPath = o.optString("screenshotPath"),
                     createdAtMillis = o.optLong("createdAtMillis", System.currentTimeMillis())
                 )
             }

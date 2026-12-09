@@ -118,6 +118,38 @@ class JarvisPermissionManager(private val context: Context) {
     fun isWriteSecureSettingsGranted(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
+    fun isWriteSystemSettingsGranted(): Boolean =
+        runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
+
+    fun isWifiScanPermitted(): Boolean {
+        val hasWifiState = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_WIFI_STATE) == PackageManager.PERMISSION_GRANTED
+        val hasLocation = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasNearby = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
+        } else false
+        return hasWifiState && (hasLocation || hasNearby)
+    }
+
+    fun isBluetoothGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else {
+            isLocationGranted()
+        }
+    }
+
+    /**
+     * Read-only lookup of user's active default dialer (e.g., Truecaller or OEM Phone).
+     * JARVIS intentionally respects user default apps and never prompts to hijack them.
+     */
+    fun getDefaultDialerPackage(): String? {
+        return runCatching {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+            tm?.defaultDialerPackage
+        }.getOrNull()
+    }
+
     fun hasAskedMicOnce(): Boolean = prefs.getBoolean(KEY_ASKED_MIC, false) || isMicGranted()
     fun markMicAsked() { prefs.edit().putBoolean(KEY_ASKED_MIC, true).apply() }
 
@@ -148,15 +180,19 @@ class JarvisPermissionManager(private val context: Context) {
      */
     fun syncAndDetectRevokedPermissions(): List<PermissionAuditEntry> {
         val snapshotSpecs = listOf(
-            Triple("mic", "Microphone", isMicGranted()) to "Voice commands & speech recognition",
+            Triple("mic", "Microphone", isMicGranted()) to "Voice commands, Floating J, and multi-turn voice",
             Triple("camera", "Camera", isCameraGranted()) to "Live camera vision & flashlight control",
-            Triple("contacts", "Contacts", isContactsGranted()) to "Contact lookup, email & messaging drafts",
-            Triple("location", "Foreground Location", isLocationGranted()) to "Nearby services, route ETA & location reminders",
-            Triple("calendar", "Calendar", isCalendarGranted()) to "Two-way schedule sync & event reminders",
-            Triple("notifications", "Post Notifications", isNotificationsGranted()) to "Proactive schedule, ambient & background alerts",
-            Triple("overlay", "Floating Overlay", isOverlayGranted()) to "Quick wake orb across apps",
-            Triple("notification_listener", "Notification Access", isNotificationListenerEnabled()) to "WhatsApp/Gmail/Messenger/SMS awareness",
-            Triple("accessibility", "Accessibility Control", isAccessibilityServiceEnabled()) to "Assisted UI automation"
+            Triple("contacts", "Contacts", isContactsGranted()) to "Contact lookup, phone calls, email & messaging drafts",
+            Triple("location", "Foreground Location", isLocationGranted()) to "Nearby services, route ETA, weather & Wi-Fi BSSID",
+            Triple("wifi_nearby", "Wi-Fi & Nearby Devices", isWifiScanPermitted()) to "Authorized Wi-Fi & network intelligence scanning",
+            Triple("bluetooth", "Bluetooth Scan & Connect", isBluetoothGranted()) to "Bluetooth device discovery & pairing metadata",
+            Triple("calendar", "Calendar", isCalendarGranted()) to "Schedule sync, deadlines & morning briefing events",
+            Triple("notifications", "Post Notifications", isNotificationsGranted()) to "Proactive schedule, background tasks & morning alerts",
+            Triple("overlay", "Floating Overlay (Draw Over Apps)", isOverlayGranted()) to "Floating J orb & animated voice HUD across apps",
+            Triple("battery_exempt", "Unrestricted Background Battery", isBatteryOptimizationIgnored()) to "Keep background services alive when closed",
+            Triple("write_settings", "Modify System Settings", isWriteSystemSettingsGranted()) to "System-wide screen brightness adjustment",
+            Triple("notification_listener", "Notification Access", isNotificationListenerEnabled()) to "Smart WhatsApp/Gmail/SMS priority announcements",
+            Triple("accessibility", "Accessibility Control", isAccessibilityServiceEnabled()) to "Assisted cross-app navigation & screen reading"
         )
 
         val editor = prefs.edit()
@@ -234,6 +270,11 @@ class JarvisPermissionManager(private val context: Context) {
                 list.add(Manifest.permission.BLUETOOTH_CONNECT)
             }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED
+        ) {
+            list.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }
         return list.distinct().toTypedArray()
     }
 
@@ -245,5 +286,31 @@ class JarvisPermissionManager(private val context: Context) {
             .putBoolean(KEY_ASKED_CALENDAR, true)
             .putBoolean(KEY_ASKED_ALL_BANNER, true)
             .apply()
+    }
+
+    fun openPermissionSettingById(id: String) {
+        val intent = when (id) {
+            "overlay" -> android.content.Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:${context.packageName}")
+            )
+            "battery_exempt" -> android.content.Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                android.net.Uri.parse("package:${context.packageName}")
+            )
+            "write_settings" -> android.content.Intent(
+                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                android.net.Uri.parse("package:${context.packageName}")
+            )
+            "notification_listener" -> android.content.Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            "accessibility" -> android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            else -> android.content.Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", context.packageName, null)
+            )
+        }.apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }.onFailure { openAppPermissionSettings(context) }
     }
 }

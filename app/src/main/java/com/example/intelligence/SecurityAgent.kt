@@ -66,7 +66,7 @@ class SecurityAgent(context: Context) {
             recordAudit(
                 category = "SENSITIVE_ACTION_GATE",
                 severity = "WARN",
-                summary = "Requires explicit Boss confirmation: $sensitiveReason",
+                summary = "Requires explicit user confirmation: $sensitiveReason",
                 allowed = true
             )
             return SecurityEvaluation(

@@ -87,8 +87,8 @@ class JarvisCybersecurityAndRedesignVerificationTest {
             // Floating support icon must NOT appear in Chat
             composeRule.onNodeWithTag("codebase_floating_support_btn").assertDoesNotExist()
 
-            // Open 3-dot overflow menu and verify exact 6 destinations
-            composeRule.onNodeWithTag("main_more_menu_btn").performClick()
+            // Open hamburger menu and verify exact 6 destinations
+            composeRule.onNodeWithTag("main_hamburger_menu_btn").performClick()
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("menu_item_settings").assertIsDisplayed()
@@ -138,7 +138,7 @@ class JarvisCybersecurityAndRedesignVerificationTest {
                 }
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("main_more_menu_btn").performClick()
+            composeRule.onNodeWithTag("main_hamburger_menu_btn").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("menu_item_inventory").performClick()
             composeRule.waitForIdle()
@@ -155,24 +155,32 @@ class JarvisCybersecurityAndRedesignVerificationTest {
             composeRule.waitForIdle()
 
             // Switch to LAB -> support icon MUST completely unmount
+            composeRule.onNodeWithTag("inventory_gpt_menu_btn").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("inventory_tab_lab").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("codebase_floating_support_btn").assertDoesNotExist()
 
             // Switch to TEST -> support icon MUST completely unmount
+            composeRule.onNodeWithTag("inventory_gpt_menu_btn").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("inventory_tab_test").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("codebase_floating_support_btn").assertDoesNotExist()
 
             // Switch to APPS -> support icon MUST completely unmount
+            composeRule.onNodeWithTag("inventory_gpt_menu_btn").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("inventory_tab_apps").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("codebase_floating_support_btn").assertDoesNotExist()
 
             // Switch to ACCESSIBILITY -> still unmounted
+            composeRule.onNodeWithTag("inventory_gpt_menu_btn").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("inventory_back_btn").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("main_more_menu_btn").performClick()
+            composeRule.onNodeWithTag("main_hamburger_menu_btn").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("menu_item_accessibility").performClick()
             composeRule.waitForIdle()

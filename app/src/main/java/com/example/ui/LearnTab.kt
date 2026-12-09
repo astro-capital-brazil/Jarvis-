@@ -105,6 +105,13 @@ fun LearnTab(
     onSelectStudyProvider: (StudyBrainProvider) -> Unit = {},
     studyEdgeFunctionSlug: String = SupabaseAiClient.DEFAULT_EDGE_FUNCTION,
     onUpdateStudyEdgeSlug: (String) -> Unit = {},
+    studyDraftText: String = "",
+    onUpdateStudyDraft: (String) -> Unit = {},
+    onEditStudyMessage: (String, String) -> Unit = { _, _ -> },
+    onGenerateStudyImage: (String) -> Unit = {},
+    onRefineStudyImage: (String, String?) -> Unit = { _, _ -> },
+    onSaveStudyImageToGallery: (String) -> Unit = {},
+    onShareStudyFile: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     when (learnRoute) {
@@ -149,6 +156,13 @@ fun LearnTab(
                 onSelectProvider = onSelectStudyProvider,
                 edgeFunctionSlug = studyEdgeFunctionSlug,
                 onUpdateEdgeSlug = onUpdateStudyEdgeSlug,
+                draftText = studyDraftText,
+                onDraftChange = onUpdateStudyDraft,
+                onEditMessage = onEditStudyMessage,
+                onGenerateImage = onGenerateStudyImage,
+                onRefineImage = onRefineStudyImage,
+                onSaveImageToGallery = onSaveStudyImageToGallery,
+                onShareFile = onShareStudyFile,
                 modifier = modifier
             )
         }
@@ -248,7 +262,7 @@ private fun LearnHomeView(
                 )
             }
             Text(
-                text = "Study Brain: Groq / OR / OpenAI",
+                text = "Adaptive Tutor",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary
             )

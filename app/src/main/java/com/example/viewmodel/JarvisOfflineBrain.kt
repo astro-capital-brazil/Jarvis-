@@ -41,7 +41,7 @@ object JarvisOfflineBrain {
         memory: UserProfileMemory? = null,
         tasks: List<TaskItem> = emptyList(),
         timetable: List<TimetableEntry> = emptyList(),
-        weatherSummary: String = "Gombe 32°C • Yola 34°C",
+        weatherSummary: String = "Weather unavailable",
         voiceStyle: VoiceStyle = VoiceStyle.ENGLISH,
         visibleScreenText: String = JarvisAccessibilityService.activeInstance?.readVisibleScreenText().orEmpty(),
         batteryPercent: Int = 100,
@@ -50,12 +50,14 @@ object JarvisOfflineBrain {
         recentMessages: List<ChatMessageRecord> = emptyList(),
         surface: IntelligenceSurface = IntelligenceSurface.OFFLINE_BRAIN,
         memoryManager: JarvisMemoryManager? = null,
-        precomputedAnalysis: SharedTurnAnalysis? = null
+        precomputedAnalysis: SharedTurnAnalysis? = null,
+        preferredAddress: String = "Sir"
     ): String {
         val raw = userText.trim()
         val lower = stripWakePrefix(raw).lowercase().trim()
-        val userName = memory?.userName?.takeIf { it.isNotBlank() } ?: "Boss Elijah"
-        val school = memory?.school?.takeIf { it.isNotBlank() } ?: "Modibbo Adama University (MAU), Yola"
+        val cleanAddr = preferredAddress.trim().ifBlank { "Sir" }
+        val userName = memory?.userName?.takeIf { it.isNotBlank() } ?: cleanAddr
+        val school = memory?.school?.takeIf { it.isNotBlank() }.orEmpty()
         val isCasualMix = voiceStyle == VoiceStyle.PIDGIN
 
         if (raw.isBlank()) {
@@ -157,14 +159,14 @@ object JarvisOfflineBrain {
             return if (visibleScreenText.isNotBlank()) {
                 val lines = visibleScreenText.lines().map { it.trim() }.filter { it.isNotBlank() }
                 val preview = lines.take(6).joinToString("\n• ")
-                "Boss (Offline Screen Read), here is what I see on your screen right now:\n• $preview\n\nLet me know which question or line you want me to solve or explain!"
+                "$userName (Offline Screen Read), here is what I see on your screen right now:\n• $preview\n\nLet me know which question or line you want me to solve or explain!"
             } else {
-                "Boss, enable Accessibility Deep Control once (or tap Share Screen) so I can inspect live screen text anytime — or type/paste the question here."
+                "$userName, enable Accessibility Deep Control once (or tap Share Screen) so I can inspect live screen text anytime — or type/paste the question here."
             }
         }
 
         // 4. Uploaded PDF Q&A / Summary / Page Lookup
-        searchUploadedPdfs(raw, lower, pdfs)?.let { return it }
+        searchUploadedPdfs(raw, lower, pdfs, userName)?.let { return it }
 
         // 4b. Session-scoped "what did we discuss earlier" recap before generic memory fallback
         if (analysis.coreference?.wantsEarlierRecap == true) {
@@ -264,7 +266,7 @@ object JarvisOfflineBrain {
 
         // 10. Ambiguity Check: Only for contentless pronoun-only stems ("solve it", "explain this")
         if (isAmbiguousPrompt(lower)) {
-            return "Boss, could you clarify what you'd like me to solve, summarize, or look up? Mention the topic, expression, or PDF name and I'll handle it right away."
+            return "$userName, could you clarify what you'd like me to solve, summarize, or look up? Mention the topic, expression, or PDF name and I'll handle it right away."
         }
 
         // 11. Question-Aware Honest Offline Answer vs Concise Offline Fallback
@@ -356,15 +358,16 @@ object JarvisOfflineBrain {
             lower.contains("tired") || lower.contains("stressed") ->
                 "I feel you, $userName. Engineering life plus daily hustle isn't beans — grab some water, drop the workload for 10 minutes, and gist with me or let me take notes/tasks off your hands."
             lower.contains("bored") || lower.contains("gist") || lower.contains("talk to me") || lower.contains("chat with me") || lower.contains("make we talk") || lower.contains("cruise") -> {
+                val schoolPart = if (school.isNotBlank()) " at $school" else ""
                 val banterPool = if (isCasualMix) {
                     listOf(
-                        "Oya gist me $userName! How side dey today — lectures calm or stress plenty? Weather out here says $weatherSummary.",
-                        "I dey ready for gist, $userName! Tell me wetin sup for school today or pick topic: campus life, tech, football, or quick brain teaser!"
+                        "Oya gist me $userName! How side dey today — day calm or hustle plenty? Weather note: $weatherSummary.",
+                        "I dey ready for gist, $userName! Tell me wetin sup today or pick a topic: daily life, tech, football, or quick brain teaser!"
                     )
                 } else {
                     listOf(
-                        "I'm right here, $userName! What's the gist today — campus updates at $school, tech/AI news, football, or how your courses are moving? Weather shows $weatherSummary.",
-                        "Let's gist! Tell me how your day went, $userName — any gist, wild lecture moment, or project idea on your mind?"
+                        "I'm right here, $userName! What's on your mind today — updates$schoolPart, tech/AI, football, or a project idea? Weather: $weatherSummary.",
+                        "Let's chat! Tell me how your day is going, $userName — any interesting moment or idea on your mind?"
                     )
                 }
                 banterPool[kotlin.math.abs(raw.hashCode() + recentMessages.size) % banterPool.size]
@@ -406,7 +409,8 @@ object JarvisOfflineBrain {
     private fun searchUploadedPdfs(
         raw: String,
         lower: String,
-        pdfs: List<PdfVaultItem>
+        pdfs: List<PdfVaultItem>,
+        userName: String = "Sir"
     ): String? {
         if (pdfs.isEmpty()) return null
         val stop = setOf(
@@ -444,7 +448,7 @@ object JarvisOfflineBrain {
 
         if (lower.contains("list pdf") || lower.contains("my pdfs") || lower.contains("which pdf")) {
             val list = pdfs.take(6).joinToString("\n• ") { "${it.title} (${it.pageCount} pages, ${it.subject})" }
-            return "You have ${pdfs.size} saved PDF(s) in your vault, Boss:\n• $list"
+            return "You have ${pdfs.size} saved PDF(s) in your vault, $userName:\n• $list"
         }
 
         val pageBlocks = parsePdfPageBlocks(matchedPdf.extractedContent)
@@ -478,7 +482,7 @@ object JarvisOfflineBrain {
         return if (previewBody.isNotBlank()) {
             "From \"${matchedPdf.title}\" (${matchedPdf.pageCount} pages • ${matchedPdf.subject}):\n\n${previewBody.take(750)}"
         } else {
-            "I found \"${matchedPdf.title}\" (${matchedPdf.pageCount} pages), Boss, but it appears to be an image-only scan without embedded text. Ask me while online with Gemini Vision to read every page!"
+            "I found \"${matchedPdf.title}\" (${matchedPdf.pageCount} pages), $userName, but it appears to be an image-only scan without embedded text. Ask me while online with Gemini Vision to read every page!"
         }
     }
 
@@ -533,19 +537,21 @@ object JarvisOfflineBrain {
         }
 
         return if (parts.isNotEmpty()) {
-            "Here is what I have stored in memory, Boss:\n${parts.joinToString("\n")}"
+            "Here is what I have stored in memory:\n${parts.joinToString("\n")}"
         } else {
-            "I don't have a saved memory matching that yet, Boss — tell me what you'd like me to remember and I'll store it."
+            "I don't have a saved memory matching that yet — tell me what you'd like me to remember and I'll store it."
         }
     }
 
     private fun routeMultiDomainKnowledge(lower: String, school: String, userName: String): String? {
         return when {
             // Identity & Assistant Capabilities
-            listOf("who are you", "what are you", "what is jarvis", "who made you", "what can you do").any { lower.contains(it) } ->
-                "I'm J.A.R.V.I.S., your personal AI assistant and study partner for $userName ($school).\n" +
-                    "• Online: Full Gemini AI, deep multi-source internet research, Firebase cloud sync, and vision.\n" +
-                    "• Offline: Step-by-step calculations, unit conversions, uploaded PDF Q&A, quizzes/CBT/tests, timetable & tasks, phone controls, and casual gist!"
+            listOf("who are you", "what are you", "what is jarvis", "who made you", "what can you do").any { lower.contains(it) } -> {
+                val ctx = if (school.isNotBlank()) " ($school)" else ""
+                "I'm J.A.R.V.I.S., your personal AI assistant and study partner, $userName$ctx.\n" +
+                    "• Online: Full cloud AI reasoning, deep multi-source internet research, cloud sync, and vision.\n" +
+                    "• Offline: Step-by-step calculations, unit conversions, uploaded PDF Q&A, quizzes/CBT/tests, timetable & tasks, phone controls, and casual conversation!"
+            }
 
             // Networking, Connectivity & Everyday Tech Questions
             (lower.contains("wifi") || lower.contains("wi-fi")) && isKnowledgeQuestionAboutTopic(lower) ->

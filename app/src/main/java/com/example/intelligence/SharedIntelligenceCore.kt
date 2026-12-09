@@ -199,8 +199,12 @@ object SharedIntelligenceCore {
             lower.startsWith("actually, ") ||
             lower.startsWith("actually use ") ||
             lower.startsWith("correction:") ||
-            lower.startsWith("don't call me") ||
-            lower.startsWith("stop calling me")
+            lower.contains("don't call me") ||
+            lower.contains("dont call me") ||
+            lower.contains("stop calling me") ||
+            lower.contains("never call me") ||
+            lower.contains("call me ") ||
+            lower.contains("address me as ")
     }
 
     fun isInformationalQuestion(raw: String): Boolean {

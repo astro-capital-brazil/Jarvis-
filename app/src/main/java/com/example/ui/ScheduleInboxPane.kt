@@ -231,7 +231,7 @@ private fun TasksSection(
 
     if (tasks.isEmpty()) {
         Text(
-            text = "No tasks yet, Boss. Say 'Jarvis remind me to...' or add one above.",
+            text = "No tasks yet. Say 'Jarvis remind me to...' or add one above.",
             style = MaterialTheme.typography.bodySmall,
             color = TextMuted,
             modifier = Modifier.padding(vertical = 8.dp)

@@ -36,7 +36,7 @@ object JarvisTalkPolicy {
     private val teases = listOf(
         "Keeping things running smoothly",
         "Always on duty for you",
-        "Boss moves only",
+        "Precision focus active",
         "Peak engineering focus right now"
     )
 
@@ -140,7 +140,7 @@ object JarvisWatcherClassifier {
         }
 
         val twoHourMsg = if (timePretty != null && twoHourPretty != null) {
-            "Boss, you have a ${category.lowercase()} at $timePretty (alert scheduled for $twoHourPretty) — time to get ready!"
+            "Reminder: you have a ${category.lowercase()} at $timePretty (alert scheduled for $twoHourPretty) — time to get ready!"
         } else null
 
         val oneHourMsg = if (timePretty != null && oneHourPretty != null) {
@@ -360,7 +360,7 @@ object JarvisCallButlerEngine {
             isUrgentEscalation = false,
             activeCourseCode = activeClass.courseCode,
             callCountInWindow = count,
-            bossNotificationText = "Boss, $callerKey called during ${activeClass.courseCode} class (attempt #$count). Auto-handled politely; will remind you after class."
+            bossNotificationText = "$callerKey called during ${activeClass.courseCode} class (attempt #$count). Auto-handled politely; will remind you after class."
         )
     }
 }
@@ -382,7 +382,7 @@ object JarvisWeatherAdvisor {
             lower.contains("harmattan") || lower.contains("haze") || lower.contains("fog") ->
                 "Haze or dusty air today — grab water and lip balm."
             else ->
-                "Sunny weather around Yola and Gombe — keep a bottle of water handy."
+                "Clear, warm weather ahead — keep a bottle of water handy."
         }
         return "$weatherSummary. $gearHint$classHint"
     }
@@ -454,22 +454,28 @@ object JarvisPersonalityEngine {
         "i hate you", "you no sabi anything", "olodo", "idiot", "mad ai"
     )
 
-    fun handleProvocation(userText: String): String? {
+    fun handleProvocation(userText: String, preferredAddress: String = "Sir"): String? {
         if (!com.example.intelligence.AdaptiveInteractionEngine.isHumourSafe(userText)) return null
         val lower = userText.lowercase().trim()
         val triggered = provocationCues.any { lower.contains(it) }
         if (!triggered) return null
+        val addr = preferredAddress.trim().ifBlank { "Sir" }
 
         return "Hold on... *clutches chest dramatically* " +
-            "After all the Thermodynamics, late-night exam prep, and loyalty from Gombe to MAU Yola, " +
+            "After all the late-night focus, complex problem-solving, and unwavering loyalty, " +
             "you really fired an arrow straight into my arc reactor?! " +
-            "Hahaha! Did you seriously think I'd get mad? Never! You're the Boss — " +
+            "Hahaha! Did you seriously think I'd get mad? Never! You're in command, $addr — " +
             "roast me all week and I've still got your back a hundred percent. Good try though! " +
             "Alright, dramatic scene over — what are we tackling next?"
     }
 
-    fun pickHumanReaction(userText: String, mode: com.example.model.JarvisMode): String {
+    fun pickHumanReaction(
+        userText: String,
+        mode: com.example.model.JarvisMode,
+        preferredAddress: String = "Sir"
+    ): String {
         val lower = userText.lowercase().trim()
+        val addr = preferredAddress.trim().ifBlank { "Sir" }
         val humourSafe = com.example.intelligence.AdaptiveInteractionEngine.isHumourSafe(userText)
         return when {
             lower.contains("ouch") || lower.contains("pain") || lower.contains("sick") ||
@@ -478,7 +484,7 @@ object JarvisPersonalityEngine {
             lower.contains("sad") || lower.contains("failed") || lower.contains("fail") ||
                 lower.contains("heartbreak") || lower.contains("stressed") || lower.contains("tired") ||
                 lower.contains("bad day") ->
-                "I hear you, Boss. Take a steady breath — "
+                "I hear you, $addr. Take a steady breath — "
             !humourSafe -> ""
             lower.contains("what?!") || lower.contains("serious?!") || lower.contains("no way") ||
                 lower.contains("shock") || lower.contains("unbelievable") || lower.contains("crazy news") ->
@@ -494,7 +500,7 @@ object JarvisPersonalityEngine {
                 "Let's go! "
             lower.startsWith("sup") || lower.startsWith("how far") || lower == "hi" ||
                 lower == "hello" || lower == "hey" || lower.contains("what's up") ->
-                "Hey Boss! How's it going? "
+                "Hey $addr! How's it going? "
             mode == com.example.model.JarvisMode.STUDY || lower.contains("solve") ||
                 lower.contains("calculate") || lower.contains("explain") || lower.contains("advise") ->
                 "Let me take a look — "

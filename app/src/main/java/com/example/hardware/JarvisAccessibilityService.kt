@@ -172,23 +172,60 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun inputTextIntoNode(targetHint: String?, textToInput: String): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val args = android.os.Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, textToInput)
-        }
+    fun readFocusedEditableText(targetHint: String? = null): String? {
+        val root = rootInActiveWindow ?: return null
         val hintLower = targetHint?.lowercase()?.trim().orEmpty()
         val editable = findEditableNode(root, hintLower)
             ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
             ?: findEditableNode(root, "")
-        return editable?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) == true
+            ?: return null
+        val showingHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            editable.isShowingHintText
+        } else {
+            val hint = editable.hintText?.toString().orEmpty()
+            hint.isNotBlank() && editable.text?.toString() == hint
+        }
+        return if (showingHint) "" else editable.text?.toString().orEmpty()
     }
+
+    fun updateFocusedEditableText(targetHint: String? = null, newText: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val hintLower = targetHint?.lowercase()?.trim().orEmpty()
+        val editable = findEditableNode(root, hintLower)
+            ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+            ?: findEditableNode(root, "")
+            ?: return false
+        editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
+        }
+        val setOk = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (setOk) {
+            val selArgs = android.os.Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, newText.length)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, newText.length)
+            }
+            runCatching { editable.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }
+        }
+        return setOk
+    }
+
+    fun hasFocusedEditableField(targetHint: String? = null): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val hintLower = targetHint?.lowercase()?.trim().orEmpty()
+        return findEditableNode(root, hintLower) != null ||
+            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true ||
+            findEditableNode(root, "") != null
+    }
+
+    fun inputTextIntoNode(targetHint: String?, textToInput: String): Boolean =
+        updateFocusedEditableText(targetHint, textToInput)
 
     private fun findEditableNode(node: AccessibilityNodeInfo?, hintLower: String): AccessibilityNodeInfo? {
         if (node == null) return null
         if (node.isEditable) {
             if (hintLower.isBlank()) return node
-            val nodeHint = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val nodeHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 node.hintText?.toString()?.lowercase().orEmpty()
             } else ""
             val nodeText = node.text?.toString()?.lowercase().orEmpty()

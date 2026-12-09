@@ -82,6 +82,8 @@ class LearnV2Coordinator(
     val memoryManager: JarvisMemoryManager = JarvisMemoryManager.getInstance(appContext).also {
         it.attachSupabaseAiClient(supabaseAiClient)
     }
+    val internalBrainManager = com.example.intelligence.JarvisInternalBrainManager.getInstance(appContext)
+    val centralBrain = com.example.intelligence.CentralJarvisBrain.getInstance(appContext)
 
     private val _learnRoute = MutableStateFlow(LearnRoute.HOME)
     val learnRoute: StateFlow<LearnRoute> = _learnRoute.asStateFlow()
@@ -120,6 +122,16 @@ class LearnV2Coordinator(
 
     private val _replyingToStudyMessage = MutableStateFlow<StudyMessage?>(null)
     val replyingToStudyMessage: StateFlow<StudyMessage?> = _replyingToStudyMessage.asStateFlow()
+
+    private val _studyDraftText = MutableStateFlow("")
+    val studyDraftText: StateFlow<String> = _studyDraftText.asStateFlow()
+
+    private val _lastStudyImagePath = MutableStateFlow<String?>(null)
+    val lastStudyImagePath: StateFlow<String?> = _lastStudyImagePath.asStateFlow()
+
+    fun updateStudyDraft(text: String) {
+        _studyDraftText.value = text
+    }
 
     private var pendingVoiceSetup: LearnPendingVoiceSetup? = null
     private var timerJob: Job? = null
@@ -277,10 +289,14 @@ class LearnV2Coordinator(
                 android.graphics.BitmapFactory.decodeStream(stream)
             }
         }.getOrNull() ?: return
+        val savedPath = runCatching {
+            pdfManager.saveAttachmentBitmap(bmp, "study_att").absolutePath
+        }.getOrNull()
         _pendingStudyImage.value = PendingImageAttachment(
             bitmap = bmp,
             label = "Study Photo",
-            isHandwrittenNote = false
+            isHandwrittenNote = false,
+            savedFilePath = savedPath
         )
     }
 
@@ -349,6 +365,29 @@ class LearnV2Coordinator(
                 hasAttachedImage = effectiveBitmap != null,
                 inStudyMode = true
             )
+
+            // 1b. Connected Internal Brain & Autonomous State Management (shared across Study & Main Chat)
+            val brainCmd = internalBrainManager.tryHandleBrainCommand(
+                rawInput = text,
+                preferredAddress = vaultRepository.getPreferredAddress(),
+                onAutonomousToggled = { enabled ->
+                    intelligenceOrchestrator?.operatingMode = if (enabled) {
+                        com.example.intelligence.ExecutionOperatingMode.AUTHORIZED_AUTONOMOUS
+                    } else {
+                        com.example.intelligence.ExecutionOperatingMode.ACTIVE_FOREGROUND
+                    }
+                    if (enabled) {
+                        vaultRepository.updateSettings { it.copy(autopilotEnabled = true) }
+                    }
+                }
+            )
+            if (brainCmd.handled) {
+                val brainMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = brainCmd.reply)
+                repository.upsertStudySession(
+                    session.copy(messages = session.messages + StudyMessage(id = UUID.randomUUID().toString(), isFromUser = true, text = displayMsg) + brainMsg)
+                )
+                return@launch
+            }
 
             // 2. Personality, Wit & Provocation Guard (JARVIS remains witty in Study Mode!)
             com.example.viewmodel.JarvisPersonalityEngine.handleProvocation(cleanInput)?.let { jokeReply ->
@@ -437,13 +476,24 @@ class LearnV2Coordinator(
                 id = UUID.randomUUID().toString(),
                 isFromUser = true,
                 text = displayMsg,
-                attachmentLabel = effectiveLabel
+                attachmentLabel = effectiveLabel,
+                attachmentPath = staged?.savedFilePath,
+                attachmentMimeType = if (staged?.savedFilePath != null) "image/png" else null
             )
             session = session.copy(
                 title = updatedTitle,
                 messages = session.messages + userMsg
             )
             repository.upsertStudySession(session)
+
+            if (effectiveBitmap == null && JarvisResearchClassifier.isImageRefineRequest(cleanInput)) {
+                refineStudyImage(cleanInput)
+                return@launch
+            }
+            if (effectiveBitmap == null && JarvisResearchClassifier.isImageGenRequest(cleanInput)) {
+                generateStudyAiImage(cleanInput)
+                return@launch
+            }
 
             val attachedPdf = earlyPdf
                 ?: resolveOrScanPdfByHint(cleanInput).also { found ->
@@ -491,6 +541,19 @@ class LearnV2Coordinator(
             val adaptiveContext = adaptiveLearningEngine?.buildAdaptiveContextSummary().orEmpty()
             val studentPerfCombined = listOf(weakAreasSummary, adaptiveContext).filter { it.isNotBlank() }.joinToString(" • ")
 
+            val unifiedBrainContext = centralBrain.prepareUnifiedContext(
+                surface = IntelligenceSurface.STUDY_TUTOR,
+                rawInput = cleanInput,
+                sessionTurns = priorTurns,
+                currentMode = JarvisMode.STUDY,
+                isOnline = preOnline,
+                offlineForced = vaultRepository.settings.value.offlineModeForced,
+                supabaseConfigured = supabaseAiClient?.isConfigured() == true,
+                attachedPdf = earlyPdf,
+                pdfsOverride = vaultRepository.pdfs.value,
+                skipAutoCorrectionSave = true
+            )
+
             val isOnline = !vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected()
             if (isOnline) {
                 _isStudyThinking.value = true
@@ -533,6 +596,9 @@ class LearnV2Coordinator(
                 val agentAddendum = HelperAgentsEngine.buildAgentInstructionsAddendum(dispatchPlan, incompleteTasks)
                 val intelligenceAddendum = buildString {
                     append(sharedAnalysis.promptAddendum)
+                    if (unifiedBrainContext.knowledgeAddendum.isNotBlank()) {
+                        append("\n").append(unifiedBrainContext.knowledgeAddendum)
+                    }
                     if (agentAddendum.isNotBlank()) append("\n").append(agentAddendum)
                     analysis.ambiguityQuestion?.let { append("\nClarification Note: $it") }
                 }.trim()
@@ -547,6 +613,12 @@ class LearnV2Coordinator(
 
                 val sb = StringBuilder()
 
+                val preferredAddr = vaultRepository.getPreferredAddress()
+                memoryManager.parsePreferredAddressRequest(cleanInput)?.let { newAddr ->
+                    vaultRepository.setPreferredAddress(newAddr)
+                }
+                val liveAddress = vaultRepository.getPreferredAddress()
+
                 runCatching {
                     aiRepository.streamStudyV2Reply(
                         userMessage = promptForAi,
@@ -560,7 +632,8 @@ class LearnV2Coordinator(
                         researchContext = researchContext,
                         intelligenceContextAddendum = intelligenceAddendum,
                         studentPerformanceSummary = studentPerfCombined,
-                        preferredBrain = dispatchPlan.primaryBrain
+                        preferredBrain = dispatchPlan.primaryBrain,
+                        preferredAddress = liveAddress
                     ).collect { partial ->
                         sb.clear()
                         sb.append(partial)
@@ -575,7 +648,7 @@ class LearnV2Coordinator(
                     QualityControlGate.validateAndRefine(
                         candidateReply = rawAiText,
                         analysis = sharedAnalysis,
-                        userName = profileMemoryProvider()?.userName ?: "Boss"
+                        userName = profileMemoryProvider()?.userName?.takeIf { it.isNotBlank() } ?: liveAddress
                     ) {
                         LearnV2Engine.buildOfflineStudyReply(
                             session = session,
@@ -598,7 +671,7 @@ class LearnV2Coordinator(
                             resultSummary = aiText.take(240)
                         )
                     }
-                    memoryManager.extractAndSaveMemories(cleanInput, aiText)
+                    centralBrain.recordTurnOutcome(cleanInput, aiText)
                     if (effectiveBitmap == null && !isCasualTurn && sharedAnalysis.coreference == null &&
                         session.persona == StudyPersona.JARVIS_1_0 && JarvisPerformanceEngine.isCacheableQuery(cleanInput)
                     ) {
@@ -627,7 +700,20 @@ class LearnV2Coordinator(
                 }
             }
 
-            // Clean offline teacher powered by SharedIntelligenceCore (supports Jarvis 1.0 full direct & Jarvis 2.1 bit-by-bit Socratic YES/NO)
+            // Clean offline teacher or structured Ideas & Knowledge brainstorm powered by CentralJarvisBrain
+            if (centralBrain.ideasEngine.isIdeaOrKnowledgeSynthesisRequest(cleanInput)) {
+                val ideaReply = centralBrain.processLocalUnifiedTurn(
+                    ctx = unifiedBrainContext,
+                    sessionTurns = priorTurns,
+                    batteryPercent = phoneControlManager.getBatteryPercent(),
+                    weatherSummary = vaultRepository.getCachedWeather()
+                )
+                centralBrain.recordTurnOutcome(cleanInput, ideaReply.replyText)
+                val jMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = ideaReply.replyText)
+                repository.upsertStudySession(session.copy(messages = session.messages + jMsg))
+                return@launch
+            }
+
             val socratic = LearnV2Engine.buildOfflineStudyReply(
                 session = session,
                 userText = cleanInput,
@@ -635,6 +721,7 @@ class LearnV2Coordinator(
                 weakAreaNote = weakAreasSummary,
                 precomputedAnalysis = sharedAnalysis
             )
+            centralBrain.recordTurnOutcome(cleanInput, socratic.replyText)
             val jMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = socratic.replyText)
             repository.upsertStudySession(
                 session.copy(
@@ -644,6 +731,184 @@ class LearnV2Coordinator(
                     activeConceptTitle = socratic.activeConceptTitle
                 )
             )
+        }
+    }
+
+    fun editAndResendStudyMessage(messageId: String, editedText: String) {
+        val clean = editedText.trim()
+        if (clean.isEmpty()) return
+        val session = activeStudySession.value ?: return
+        val editedSession = repository.editAndTruncateStudyMessage(session.id, messageId, clean) ?: return
+        scope.launch {
+            if (JarvisResearchClassifier.isImageRefineRequest(clean)) {
+                refineStudyImage(clean)
+                return@launch
+            }
+            if (JarvisResearchClassifier.isImageGenRequest(clean)) {
+                generateStudyAiImage(clean)
+                return@launch
+            }
+            val earlyPdf = editedSession.pdfId?.let { id -> vaultRepository.pdfs.value.firstOrNull { it.id == id } }
+            val preOnline = !vaultRepository.settings.value.offlineModeForced && phoneControlManager.isNetworkConnected()
+            val priorTurns = SharedIntelligenceCore.studyMessagesToTurns(editedSession.messages.dropLast(1))
+            val sharedAnalysis = SharedIntelligenceCore.analyzeTurn(
+                surface = IntelligenceSurface.STUDY_TUTOR,
+                rawInput = clean,
+                sessionTurns = priorTurns,
+                memoryManager = memoryManager,
+                attachedPdf = earlyPdf,
+                pdfs = vaultRepository.pdfs.value,
+                currentMode = JarvisMode.STUDY,
+                isOnline = preOnline,
+                offlineForced = vaultRepository.settings.value.offlineModeForced,
+                supabaseConfigured = supabaseAiClient?.isConfigured() == true,
+                lastEdgeDiagnostic = supabaseAiClient?.lastDiagnosticResult?.value
+            )
+            if (preOnline) {
+                _isStudyThinking.value = true
+                _studyOrchestratorStatus.value = "Regenerating updated study question..."
+                _studyStreamingReply.value = ""
+                val sb = StringBuilder()
+                val liveAddress = vaultRepository.getPreferredAddress()
+                runCatching {
+                    val pages = earlyPdf?.filePath?.takeIf { it.isNotBlank() }?.let { path ->
+                        pdfManager.renderDistributedPdfPages(path, maxPages = 4)
+                    }.orEmpty()
+                    aiRepository.streamStudyV2Reply(
+                        userMessage = clean,
+                        persona = editedSession.persona,
+                        pdfItem = earlyPdf,
+                        pageBitmaps = pages,
+                        history = editedSession.messages.dropLast(1),
+                        attachedImage = null,
+                        awaitingUnderstandConfirm = false,
+                        relevantMemoriesSummary = "",
+                        researchContext = "",
+                        intelligenceContextAddendum = sharedAnalysis.promptAddendum,
+                        studentPerformanceSummary = "",
+                        preferredBrain = BrainId.OPENROUTER,
+                        preferredAddress = liveAddress
+                    ).collect { partial ->
+                        sb.clear()
+                        sb.append(partial)
+                        _studyStreamingReply.value = partial
+                    }
+                }
+                _studyStreamingReply.value = null
+                _studyOrchestratorStatus.value = null
+                _isStudyThinking.value = false
+                val aiText = sb.toString().trim()
+                if (aiText.isNotBlank()) {
+                    val latest = activeStudySession.value ?: editedSession
+                    val replyMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = aiText)
+                    repository.upsertStudySession(latest.copy(messages = latest.messages + replyMsg))
+                    return@launch
+                }
+            }
+            val latest = activeStudySession.value ?: editedSession
+            val socratic = LearnV2Engine.buildOfflineStudyReply(
+                session = latest,
+                userText = clean,
+                attachedPdf = earlyPdf,
+                precomputedAnalysis = sharedAnalysis
+            )
+            val fallbackMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = socratic.replyText)
+            repository.upsertStudySession(latest.copy(messages = latest.messages + fallbackMsg))
+        }
+    }
+
+    fun generateStudyAiImage(rawPrompt: String) {
+        val addr = vaultRepository.getPreferredAddress()
+        val cleanPrompt = rawPrompt
+            .replace(Regex("^(?:please\\s+|jarvis[,\\s]*)?(?:generate|create|make|draw|paint|design|render)\\s+(?:an?\\s+)?(?:ai\\s+)?(?:image|picture|photo|pic|artwork|illustration|diagram|portrait|logo|sketch)\\s*(?:of|for)?\\s*", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val session = ensureActiveStudySession()
+        if (cleanPrompt.length < 3) {
+            appendStudyAssistantMessage(session, "Tell me what diagram or study image you want me to generate, $addr (for example: \"Generate image of a labeled Carnot heat engine diagram\").")
+            return
+        }
+        scope.launch {
+            if (vaultRepository.settings.value.offlineModeForced || !phoneControlManager.isNetworkConnected()) {
+                appendStudyAssistantMessage(session, "Connect to the internet (and disable Offline Mode) to generate live AI study diagrams/images, $addr.")
+                return@launch
+            }
+            _isStudyThinking.value = true
+            _studyOrchestratorStatus.value = "Generating study visual..."
+            _studyStreamingReply.value = "Creating study diagram for \"$cleanPrompt\"..."
+            val (bmp, detailOrError) = aiRepository.generateImageFromPrompt(cleanPrompt)
+            _studyStreamingReply.value = null
+            _studyOrchestratorStatus.value = null
+            _isStudyThinking.value = false
+            val latest = activeStudySession.value ?: session
+            if (bmp != null) {
+                val outFile = pdfManager.saveBitmapToCreationPng(bmp, "study_art")
+                _lastStudyImagePath.value = outFile.absolutePath
+                vaultRepository.addCreation(cleanPrompt.take(55), "Study AI Diagram", outFile.absolutePath)
+                runCatching {
+                    val sbRepo = com.example.data.SupabaseRepository(appContext)
+                    if (sbRepo.configState.value.isConnected) {
+                        sbRepo.uploadLocalFileToStorage("users/study/studio/${outFile.name}", outFile, "image/png")
+                    }
+                }
+                val caption = detailOrError?.let { "\n$it" }.orEmpty()
+                val msg = StudyMessage(
+                    id = UUID.randomUUID().toString(),
+                    isFromUser = false,
+                    text = "Here is the study visual for \"$cleanPrompt\", $addr!$caption\n[STUDIO_IMG:${outFile.absolutePath}]",
+                    attachmentLabel = cleanPrompt.take(40),
+                    attachmentPath = outFile.absolutePath,
+                    attachmentMimeType = "image/png"
+                )
+                repository.upsertStudySession(latest.copy(messages = latest.messages + msg))
+            } else {
+                appendStudyAssistantMessage(latest, "Couldn't generate that study image right now: ${detailOrError ?: "Service unavailable."}")
+            }
+        }
+    }
+
+    fun refineStudyImage(instruction: String, explicitImagePath: String? = null) {
+        val addr = vaultRepository.getPreferredAddress()
+        val cleanInstr = instruction.trim().ifBlank { "Improve clarity, contrast, labels, and diagram quality." }
+        val bmp = when {
+            !explicitImagePath.isNullOrBlank() -> runCatching { android.graphics.BitmapFactory.decodeFile(explicitImagePath) }.getOrNull()
+            _pendingStudyImage.value?.bitmap != null -> _pendingStudyImage.value?.bitmap
+            !_lastStudyImagePath.value.isNullOrBlank() -> runCatching { android.graphics.BitmapFactory.decodeFile(_lastStudyImagePath.value) }.getOrNull()
+            else -> null
+        }
+        val session = ensureActiveStudySession()
+        if (bmp == null) {
+            appendStudyAssistantMessage(session, "Attach or generate a study image first, then tell me how to refine it, $addr.")
+            return
+        }
+        scope.launch {
+            if (vaultRepository.settings.value.offlineModeForced || !phoneControlManager.isNetworkConnected()) {
+                appendStudyAssistantMessage(session, "Please go online to refine that study image, $addr.")
+                return@launch
+            }
+            _isStudyThinking.value = true
+            _studyOrchestratorStatus.value = "Refining study image..."
+            _studyStreamingReply.value = "Refining study visual ($cleanInstr)..."
+            val (refined, detail) = aiRepository.refineImageWithPrompt(bmp, cleanInstr)
+            _studyStreamingReply.value = null
+            _studyOrchestratorStatus.value = null
+            _isStudyThinking.value = false
+            val latest = activeStudySession.value ?: session
+            if (refined != null) {
+                val outFile = pdfManager.saveBitmapToCreationPng(refined, "study_refined")
+                _lastStudyImagePath.value = outFile.absolutePath
+                vaultRepository.addCreation("Study Refined: ${cleanInstr.take(45)}", "Refined Study PNG", outFile.absolutePath)
+                val msg = StudyMessage(
+                    id = UUID.randomUUID().toString(),
+                    isFromUser = false,
+                    text = "Done, $addr! Refined study visual ($cleanInstr):${detail?.let { "\n$it" }.orEmpty()}\n[STUDIO_IMG:${outFile.absolutePath}]",
+                    attachmentLabel = "Refined Visual",
+                    attachmentPath = outFile.absolutePath,
+                    attachmentMimeType = "image/png"
+                )
+                repository.upsertStudySession(latest.copy(messages = latest.messages + msg))
+            } else {
+                appendStudyAssistantMessage(latest, "Couldn't refine that study image: ${detail ?: "Service unavailable."}")
+            }
         }
     }
 
@@ -972,15 +1237,30 @@ class LearnV2Coordinator(
             repository.upsertStudySession(updated)
             updated
         }
-        appendStudyAssistantMessage(target, "Got it. ${pdf.title} is here. Let's start.")
+        appendStudyAssistantMessage(
+            session = target,
+            text = "Got it. ${pdf.title} is here. Let's start.",
+            attachmentLabel = pdf.title,
+            attachmentPath = pdf.filePath,
+            attachmentMimeType = "application/pdf"
+        )
         _learnRoute.value = LearnRoute.STUDY
     }
 
-    private fun appendStudyAssistantMessage(session: StudySession, text: String) {
+    private fun appendStudyAssistantMessage(
+        session: StudySession,
+        text: String,
+        attachmentLabel: String? = null,
+        attachmentPath: String? = null,
+        attachmentMimeType: String? = null
+    ) {
         val msg = StudyMessage(
             id = UUID.randomUUID().toString(),
             isFromUser = false,
-            text = text
+            text = text,
+            attachmentLabel = attachmentLabel,
+            attachmentPath = attachmentPath,
+            attachmentMimeType = attachmentMimeType
         )
         repository.upsertStudySession(session.copy(messages = session.messages + msg))
     }

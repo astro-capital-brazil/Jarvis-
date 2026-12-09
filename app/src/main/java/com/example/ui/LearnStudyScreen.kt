@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -33,15 +35,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
@@ -50,7 +55,11 @@ import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,6 +71,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,7 +91,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,6 +110,7 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StarkGold
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextSecondary
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -134,16 +145,31 @@ fun LearnStudyScreen(
     onSelectProvider: (StudyBrainProvider) -> Unit = {},
     edgeFunctionSlug: String = SupabaseAiClient.DEFAULT_EDGE_FUNCTION,
     onUpdateEdgeSlug: (String) -> Unit = {},
+    draftText: String = "",
+    onDraftChange: (String) -> Unit = {},
+    onEditMessage: (String, String) -> Unit = { _, _ -> },
+    onGenerateImage: (String) -> Unit = {},
+    onRefineImage: (String, String?) -> Unit = { _, _ -> },
+    onSaveImageToGallery: (String) -> Unit = {},
+    onShareFile: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
 
     val clipboard = LocalClipboardManager.current
     val inputFocusRequester = remember { FocusRequester() }
-    var inputState by remember { mutableStateOf("") }
+    var inputState by remember(draftText) { mutableStateOf(draftText) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showAttachDialog by remember { mutableStateOf(false) }
     var showSearchPdfDialog by remember { mutableStateOf(false) }
+    var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var previewDocPair by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var editingMessageTarget by remember { mutableStateOf<StudyMessage?>(null) }
+    var editDraftText by remember { mutableStateOf("") }
+    var studyRefinePath by remember { mutableStateOf<String?>(null) }
+    var studyRefinePrompt by remember { mutableStateOf("") }
+    var showStudyImageGenDialog by remember { mutableStateOf(false) }
+    var studyImagePromptInput by remember { mutableStateOf("") }
 
     val pdfPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -172,8 +198,13 @@ fun LearnStudyScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBlack)
+    ) {
+    Column(
+        modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBlack)
             .navigationBarsPadding()
@@ -337,60 +368,46 @@ fun LearnStudyScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(HudSurfaceElevated)
-                            .border(1.dp, ArcCyan, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.School,
-                            contentDescription = null,
-                            tint = ArcCyan,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "Study with J",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = "Welcome.",
+                        style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = if (activePersona == StudyPersona.JARVIS_2_1) {
-                            "Jarvis 2.1 teaches bit-by-bit like teaching a child.\nEveryday examples + \"Do you understand this part?\""
-                        } else {
-                            "Jarvis 1.0 delivers complete, clear explanations in one response."
-                        },
+                        text = "What can I help you study with today?",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(20.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(HudSurfaceElevated)
-                                .border(1.dp, ArcCyan.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-                                .clickable { showAttachDialog = true }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text("+ Attach Handout", style = MaterialTheme.typography.labelSmall, color = ArcCyan)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(HudSurfaceElevated)
-                                .border(1.dp, StarkGold.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-                                .clickable { showSearchPdfDialog = true }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text("🔍 Find PDF", style = MaterialTheme.typography.labelSmall, color = StarkGold)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(
+                            "Explain this chapter step-by-step",
+                            "Create practice quiz questions",
+                            "Summarize key study points",
+                            "Attach handout PDF"
+                        ).forEach { prompt ->
+                            Surface(
+                                color = HudSurface,
+                                border = BorderStroke(1.dp, HudSurfaceBorder),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (prompt.contains("Attach")) showAttachDialog = true
+                                        else onSendMessage(prompt)
+                                    }
+                            ) {
+                                Text(
+                                    text = prompt,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -406,8 +423,20 @@ fun LearnStudyScreen(
                             msg = msg,
                             onCopy = { txt -> clipboard.setText(AnnotatedString(txt)) },
                             onReply = { onReplyMessage(msg) },
+                            onEdit = {
+                                editingMessageTarget = msg
+                                editDraftText = msg.text
+                            },
                             onSaveNote = onSaveNote,
-                            onSpeak = onSpeakText
+                            onSpeak = onSpeakText,
+                            onOpenImagePreview = { path, label -> previewImagePair = path to label },
+                            onOpenDocPreview = { path, label, fallback -> previewDocPair = Triple(path, label, fallback) },
+                            onRefineImage = { path ->
+                                studyRefinePath = path
+                                studyRefinePrompt = ""
+                            },
+                            onSaveToGallery = onSaveImageToGallery,
+                            onShareFile = onShareFile
                         )
                     }
 
@@ -555,6 +584,7 @@ fun LearnStudyScreen(
             val toSend = inputState.trim()
             if (toSend.isNotBlank() || pendingStudyImage != null) {
                 inputState = ""
+                onDraftChange("")
                 onSendMessage(toSend)
                 runCatching { inputFocusRequester.requestFocus() }
             }
@@ -566,12 +596,12 @@ fun LearnStudyScreen(
                 .background(HudSurface)
                 .border(BorderStroke(1.dp, HudSurfaceBorder))
                 .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Bottom
         ) {
             IconButton(
                 onClick = { showAttachDialog = true },
                 modifier = Modifier
-                    .size(44.dp)
+                    .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .background(HudSurfaceElevated)
                     .testTag("learn_study_attach_btn")
@@ -587,7 +617,10 @@ fun LearnStudyScreen(
 
             OutlinedTextField(
                 value = inputState,
-                onValueChange = { inputState = it },
+                onValueChange = {
+                    inputState = it
+                    onDraftChange(it)
+                },
                 placeholder = {
                     Text(
                         text = if (activePersona == StudyPersona.JARVIS_2_1 && session?.awaitingUnderstandConfirm == true) {
@@ -598,8 +631,8 @@ fun LearnStudyScreen(
                         maxLines = 1
                     )
                 },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { triggerSend() }),
+                singleLine = false,
+                keyboardOptions = KeyboardOptions.Default,
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(inputFocusRequester)
@@ -614,7 +647,8 @@ fun LearnStudyScreen(
                     focusedContainerColor = HudSurfaceElevated,
                     unfocusedContainerColor = HudSurfaceElevated
                 ),
-                maxLines = 4
+                minLines = 1,
+                maxLines = 6
             )
 
             Spacer(modifier = Modifier.width(6.dp))
@@ -762,88 +796,28 @@ fun LearnStudyScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text("Ask J to Find Saved PDF", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text("Type course code e.g. PHY 202 or MEE 201", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                            Text("Search by course code, document title, or topic", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                         }
                     }
 
-                    Divider(color = HudSurfaceBorder)
-
-                    // Study Brain Engine Selector (Supabase OpenAI / Groq / OpenRouter)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "STUDY BRAIN ENGINE",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = StarkGold,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Active: $activeBrainLabel",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldOnline
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                StudyBrainProvider.AUTO to "Auto",
-                                StudyBrainProvider.GROQ to "Groq",
-                                StudyBrainProvider.OPENROUTER to "OpenRouter",
-                                StudyBrainProvider.OPENAI to "OpenAI"
-                            ).forEach { (provider, label) ->
-                                val active = selectedProvider == provider
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (active) ArcCyan else HudSurfaceElevated)
-                                        .border(1.dp, if (active) ArcCyan else HudSurfaceBorder, RoundedCornerShape(8.dp))
-                                        .clickable { onSelectProvider(provider) }
-                                        .padding(vertical = 8.dp)
-                                        .testTag("study_brain_${provider.id}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (active) ObsidianBlack else TextSecondary,
-                                        maxLines = 1
-                                    )
-                                }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(HudSurfaceElevated)
+                            .clickable {
+                                showAttachDialog = false
+                                showStudyImageGenDialog = true
                             }
-                        }
-
-                        var slugDraft by remember(edgeFunctionSlug) { mutableStateOf(edgeFunctionSlug) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = slugDraft,
-                                onValueChange = { slugDraft = it },
-                                label = { Text("Supabase Function Slug", style = MaterialTheme.typography.labelSmall) },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = ArcCyan,
-                                    unfocusedBorderColor = HudSurfaceBorder,
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                )
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(StarkGold)
-                                    .clickable {
-                                        if (slugDraft.isNotBlank()) onUpdateEdgeSlug(slugDraft.trim())
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 12.dp)
-                            ) {
-                                Text("Save", color = ObsidianBlack, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            }
+                            .padding(14.dp)
+                            .testTag("learn_study_generate_image_btn"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = StarkGold)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text("Generate AI Diagram / Image", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Create illustrations, schematics, or study visuals", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -1042,6 +1016,214 @@ fun LearnStudyScreen(
             }
         }
     }
+
+    if (previewImagePair != null) {
+        val (imgPath, caption) = previewImagePair!!
+        ZoomableImageViewerDialog(
+            imagePath = imgPath,
+            caption = caption,
+            onDismiss = { previewImagePair = null },
+            onSaveToGallery = { onSaveImageToGallery(imgPath) },
+            onShare = { onShareFile(imgPath, "image/png") },
+            onRefine = {
+                studyRefinePath = imgPath
+                studyRefinePrompt = ""
+            }
+        )
+    }
+
+    if (previewDocPair != null) {
+        val (docPath, docTitle, fallback) = previewDocPair!!
+        DocumentPreviewDialog(
+            filePath = docPath,
+            title = docTitle,
+            fallbackText = fallback,
+            onDismiss = { previewDocPair = null },
+            onShare = { onShareFile(docPath, "application/pdf") }
+        )
+    }
+
+    if (editingMessageTarget != null) {
+        val target = editingMessageTarget!!
+        BackHandler { editingMessageTarget = null }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .clickable { editingMessageTarget = null }
+                .padding(18.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = HudSurface,
+                border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .clickable(enabled = false) {}
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Edit Study Message", color = ArcCyan, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = editDraftText,
+                        onValueChange = { editDraftText = it },
+                        placeholder = { Text("Update question and regenerate", color = TextMuted) },
+                        singleLine = false,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ArcCyan,
+                            unfocusedBorderColor = HudSurfaceBorder,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 84.dp, max = 160.dp)
+                            .testTag("study_edit_message_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { editingMessageTarget = null }) {
+                            Text("Cancel", color = TextSecondary)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val updated = editDraftText.trim()
+                                if (updated.isNotBlank()) {
+                                    editingMessageTarget = null
+                                    onEditMessage(target.id, updated)
+                                }
+                            },
+                            enabled = editDraftText.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
+                            modifier = Modifier.testTag("study_edit_resend_btn")
+                        ) {
+                            Text("Save & Resend", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (studyRefinePath != null) {
+        val targetPath = studyRefinePath!!
+        AlertDialog(
+            onDismissRequest = { studyRefinePath = null },
+            containerColor = HudSurface,
+            title = { Text("Refine Study Visual", color = StarkGold, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = studyRefinePrompt,
+                    onValueChange = { studyRefinePrompt = it },
+                    label = { Text("Describe visual changes") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = StarkGold,
+                        unfocusedBorderColor = HudSurfaceBorder,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val instr = studyRefinePrompt.trim()
+                        if (instr.isNotBlank()) {
+                            studyRefinePath = null
+                            onRefineImage(instr, targetPath)
+                        }
+                    },
+                    enabled = studyRefinePrompt.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack)
+                ) {
+                    Text("Refine", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { studyRefinePath = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showStudyImageGenDialog) {
+        BackHandler { showStudyImageGenDialog = false }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .clickable { showStudyImageGenDialog = false }
+                .padding(18.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = HudSurface,
+                border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .clickable(enabled = false) {}
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Generate Study Diagram / Image", color = ArcCyan, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = studyImagePromptInput,
+                        onValueChange = { studyImagePromptInput = it },
+                        placeholder = { Text("e.g. Labeled Carnot heat engine cycle diagram", color = TextMuted) },
+                        singleLine = false,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ArcCyan,
+                            unfocusedBorderColor = HudSurfaceBorder,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 84.dp, max = 160.dp)
+                            .testTag("study_image_gen_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { showStudyImageGenDialog = false }) {
+                            Text("Cancel", color = TextSecondary)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val prompt = studyImagePromptInput.trim()
+                                if (prompt.isNotBlank()) {
+                                    showStudyImageGenDialog = false
+                                    studyImagePromptInput = ""
+                                    onGenerateImage(prompt)
+                                }
+                            },
+                            enabled = studyImagePromptInput.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
+                            modifier = Modifier.testTag("study_image_gen_confirm_btn")
+                        ) {
+                            Text("Generate", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
 }
 
 @Composable
@@ -1050,10 +1232,36 @@ private fun StudyChatBubble(
     isStreaming: Boolean = false,
     onCopy: (String) -> Unit = {},
     onReply: () -> Unit = {},
+    onEdit: () -> Unit = {},
     onSaveNote: (String) -> Unit = {},
-    onSpeak: (String) -> Unit = {}
+    onSpeak: (String) -> Unit = {},
+    onOpenImagePreview: (String, String) -> Unit = { _, _ -> },
+    onOpenDocPreview: (String, String, String) -> Unit = { _, _, _ -> },
+    onRefineImage: (String) -> Unit = {},
+    onSaveToGallery: (String) -> Unit = {},
+    onShareFile: (String, String) -> Unit = { _, _ -> }
 ) {
     val isUser = msg.isFromUser
+    val studioImagePath = remember(msg.text, msg.attachmentPath) {
+        Regex("\\[STUDIO_IMG:([^\\]]+)\\]").find(msg.text)?.groupValues?.getOrNull(1)?.trim()
+            ?: msg.attachmentPath?.takeIf { msg.attachmentMimeType?.startsWith("image/") == true || it.endsWith(".png", true) || it.endsWith(".jpg", true) }
+    }
+    val docAttachmentPath = remember(msg.attachmentPath, msg.attachmentMimeType) {
+        msg.attachmentPath?.takeIf {
+            msg.attachmentMimeType == "application/pdf" || it.endsWith(".pdf", true) || it.endsWith(".txt", true)
+        }
+    }
+    val displayText = remember(msg.text) {
+        msg.text.replace(Regex("\\n?\\[STUDIO_IMG:[^\\]]+\\]"), "").trim()
+    }
+    val previewBitmap = remember(studioImagePath) {
+        if (studioImagePath.isNullOrBlank()) null
+        else runCatching {
+            val f = File(studioImagePath)
+            if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+        }.getOrNull()
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
@@ -1084,32 +1292,102 @@ private fun StudyChatBubble(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (!msg.attachmentLabel.isNullOrBlank()) {
-                Text(
-                    text = "📎 ${msg.attachmentLabel}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isUser) ObsidianBlack.copy(alpha = 0.8f) else StarkGold,
-                    fontWeight = FontWeight.Bold
+                val isClickableDoc = !docAttachmentPath.isNullOrBlank()
+                Surface(
+                    color = if (isUser) ObsidianBlack.copy(alpha = 0.14f) else StarkGold.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable(enabled = isClickableDoc || !studioImagePath.isNullOrBlank()) {
+                        if (!docAttachmentPath.isNullOrBlank()) {
+                            onOpenDocPreview(docAttachmentPath, msg.attachmentLabel, displayText)
+                        } else if (!studioImagePath.isNullOrBlank()) {
+                            onOpenImagePreview(studioImagePath, msg.attachmentLabel)
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (isClickableDoc) "📄 ${msg.attachmentLabel} (Tap to preview)" else "📎 ${msg.attachmentLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isUser) ObsidianBlack else StarkGold,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (displayText.isNotBlank()) {
+                JarvisFormattedContent(
+                    text = displayText,
+                    textColor = if (isUser) ObsidianBlack else Color.White,
+                    linkColor = if (isUser) ObsidianBlack else ArcCyan,
+                    isUserBubble = isUser
                 )
             }
 
-            JarvisFormattedContent(
-                text = msg.text,
-                textColor = if (isUser) ObsidianBlack else Color.White,
-                linkColor = if (isUser) ObsidianBlack else ArcCyan,
-                isUserBubble = isUser
-            )
+            if (previewBitmap != null && !studioImagePath.isNullOrBlank()) {
+                Image(
+                    bitmap = previewBitmap,
+                    contentDescription = msg.attachmentLabel ?: "Study Visual",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, HudSurfaceBorder, RoundedCornerShape(12.dp))
+                        .clickable { onOpenImagePreview(studioImagePath, msg.attachmentLabel ?: "Study Visual") }
+                )
+                if (!isUser) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StudyActionChip("Save", Icons.Filled.Download, EmeraldOnline) { onSaveToGallery(studioImagePath) }
+                        StudyActionChip("Refine", Icons.Filled.AutoAwesome, StarkGold) { onRefineImage(studioImagePath) }
+                        StudyActionChip("Share", Icons.Filled.Share, ArcCyan) { onShareFile(studioImagePath, "image/png") }
+                    }
+                }
+            }
 
-            if (!isUser && !isStreaming && msg.text.length > 4) {
+            if (isUser && !isStreaming) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (msg.isEdited) {
+                        Text(
+                            text = "Edited",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = ObsidianBlack.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ObsidianBlack.copy(alpha = 0.14f))
+                            .clickable(onClick = onEdit)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("study_edit_msg_btn_${msg.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit Study Message", tint = ObsidianBlack, modifier = Modifier.size(12.dp))
+                        Text("Edit", style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = ObsidianBlack, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            if (!isUser && !isStreaming && displayText.length > 4) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    StudyActionChip("Copy", Icons.Filled.ContentCopy, TextSecondary) { onCopy(msg.text) }
+                    StudyActionChip("Copy", Icons.Filled.ContentCopy, TextSecondary) { onCopy(displayText) }
                     StudyActionChip("Reply", Icons.AutoMirrored.Filled.Reply, StarkGold) { onReply() }
-                    StudyActionChip("Save Note", Icons.Filled.NoteAdd, EmeraldOnline) { onSaveNote(msg.text) }
-                    StudyActionChip("Read Aloud", Icons.Filled.VolumeUp, ArcCyan) { onSpeak(msg.text) }
+                    StudyActionChip("Save Note", Icons.Filled.NoteAdd, EmeraldOnline) { onSaveNote(displayText) }
+                    StudyActionChip("Read Aloud", Icons.Filled.VolumeUp, ArcCyan) { onSpeak(displayText) }
                 }
             }
         }

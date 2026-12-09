@@ -44,7 +44,10 @@ import java.io.File
 
 private const val TAG = "PhoneControlManager"
 
-class PhoneControlManager(private val context: Context) : JarvisDevicePort {
+class PhoneControlManager(
+    private val context: Context,
+    private val canWriteSettingsOverride: (() -> Boolean)? = null
+) : JarvisDevicePort {
 
     private val audioManager: AudioManager? =
         runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
@@ -58,6 +61,10 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
     @Volatile
     var isTorchTrackedOn: Boolean = false
         private set
+
+    private fun preferredAddr(): String =
+        runCatching { com.example.data.JarvisVaultRepository.getInstance(context).getPreferredAddress() }
+            .getOrDefault("Sir")
 
     fun getBatteryPercent(): Int {
         return try {
@@ -421,15 +428,15 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     }
                     if (galleryIntent.resolveActivity(context.packageManager) != null) {
                         context.startActivity(galleryIntent)
-                        "Opening your Gallery right away, Boss!"
+                        "Opening your Gallery right away, ${preferredAddr()}!"
                     } else {
                         val photosPkg = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.photos")
                         if (photosPkg != null) {
                             photosPkg.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             context.startActivity(photosPkg)
-                            "Opening Photos Gallery, Boss!"
+                            "Opening Photos Gallery, ${preferredAddr()}!"
                         } else {
-                            "Gallery app not found on this device, Boss."
+                            "Gallery app not found on this device, ${preferredAddr()}."
                         }
                     }
                 }
@@ -462,7 +469,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     launchByPackage("com.android.chrome", "Chrome")
                 lower == "settings" || lower == "setting" -> {
                     context.startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                    "Opening Settings, Boss!"
+                    "Opening Settings, ${preferredAddr()}!"
                 }
                 lower.contains("camera") -> {
                     val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
@@ -470,7 +477,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     }
                     if (camIntent.resolveActivity(context.packageManager) != null) {
                         context.startActivity(camIntent)
-                        "Opening Camera, Boss!"
+                        "Opening Camera, ${preferredAddr()}!"
                     } else {
                         "Camera app not available."
                     }
@@ -479,7 +486,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to launch external app $appName", e)
-            "I tried opening $appName, Boss, but Android blocked it or it isn't installed yet."
+            "I tried opening $appName, ${preferredAddr()}, but Android blocked it or it isn't installed yet."
         }
     }
 
@@ -493,7 +500,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             val launch = context.packageManager.getLaunchIntentForPackage(resolve.activityInfo.packageName) ?: intent
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(launch)
-            "Opening $displayName, Boss!"
+            "Opening $displayName, ${preferredAddr()}!"
         }.getOrNull()
     }
 
@@ -502,7 +509,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         return if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-            "Opening $displayName, Boss!"
+            "Opening $displayName, ${preferredAddr()}!"
         } else {
             launchInstalledAppByLabel(displayName)
         }
@@ -528,7 +535,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(launch)
-                return "Opening ${exactLauncher.loadLabel(pm)} right away, Boss!"
+                return "Opening ${exactLauncher.loadLabel(pm)} right away, ${preferredAddr()}!"
             }
         }
 
@@ -540,11 +547,11 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(launch)
-                    return "Opening ${pm.getApplicationLabel(appInfo)} right away, Boss!"
+                    return "Opening ${pm.getApplicationLabel(appInfo)} right away, ${preferredAddr()}!"
                 }
             }
         }
-        return "I couldn't find $query installed on your phone, Boss."
+        return "I couldn't find $query installed on your phone, ${preferredAddr()}."
     }
 
     @SuppressLint("QueryPermissionsNeeded")
@@ -592,9 +599,9 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             )
             val label = matchedApp?.let { pm.getApplicationLabel(it).toString() } ?: pkgName ?: appQuery.ifBlank { "Play Store" }
             if (acc != null) {
-                "Opened Play Store for $label, Boss — JARVIS Accessibility Assist is checking for the Update button automatically!"
+                "Opened Play Store for $label, ${preferredAddr()} — JARVIS Accessibility Assist is checking for the Update button automatically!"
             } else {
-                "Opened Play Store for $label, Boss! Enable JARVIS Deep Control Accessibility once if you want me to auto-tap Update/Install for you."
+                "Opened Play Store for $label, ${preferredAddr()}! Enable JARVIS Deep Control Accessibility once if you want me to auto-tap Update/Install for you."
             }
         } catch (e: Exception) {
             val webUrl = if (!pkgName.isNullOrBlank()) {
@@ -625,9 +632,9 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 delayMs = 1600L
             )
             if (acc != null) {
-                "Opened Play Store for \"$clean\", Boss — Accessibility Assist will tap Install/Update when ready!"
+                "Opened Play Store for \"$clean\", ${preferredAddr()} — Accessibility Assist will tap Install/Update when ready!"
             } else {
-                "Opened Play Store to download/install \"$clean\", Boss! Tap Install right there."
+                "Opened Play Store to download/install \"$clean\", ${preferredAddr()}! Tap Install right there."
             }
         } catch (e: Exception) {
             openUrlInBrowser("https://play.google.com/store/search?q=${java.net.URLEncoder.encode(clean, "UTF-8")}&c=apps")
@@ -666,10 +673,10 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
             }
             dm.enqueue(req)
-            "Downloading \"$fileName\" via Android Download Manager — check notification shade, Boss!"
+            "Downloading \"$fileName\" via Android Download Manager — check notification shade, ${preferredAddr()}!"
         } catch (e: Exception) {
             openUrlInBrowser(rawUrl)
-            "Direct download needed browser redirect (${e.localizedMessage ?: "fallback"}), opened link for you, Boss!"
+            "Direct download needed browser redirect (${e.localizedMessage ?: "fallback"}), opened link for you, ${preferredAddr()}!"
         }
     }
 
@@ -679,7 +686,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
     fun shareFileViaApp(filePath: String, mimeType: String = "application/pdf", targetPackage: String? = null): String {
         val file = File(filePath)
         if (!file.exists()) {
-            return "File no longer exists on device storage, Boss."
+            return "File no longer exists on device storage, ${preferredAddr()}."
         }
         return try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -693,7 +700,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             }
             if (!targetPackage.isNullOrBlank() && sendIntent.resolveActivity(context.packageManager) != null) {
                 context.startActivity(sendIntent)
-                "Sharing \"${file.name}\" directly via $targetPackage, Boss!"
+                "Sharing \"${file.name}\" directly via $targetPackage, ${preferredAddr()}!"
             } else {
                 val chooser = Intent.createChooser(sendIntent.apply { setPackage(null) }, "Share ${file.name} via JARVIS").apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -717,21 +724,21 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             else -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
         }
         return try {
-            val am = audioManager ?: return "Audio controller unavailable, Boss."
+            val am = audioManager ?: return "Audio controller unavailable, ${preferredAddr()}."
             val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
             val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
             am.dispatchMediaKeyEvent(down)
             am.dispatchMediaKeyEvent(up)
             when (action.lowercase()) {
-                "next" -> "Skipped to the next track, Boss!"
-                "previous", "prev" -> "Returned to the previous track, Boss!"
-                "pause" -> "Media paused, Boss."
-                "play" -> "Media playing now, Boss!"
-                else -> "Media playback toggled, Boss!"
+                "next" -> "Skipped to the next track, ${preferredAddr()}!"
+                "previous", "prev" -> "Returned to the previous track, ${preferredAddr()}!"
+                "pause" -> "Media paused, ${preferredAddr()}."
+                "play" -> "Media playing now, ${preferredAddr()}!"
+                else -> "Media playback toggled, ${preferredAddr()}!"
             }
         } catch (e: Exception) {
             Log.w(TAG, "Media key dispatch failed", e)
-            "Sent the media command, Boss, but the player didn't respond. Try opening your music or video app first."
+            "Sent the media command, ${preferredAddr()}, but the player didn't respond. Try opening your music or video app first."
         }
     }
 
@@ -746,16 +753,16 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             }
             if (mediaIntent.resolveActivity(context.packageManager) != null) {
                 context.startActivity(mediaIntent)
-                "Searching and playing \"$clean\" on your music app, Boss!"
+                "Searching and playing \"$clean\" on your music app, ${preferredAddr()}!"
             } else {
                 val ytUrl = "https://www.youtube.com/results?search_query=" +
                     java.net.URLEncoder.encode(clean, "UTF-8")
                 openUrlInBrowser(ytUrl)
-                "Opening \"$clean\" search for you, Boss!"
+                "Opening \"$clean\" search for you, ${preferredAddr()}!"
             }
         } catch (e: Exception) {
             Log.w(TAG, "Play specific song failed", e)
-            "Searching your music player for \"$clean\", Boss!"
+            "Searching your music player for \"$clean\", ${preferredAddr()}!"
         }
     }
 
@@ -776,11 +783,11 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     if (accept && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         @Suppress("DEPRECATION")
                         tm.acceptRingingCall()
-                        return "Answered the call for you, Boss!"
+                        return "Answered the call for you, ${preferredAddr()}!"
                     } else if (!accept && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         @Suppress("DEPRECATION")
                         tm.endCall()
-                        return "Ended the call, Boss."
+                        return "Ended the call, ${preferredAddr()}."
                     }
                 }
             } catch (e: Exception) {
@@ -790,20 +797,20 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
 
         val notifOk = JarvisNotificationListenerService.activeInstance?.tryActionActiveCall(accept) == true
         if (notifOk) {
-            return if (accept) "Answered the call via notification control, Boss!" else "Declined the call, Boss."
+            return if (accept) "Answered the call via notification control, ${preferredAddr()}!" else "Declined the call, ${preferredAddr()}."
         }
 
         return if (accept) {
-            "Boss, please grant Phone permission once or Notification Access so I can answer incoming calls directly."
+            "${preferredAddr()}, please grant Phone permission once or Notification Access so I can answer incoming calls directly."
         } else {
-            "Boss, please grant Phone permission once or Notification Access so I can decline incoming calls directly."
+            "${preferredAddr()}, please grant Phone permission once or Notification Access so I can decline incoming calls directly."
         }
     }
 
     @SuppressLint("MissingPermission")
     fun callContactByName(contactQuery: String): String {
         val cleanName = contactQuery.trim()
-        if (cleanName.isBlank()) return "Tell me who you'd like to call, Boss."
+        if (cleanName.isBlank()) return "Tell me who you'd like to call, ${preferredAddr()}."
 
         val digitsOnly = cleanName.replace(Regex("[^0-9+]"), "")
         if (digitsOnly.length >= 7 && cleanName.none { it.isLetter() }) {
@@ -814,11 +821,11 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             context, Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasContactsPerm) {
-            return "Boss, grant Contacts permission once inside Permissions so I can look up $cleanName and place the call!"
+            return "${preferredAddr()}, grant Contacts permission once inside Permissions so I can look up $cleanName and place the call!"
         }
 
         val match = findContactNumber(cleanName)
-            ?: return "I couldn't find \"$cleanName\" in your contacts, Boss."
+            ?: return "I couldn't find \"$cleanName\" in your contacts, ${preferredAddr()}."
         return placeOrDialNumber(match.first, match.second)
     }
 
@@ -833,10 +840,10 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            if (hasCallPerm) "Calling $label ($phoneNumber) now, Boss!" else "Opening dialer for $label ($phoneNumber), Boss!"
+            if (hasCallPerm) "Calling $label ($phoneNumber) now, ${preferredAddr()}!" else "Opening dialer for $label ($phoneNumber), ${preferredAddr()}!"
         } catch (e: Exception) {
             Log.w(TAG, "Unable to initiate call", e)
-            "Could not dial $label right now, Boss."
+            "Could not dial $label right now, ${preferredAddr()}."
         }
     }
 
@@ -999,10 +1006,10 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             context.startActivity(intent)
             return customMessage
-                ?: "Android doesn't allow direct toggling here, Boss, so I've opened the settings screen for you to switch it."
+                ?: "Android doesn't allow direct toggling here, ${preferredAddr()}, so I've opened the settings screen for you to switch it."
         } catch (e: Exception) {
             Log.w(TAG, "Failed to open settings action $action", e)
-            return "Android prevented opening that settings screen automatically, Boss."
+            return "Android prevented opening that settings screen automatically, ${preferredAddr()}."
         }
     }
 
@@ -1012,13 +1019,13 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && wm != null) {
                 if (wm.setWifiEnabled(enable)) {
-                    return "All set, Boss! Wi-Fi is now ${if (enable) "ON" else "OFF"}."
+                    return "All set, ${preferredAddr()}! Wi-Fi is now ${if (enable) "ON" else "OFF"}."
                 }
             }
             if (hasWriteSecureSettings()) {
                 Settings.Global.putInt(context.contentResolver, Settings.Global.WIFI_ON, if (enable) 1 else 0)
                 if (wm != null && wm.setWifiEnabled(enable)) {
-                    return "All set, Boss! Wi-Fi is now ${if (enable) "ON" else "OFF"}."
+                    return "All set, ${preferredAddr()}! Wi-Fi is now ${if (enable) "ON" else "OFF"}."
                 }
             }
         } catch (e: Exception) {
@@ -1063,7 +1070,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 Log.w(TAG, "TelephonyManager.setDataEnabled reflection failed", e)
             }
             if (updated) {
-                return "All set, Boss! Mobile Data is now ${if (enable) "ON" else "OFF"}."
+                return "All set, ${preferredAddr()}! Mobile Data is now ${if (enable) "ON" else "OFF"}."
             }
         }
 
@@ -1078,14 +1085,14 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 delayMs = 1100L
             )
             if (acc != null) {
-                "Opened Mobile Data settings and JARVIS Accessibility Assist is toggling it $stateWord for you, Boss."
+                "Opened Mobile Data settings and JARVIS Accessibility Assist is toggling it $stateWord for you, ${preferredAddr()}."
             } else {
                 "Android requires manual confirmation for Mobile Data — opened Data settings so you can tap $stateWord."
             }
         } catch (_: Exception) {
             openSettingsIntent(
                 Settings.ACTION_WIRELESS_SETTINGS,
-                "Opened Wireless settings so you can switch Mobile Data $stateWord, Boss."
+                "Opened Wireless settings so you can switch Mobile Data $stateWord, ${preferredAddr()}."
             )
         }
     }
@@ -1101,7 +1108,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 )
                 val result = method?.invoke(wm, null, enable) as? Boolean
                 if (result == true) {
-                    return "All set, Boss! Hotspot is now ${if (enable) "ON" else "OFF"}."
+                    return "All set, ${preferredAddr()}! Hotspot is now ${if (enable) "ON" else "OFF"}."
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Direct Hotspot reflection restricted", e)
@@ -1118,9 +1125,9 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             openSettingsIntent(
                 "android.settings.TETHER_SETTINGS",
                 if (acc != null) {
-                    "Opened Hotspot settings and JARVIS Accessibility Assist is toggling Hotspot $stateWord, Boss."
+                    "Opened Hotspot settings and JARVIS Accessibility Assist is toggling Hotspot $stateWord, ${preferredAddr()}."
                 } else {
-                    "Opened Hotspot settings — switch Hotspot $stateWord right there, Boss."
+                    "Opened Hotspot settings — switch Hotspot $stateWord right there, ${preferredAddr()}."
                 }
             )
         } catch (_: Exception) {
@@ -1132,7 +1139,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         if (hasWriteSecureSettings()) {
             try {
                 Settings.Global.putInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, if (enable) 1 else 0)
-                return "All set, Boss! Airplane Mode is now ${if (enable) "ON" else "OFF"}."
+                return "All set, ${preferredAddr()}! Airplane Mode is now ${if (enable) "ON" else "OFF"}."
             } catch (_: Exception) {}
         }
         return openSettingsIntent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
@@ -1145,7 +1152,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     fun setBluetoothEnabled(enable: Boolean): String {
-        val adapter = bluetoothAdapter ?: return "Bluetooth hardware unavailable on this device, Boss."
+        val adapter = bluetoothAdapter ?: return "Bluetooth hardware unavailable on this device, ${preferredAddr()}."
         val hasConnectPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
         } else {
@@ -1155,7 +1162,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             try {
                 val ok = if (enable) adapter.enable() else adapter.disable()
                 if (ok) {
-                    return "All set, Boss! Bluetooth is now ${if (enable) "ON" else "OFF"}."
+                    return "All set, ${preferredAddr()}! Bluetooth is now ${if (enable) "ON" else "OFF"}."
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Direct Bluetooth toggle failed", e)
@@ -1168,7 +1175,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         return try {
             if (Settings.System.canWrite(context)) {
                 Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (enable) 1 else 0)
-                "All set, Boss! Auto-rotate updated."
+                "All set, ${preferredAddr()}! Auto-rotate updated."
             } else {
                 openSettingsIntent(Settings.ACTION_DISPLAY_SETTINGS)
             }
@@ -1185,7 +1192,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     Settings.System.SCREEN_BRIGHTNESS_MODE,
                     if (enable) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
                 )
-                "All set, Boss! Adaptive brightness updated."
+                "All set, ${preferredAddr()}! Adaptive brightness updated."
             } else {
                 openSettingsIntent(Settings.ACTION_DISPLAY_SETTINGS)
             }
@@ -1208,7 +1215,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 uiModeManager.setApplicationNightMode(
                     if (enable) android.app.UiModeManager.MODE_NIGHT_YES else android.app.UiModeManager.MODE_NIGHT_NO
                 )
-                return "All set, Boss! Dark Mode is ${if (enable) "ON" else "OFF"}."
+                return "All set, ${preferredAddr()}! Dark Mode is ${if (enable) "ON" else "OFF"}."
             }
         } catch (e: Exception) {
             Log.w(TAG, "Dark mode direct attempt warning", e)
@@ -1220,7 +1227,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         )
         return openSettingsIntent(
             Settings.ACTION_DISPLAY_SETTINGS,
-            "Opened Display settings to switch Dark Mode ${if (enable) "ON" else "OFF"}, Boss."
+            "Opened Display settings to switch Dark Mode ${if (enable) "ON" else "OFF"}, ${preferredAddr()}."
         )
     }
 
@@ -1228,7 +1235,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         if (hasWriteSecureSettings()) {
             try {
                 Settings.Secure.putInt(context.contentResolver, "night_display_activated", if (enable) 1 else 0)
-                return "All set, Boss! Eye Protection is ${if (enable) "ON" else "OFF"}."
+                return "All set, ${preferredAddr()}! Eye Protection is ${if (enable) "ON" else "OFF"}."
             } catch (e: Exception) {
                 Log.w(TAG, "Night display write failed", e)
             }
@@ -1248,9 +1255,9 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             context.startActivity(intent)
             if (acc != null) {
-                "Opened Eye Comfort / Night Light settings and JARVIS Assist is toggling it ${if (enable) "ON" else "OFF"}, Boss."
+                "Opened Eye Comfort / Night Light settings and JARVIS Assist is toggling it ${if (enable) "ON" else "OFF"}, ${preferredAddr()}."
             } else {
-                "Opened Eye Comfort / Night Light settings so you can toggle it ${if (enable) "ON" else "OFF"}, Boss."
+                "Opened Eye Comfort / Night Light settings so you can toggle it ${if (enable) "ON" else "OFF"}, ${preferredAddr()}."
             }
         } catch (_: Exception) {
             openSettingsIntent(Settings.ACTION_DISPLAY_SETTINGS)
@@ -1277,7 +1284,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 "vibrate" -> am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
                 else -> am.ringerMode = AudioManager.RINGER_MODE_NORMAL
             }
-            return "All set, Boss! Ringer switched to $mode."
+            return "All set, ${preferredAddr()}! Ringer switched to $mode."
         } catch (e: Exception) {
             return openSettingsIntent(Settings.ACTION_SOUND_SETTINGS)
         }
@@ -1291,7 +1298,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     if (enable) android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
                     else android.app.NotificationManager.INTERRUPTION_FILTER_ALL
                 )
-                return "All set, Boss! Do Not Disturb is now ${if (enable) "ON" else "OFF"}."
+                return "All set, ${preferredAddr()}! Do Not Disturb is now ${if (enable) "ON" else "OFF"}."
             }
         } catch (e: Exception) {
             Log.w(TAG, "DND direct toggle failed", e)
@@ -1311,7 +1318,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         if (hasWriteSecureSettings()) {
             try {
                 Settings.Global.putInt(context.contentResolver, "low_power", if (enable) 1 else 0)
-                return "All set, Boss! Battery Saver is now ${if (enable) "ON" else "OFF"}."
+                return "All set, ${preferredAddr()}! Battery Saver is now ${if (enable) "ON" else "OFF"}."
             } catch (_: Exception) {}
         }
         return openSettingsIntent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
@@ -1344,7 +1351,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 if (acc != null) {
                     "Opened WhatsApp chat for ${contactMatch.first} — JARVIS Accessibility Assist is sending your message!"
                 } else {
-                    "Opened WhatsApp chat for ${contactMatch.first} with your message ready, Boss!"
+                    "Opened WhatsApp chat for ${contactMatch.first} with your message ready, ${preferredAddr()}!"
                 }
             } else {
                 "Opened WhatsApp with your draft ready — select $recipient or enable Accessibility Assist for hands-free sending."
@@ -1407,13 +1414,13 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         val acc = JarvisAccessibilityService.activeInstance
             ?: return openSettingsIntent(
                 Settings.ACTION_ACCESSIBILITY_SETTINGS,
-                "Enable JARVIS Deep Control Accessibility once so I can tap buttons inside other apps, Boss."
+                "Enable JARVIS Deep Control Accessibility once so I can tap buttons inside other apps, ${preferredAddr()}."
             )
         val ok = acc.clickNodeByText(label.trim())
         return if (ok) {
-            "Tapped \"$label\" on screen, Boss."
+            "Tapped \"$label\" on screen, ${preferredAddr()}."
         } else {
-            "Couldn't find an interactive button matching \"$label\" on the current screen, Boss."
+            "Couldn't find an interactive button matching \"$label\" on the current screen, ${preferredAddr()}."
         }
     }
 
@@ -1421,13 +1428,13 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         val acc = JarvisAccessibilityService.activeInstance
             ?: return openSettingsIntent(
                 Settings.ACTION_ACCESSIBILITY_SETTINGS,
-                "Enable JARVIS Deep Control Accessibility once so I can type into fields inside other apps, Boss."
+                "Enable JARVIS Deep Control Accessibility once so I can type into fields inside other apps, ${preferredAddr()}."
             )
         val ok = acc.inputTextIntoNode(hint, textToType)
         return if (ok) {
-            "Typed \"$textToType\" into the active field, Boss."
+            "Typed \"$textToType\" into the active field, ${preferredAddr()}."
         } else {
-            "No editable input box is currently active on screen, Boss."
+            "No editable input box is currently active on screen, ${preferredAddr()}."
         }
     }
 
@@ -1435,11 +1442,11 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
         val acc = JarvisAccessibilityService.activeInstance
             ?: return openSettingsIntent(
                 Settings.ACTION_ACCESSIBILITY_SETTINGS,
-                "Enable JARVIS Deep Control Accessibility once so I can scroll inside apps, Boss."
+                "Enable JARVIS Deep Control Accessibility once so I can scroll inside apps, ${preferredAddr()}."
             )
         val ok = acc.scrollWindow(forward)
         val dir = if (forward) "down" else "up"
-        return if (ok) "Scrolled $dir on screen, Boss." else "Nothing scrollable on this screen right now, Boss."
+        return if (ok) "Scrolled $dir on screen, ${preferredAddr()}." else "Nothing scrollable on this screen right now, ${preferredAddr()}."
     }
 
     fun openGalleryApp(): String {
@@ -1448,7 +1455,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            "Opening Gallery / Photos, Boss!"
+            "Opening Gallery / Photos, ${preferredAddr()}!"
         } catch (e: Exception) {
             openExternalApp("Gallery")
         }
@@ -1462,7 +1469,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            "Opening Files Manager, Boss!"
+            "Opening Files Manager, ${preferredAddr()}!"
         } catch (e: Exception) {
             openExternalApp("Files")
         }
@@ -1475,7 +1482,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             if (sessionLaunch != null) {
                 sessionLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(sessionLaunch)
-                return "Opening your Music Player, Boss!"
+                return "Opening your Music Player, ${preferredAddr()}!"
             }
         }
         launchCategoryApp(Intent.CATEGORY_APP_MUSIC, "Music Player")?.let { return it }
@@ -1494,7 +1501,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(launch)
-                return "Opening $label, Boss!"
+                return "Opening $label, ${preferredAddr()}!"
             }
         }
 
@@ -1503,9 +1510,9 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            "Opening Music Player, Boss!"
+            "Opening Music Player, ${preferredAddr()}!"
         } catch (_: Exception) {
-            "Couldn't find an installed Music Player on your device, Boss."
+            "Couldn't find an installed Music Player on your device, ${preferredAddr()}."
         }
     }
 
@@ -1560,11 +1567,11 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     clamped * 1000
                 )
                 val label = if (clamped >= 60) "${clamped / 60} min" else "$clamped sec"
-                "All set, Boss! Screen timeout updated to $label."
+                "All set, ${preferredAddr()}! Screen timeout updated to $label."
             } else {
                 openSettingsIntent(
                     Settings.ACTION_DISPLAY_SETTINGS,
-                    "Grant 'Modify system settings' permission once or pick Screen Timeout inside Display settings, Boss."
+                    "Grant 'Modify system settings' permission once or pick Screen Timeout inside Display settings, ${preferredAddr()}."
                 )
             }
         } catch (e: Exception) {
@@ -1584,10 +1591,10 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            String.format(java.util.Locale.US, "Alarm set for %02d:%02d (%s), Boss!", hr, min, label)
+            String.format(java.util.Locale.US, "Alarm set for %02d:%02d (%s), ${preferredAddr()}!", hr, min, label)
         } catch (e: Exception) {
             Log.w(TAG, "Set alarm failed", e)
-            "Couldn't schedule the system alarm automatically, Boss — open your Clock app to confirm."
+            "Couldn't schedule the system alarm automatically, ${preferredAddr()} — open your Clock app to confirm."
         }
     }
 
@@ -1602,17 +1609,17 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             }
             context.startActivity(intent)
             val pretty = if (secs >= 60) "${secs / 60} min" else "$secs sec"
-            "Countdown timer started for $pretty ($label), Boss!"
+            "Countdown timer started for $pretty ($label), ${preferredAddr()}!"
         } catch (e: Exception) {
             Log.w(TAG, "Set timer failed", e)
-            "Couldn't start the Clock timer directly, Boss."
+            "Couldn't start the Clock timer directly, ${preferredAddr()}."
         }
     }
 
     fun openQuickSettingsPanel(): String {
         val ok = JarvisAccessibilityService.activeInstance?.openQuickSettings() == true
         return if (ok) {
-            "Opened Android Quick Settings shade, Boss."
+            "Opened Android Quick Settings shade, ${preferredAddr()}."
         } else {
             openSettingsIntent(Settings.ACTION_SETTINGS, "Enable JARVIS Deep Control Accessibility once to pull down Quick Settings hands-free.")
         }
@@ -1621,16 +1628,16 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
     fun openNotificationsPanel(): String {
         val ok = JarvisAccessibilityService.activeInstance?.openNotificationsShade() == true
         return if (ok) {
-            "Pulled down the Notifications shade, Boss."
+            "Pulled down the Notifications shade, ${preferredAddr()}."
         } else {
-            "Enable JARVIS Deep Control Accessibility once to pull down Notifications hands-free, Boss."
+            "Enable JARVIS Deep Control Accessibility once to pull down Notifications hands-free, ${preferredAddr()}."
         }
     }
 
     fun lockDeviceScreen(): String {
         val ok = JarvisAccessibilityService.activeInstance?.performLockScreen() == true
         return if (ok) {
-            "Screen locked, Boss."
+            "Screen locked, ${preferredAddr()}."
         } else {
             openSettingsIntent(Settings.ACTION_ACCESSIBILITY_SETTINGS, "Enable JARVIS Deep Control Accessibility once so I can lock the screen on command.")
         }
@@ -1639,7 +1646,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
     fun takeDeviceScreenshot(): String {
         val ok = JarvisAccessibilityService.activeInstance?.performTakeScreenshot() == true
         return if (ok) {
-            "Captured a screenshot right now, Boss!"
+            "Captured a screenshot right now, ${preferredAddr()}!"
         } else {
             openSettingsIntent(Settings.ACTION_ACCESSIBILITY_SETTINGS, "Enable JARVIS Deep Control Accessibility once so I can take screenshots hands-free.")
         }
@@ -1648,7 +1655,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
     fun navigateBack(): String {
         val ok = JarvisAccessibilityService.activeInstance?.performNavigateBack() == true
         return if (ok) {
-            "Navigated Back, Boss."
+            "Navigated Back, ${preferredAddr()}."
         } else {
             openSettingsIntent(
                 Settings.ACTION_ACCESSIBILITY_SETTINGS,
@@ -1660,7 +1667,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
     fun navigateHome(): String {
         val acc = JarvisAccessibilityService.activeInstance
         if (acc?.performNavigateHome() == true) {
-            return "Back on Home Screen, Boss!"
+            return "Back on Home Screen, ${preferredAddr()}!"
         }
         return try {
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -1668,16 +1675,16 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(homeIntent)
-            "Returned to Home Screen, Boss!"
+            "Returned to Home Screen, ${preferredAddr()}!"
         } catch (_: Exception) {
-            "Could not switch to Home Screen right now, Boss."
+            "Could not switch to Home Screen right now, ${preferredAddr()}."
         }
     }
 
     fun openRecentApps(): String {
         val ok = JarvisAccessibilityService.activeInstance?.openRecentApps() == true
         return if (ok) {
-            "Opened Recent Apps switcher, Boss!"
+            "Opened Recent Apps switcher, ${preferredAddr()}!"
         } else {
             openSettingsIntent(
                 Settings.ACTION_ACCESSIBILITY_SETTINGS,
@@ -1852,7 +1859,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     target = label,
                     methodUsed = "active_media_session",
                     packageLaunched = activeSessionPkg,
-                    userMessage = "Opening active music player $label, Boss."
+                    userMessage = "Opening active music player $label, ${preferredAddr()}."
                 )
             }
         }
@@ -1883,7 +1890,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     target = candidate.label,
                     methodUsed = "category_music_discovery",
                     packageLaunched = candidate.packageName,
-                    userMessage = "Opening ${candidate.label}, Boss!"
+                    userMessage = "Opening ${candidate.label}, ${preferredAddr()}!"
                 )
             }
         }
@@ -1918,7 +1925,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     target = label,
                     methodUsed = "package_launch:$pkg",
                     packageLaunched = pkg,
-                    userMessage = "Opening $label, Boss!"
+                    userMessage = "Opening $label, ${preferredAddr()}!"
                 )
             }
         }
@@ -1932,7 +1939,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     target = byLabel.label,
                     methodUsed = "discovered_messaging_label",
                     packageLaunched = byLabel.packageName,
-                    userMessage = "Opening ${byLabel.label}, Boss!"
+                    userMessage = "Opening ${byLabel.label}, ${preferredAddr()}!"
                 )
             }
         }
@@ -1965,7 +1972,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     target = label,
                     methodUsed = "preferred_package",
                     packageLaunched = preferredPackage,
-                    userMessage = "Opening $label, Boss!"
+                    userMessage = "Opening $label, ${preferredAddr()}!"
                 )
             }
         }
@@ -1994,7 +2001,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     target = clean,
                     methodUsed = "known_package:$knownPkg",
                     packageLaunched = knownPkg,
-                    userMessage = "Opening ${resolveAppLabel(knownPkg)}, Boss!"
+                    userMessage = "Opening ${resolveAppLabel(knownPkg)}, ${preferredAddr()}!"
                 )
             }
         }
@@ -2006,7 +2013,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     toolName = "DEVICE_APP_LAUNCH",
                     target = "Settings",
                     methodUsed = "settings_intent",
-                    userMessage = "Opening Settings, Boss!"
+                    userMessage = "Opening Settings, ${preferredAddr()}!"
                 )
             }
         }
@@ -2025,7 +2032,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
                     target = match.label,
                     methodUsed = "launcher_label_match",
                     packageLaunched = match.packageName,
-                    userMessage = "Opening ${match.label}, Boss!"
+                    userMessage = "Opening ${match.label}, ${preferredAddr()}!"
                 )
             }
         }
@@ -2034,7 +2041,7 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             toolName = "DEVICE_APP_LAUNCH",
             target = clean,
             methodUsed = "launcher_discovery",
-            userMessage = "I couldn't find \"$clean\" installed on your device, Boss.",
+            userMessage = "I couldn't find \"$clean\" installed on your device, ${preferredAddr()}.",
             failureReason = "No installed launcher activity matched \"$clean\".",
             rootCause = FailureRootCause.NOT_INSTALLED,
             recoverySuggestion = "Check Play Store or install \"$clean\""
@@ -2067,11 +2074,11 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
             am.dispatchMediaKeyEvent(up)
             val trackLabel = activeTrack?.let { "\"${it.first}\"" } ?: "your current track"
             val msg = when (action.lowercase()) {
-                "next" -> "Skipped to the next track, Boss."
-                "previous", "prev" -> "Returned to the previous track, Boss."
+                "next" -> "Skipped to the next track, ${preferredAddr()}."
+                "previous", "prev" -> "Returned to the previous track, ${preferredAddr()}."
                 "pause" -> "Paused $trackLabel."
-                "play" -> "Playing $trackLabel, Boss."
-                else -> "Toggled media playback, Boss."
+                "play" -> "Playing $trackLabel, ${preferredAddr()}."
+                else -> "Toggled media playback, ${preferredAddr()}."
             }
             ActionExecutionResult(
                 success = true,
@@ -2198,19 +2205,30 @@ class PhoneControlManager(private val context: Context) : JarvisDevicePort {
 
     override fun setBrightnessPercentVerified(percent: Int): ActionExecutionResult {
         val clamped = percent.coerceIn(5, 100)
-        val canWrite = runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
-        applySystemBrightness(null, clamped / 100f)
-        return ActionExecutionResult(
-            success = true,
-            toolName = "SYSTEM_BRIGHTNESS",
-            target = "$clamped%",
-            methodUsed = if (canWrite) "settings_system_brightness" else "app_window_brightness",
-            userMessage = if (canWrite) {
-                "Display brightness adjusted to $clamped%."
-            } else {
-                "Study comfort brightness queued at $clamped% (enable Modify System Settings for system-wide dimming)."
-            }
-        )
+        val canWrite = canWriteSettingsOverride?.invoke()
+            ?: runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
+        if (canWrite) {
+            applySystemBrightness(null, clamped / 100f)
+        }
+        return if (canWrite) {
+            ActionExecutionResult(
+                success = true,
+                toolName = "SYSTEM_BRIGHTNESS",
+                target = "$clamped%",
+                methodUsed = "settings_system_brightness",
+                userMessage = "System brightness adjusted to $clamped%, ${preferredAddr()}."
+            )
+        } else {
+            ActionExecutionResult(
+                success = false,
+                toolName = "SYSTEM_BRIGHTNESS",
+                target = "$clamped%",
+                methodUsed = "missing_write_settings_permission",
+                userMessage = "System-wide brightness cannot be modified yet because 'Modify system settings' permission is not granted, ${preferredAddr()}.",
+                failureReason = "Settings.System.canWrite returned false.",
+                rootCause = FailureRootCause.PERMISSION_DENIED
+            )
+        }
     }
 
     override fun setFlashlightVerified(enable: Boolean): ActionExecutionResult {

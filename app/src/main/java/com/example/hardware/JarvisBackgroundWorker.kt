@@ -266,6 +266,7 @@ class JarvisBackgroundWorker(
         if (pending.isEmpty()) return 0
         val repo = SupabaseRepository(applicationContext)
         val aiClient = SupabaseAiClient(applicationContext, repo)
+        val centralBrain = com.example.intelligence.CentralJarvisBrain.getInstance(applicationContext)
         val resultsMap = mutableMapOf<String, Pair<Boolean, String>>()
         for (op in pending) {
             val outcome = when {
@@ -279,6 +280,7 @@ class JarvisBackgroundWorker(
                         )?.text
                         if (!reply.isNullOrBlank()) {
                             vault.logTimeline("Synced Offline Task", "Offline Queue", reply.take(360))
+                            centralBrain.recordTurnOutcome(op.payload, reply)
                             true to "Synced via Cloud AI"
                         } else {
                             false to "Cloud AI returned empty"
@@ -305,6 +307,7 @@ class JarvisBackgroundWorker(
         if (query.isBlank()) return Result.failure()
 
         val taskManager = JarvisTaskManager(applicationContext)
+        val centralBrain = com.example.intelligence.CentralJarvisBrain.getInstance(applicationContext)
         if (taskId.isNotBlank()) {
             taskManager.transitionTask(
                 taskId = taskId,
@@ -317,16 +320,34 @@ class JarvisBackgroundWorker(
         val vault = JarvisVaultRepository.getInstance(applicationContext)
         val repo = SupabaseRepository(applicationContext)
         val aiClient = SupabaseAiClient(applicationContext, repo)
-        val answer = if (aiClient.isConfigured()) {
+        val ctx = centralBrain.prepareUnifiedContext(
+            surface = com.example.intelligence.IntelligenceSurface.BACKGROUND_VOICE,
+            rawInput = query,
+            sessionTurns = emptyList(),
+            isOnline = aiClient.isConfigured(),
+            offlineForced = vault.loadSettings().offlineModeForced,
+            supabaseConfigured = aiClient.isConfigured()
+        )
+        val cloudAnswer = if (aiClient.isConfigured()) {
             aiClient.requestStudyChatCompletion(
-                systemPrompt = "Provide a concise, well-structured factual briefing for this background task.",
+                systemPrompt = "Provide a concise, well-structured factual briefing for this background task.\n${ctx.combinedPromptAddendum}",
                 history = emptyList(),
                 userMessage = query,
                 mode = "reasoning"
             )?.text
         } else {
             null
-        } ?: "Background check queued for \"$query\". Reopen JARVIS when online to view enriched sources."
+        }
+        val answer = cloudAnswer ?: "Background check queued for \"$query\". Cloud AI is unavailable right now; no facts fabricated."
+
+        if (!cloudAnswer.isNullOrBlank()) {
+            centralBrain.ideasEngine.recordDiscussionInsight(
+                domain = "Background Research",
+                topic = query.take(80),
+                insight = cloudAnswer.take(450)
+            )
+            centralBrain.recordTurnOutcome(query, cloudAnswer)
+        }
 
         vault.logTimeline(
             topic = query.take(60),
