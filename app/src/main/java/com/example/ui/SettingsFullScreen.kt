@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -25,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -36,9 +38,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.hardware.JarvisDeviceAdminController
+import com.example.hardware.JarvisPermissionManager
 import com.example.data.StudyBrainProvider
 import com.example.model.JarvisMode
 import com.example.model.JarvisSettingsState
@@ -88,6 +93,10 @@ fun SettingsFullScreen(
     onSelectStudyProvider: (StudyBrainProvider) -> Unit,
     onUpdateStudyEdgeSlug: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val permManager = remember(context) { JarvisPermissionManager(context) }
+    val adminController = remember(context) { JarvisDeviceAdminController(context) }
+    val isDeviceAdminActive = adminController.isDeviceAdminActive()
     var section by remember { mutableStateOf(SettingsSubSection.BASIC) }
 
     Column(
@@ -175,7 +184,71 @@ fun SettingsFullScreen(
         ) {
             when (section) {
                 SettingsSubSection.BASIC -> {
-                    // 1. Jarvis 24/7 Background Always Active
+                    // 0. Live Diagnosis Box (Restored right inside main Settings view)
+                    item {
+                        LiveDiagnosticNotifierBanner(
+                            modifier = Modifier.fillMaxWidth(),
+                            onRescanClick = { onRunDiagnostics() }
+                        )
+                    }
+
+                    // 1. Device Administration & System Security Privileges
+                    item {
+                        SettingsSectionCard(
+                            title = "Device Administrator & System Privileges",
+                            testTag = "settings_device_admin_card"
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Security,
+                                            contentDescription = "Device Admin Status",
+                                            tint = if (isDeviceAdminActive) EmeraldOnline else StarkGold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (isDeviceAdminActive) "Device Admin: ACTIVE" else "Device Admin: Not Granted",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isDeviceAdminActive) EmeraldOnline else StarkGold
+                                        )
+                                    }
+                                    Text(
+                                        text = if (isDeviceAdminActive) {
+                                            "Jarvis can lock your screen instantly, watch failed unlocks, and manage camera privacy."
+                                        } else {
+                                            "Grant in Phone Settings so Jarvis can lock your screen, monitor failed unlock attempts, and manage privacy policies."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { permManager.openPermissionSettingById("device_admin") },
+                                    border = BorderStroke(1.dp, if (isDeviceAdminActive) EmeraldOnline else ArcCyan),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("settings_device_admin_btn")
+                                ) {
+                                    Text(
+                                        text = if (isDeviceAdminActive) "Manage" else "Grant",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isDeviceAdminActive) EmeraldOnline else ArcCyan
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Jarvis 24/7 Background Always Active
                     item {
                         SettingsSectionCard(title = "Jarvis 24/7 Background Companion") {
                             SettingsSwitchRow(
@@ -206,10 +279,17 @@ fun SettingsFullScreen(
                                 checked = settings.siriWakeOverlayEnabled,
                                 onCheckedChange = { viewModel.toggleSiriWakeOverlay(it) }
                             )
+                            SettingsSwitchRow(
+                                title = "Persistent J Icon (Floating Overlay)",
+                                subtitle = "Floating J icon stays on screen 24/7 even when the app is closed or cleared — tap to speak, type, or command Jarvis anytime",
+                                checked = settings.floatingOrbEnabled,
+                                onCheckedChange = { viewModel.toggleFloatingOrb(it) },
+                                testTag = "settings_floating_j_icon_switch"
+                            )
                         }
                     }
 
-                    // 2. Audio & Spoken Responses
+                    // 3. Audio & Spoken Responses
                     item {
                         SettingsSectionCard(title = "Audio & Voice Output") {
                             SettingsSwitchRow(
@@ -227,7 +307,7 @@ fun SettingsFullScreen(
                         }
                     }
 
-                    // 3. Connectivity & Local AI
+                    // 4. Connectivity & Local AI
                     item {
                         SettingsSectionCard(title = "Connectivity & Offline Core") {
                             SettingsSwitchRow(
@@ -336,10 +416,13 @@ private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String? = null
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .let { if (testTag != null) it.testTag(testTag) else it },
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

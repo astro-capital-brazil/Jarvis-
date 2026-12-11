@@ -388,5 +388,19 @@ class ManagementScreenIntelligenceEngine(
     companion object {
         private const val PREFS_NAME = "jarvis_management_screen_store"
         private const val KEY_ASSIGNMENTS = "captured_assignments_json"
+
+        @Volatile
+        private var instance: ManagementScreenIntelligenceEngine? = null
+
+        fun getInstance(
+            context: Context,
+            historyStore: GlobalHistoryStore? = null
+        ): ManagementScreenIntelligenceEngine =
+            instance ?: synchronized(this) {
+                instance ?: ManagementScreenIntelligenceEngine(
+                    context = context.applicationContext ?: context,
+                    historyStore = historyStore
+                ).also { instance = it }
+            }
     }
 }

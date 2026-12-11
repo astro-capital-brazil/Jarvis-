@@ -195,7 +195,7 @@ object UniversalVoiceTypingEngine {
         }
 
         val dictationPrefix = Regex(
-            "^(?:please\\s+)?(?:voice\\s+type|dictate|type\\s+in\\s+field|type\\s+out|type|write)\\s+(.+)$",
+            "^(?:please\\s+)?(?:voice\\s+type|dictate|type\\s+in\\s+field|type\\s+out|type\\s+this|type|write)\\s+(.+)$",
             RegexOption.IGNORE_CASE
         ).find(clean)
         val payloadRaw = when {

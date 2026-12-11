@@ -227,6 +227,7 @@ class RecordingIntelligenceEngine(private val context: Context) {
             activeTitle = safeName
             activeStartMillis = System.currentTimeMillis()
             accumulatedPausedElapsedMs = 0L
+            RecordingStateTracker.isRecordingActive = true
             _status.value = RecordingStatusSnapshot(
                 state = RecordingSessionState.RECORDING,
                 activeClipTitle = safeName,
@@ -238,6 +239,7 @@ class RecordingIntelligenceEngine(private val context: Context) {
             runCatching { mediaRecorder?.release() }
             mediaRecorder = null
             activeOutputFile = null
+            RecordingStateTracker.isRecordingActive = false
             val msg = "Android MediaRecorder could not start (${e.localizedMessage ?: "hardware unavailable"})."
             _status.value = RecordingStatusSnapshot(state = RecordingSessionState.IDLE, statusNote = msg)
             false to msg
@@ -253,6 +255,7 @@ class RecordingIntelligenceEngine(private val context: Context) {
         }
         return try {
             mediaRecorder?.pause()
+            RecordingStateTracker.isRecordingActive = false
             accumulatedPausedElapsedMs += (System.currentTimeMillis() - activeStartMillis).coerceAtLeast(0L)
             _status.value = _status.value.copy(
                 state = RecordingSessionState.PAUSED,
@@ -274,6 +277,7 @@ class RecordingIntelligenceEngine(private val context: Context) {
         }
         return try {
             mediaRecorder?.resume()
+            RecordingStateTracker.isRecordingActive = true
             activeStartMillis = System.currentTimeMillis()
             _status.value = _status.value.copy(
                 state = RecordingSessionState.RECORDING,
@@ -311,6 +315,7 @@ class RecordingIntelligenceEngine(private val context: Context) {
         runCatching { mediaRecorder?.release() }
         mediaRecorder = null
         activeOutputFile = null
+        RecordingStateTracker.isRecordingActive = false
 
         return if (outFile != null && outFile.exists() && outFile.length() > 0L) {
             val clip = RecordedAudioClip(

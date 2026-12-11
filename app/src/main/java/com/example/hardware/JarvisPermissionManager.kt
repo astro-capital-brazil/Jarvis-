@@ -102,6 +102,12 @@ class JarvisPermissionManager(private val context: Context) {
         }
     }
 
+    fun isDeviceAdminGranted(): Boolean =
+        JarvisDeviceAdminController(context).isDeviceAdminActive()
+
+    fun buildDeviceAdminActivationIntent(): android.content.Intent =
+        JarvisDeviceAdminController(context).buildActivateDeviceAdminIntent()
+
     fun isCallScreeningHeld(): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -192,7 +198,8 @@ class JarvisPermissionManager(private val context: Context) {
             Triple("battery_exempt", "Unrestricted Background Battery", isBatteryOptimizationIgnored()) to "Keep background services alive when closed",
             Triple("write_settings", "Modify System Settings", isWriteSystemSettingsGranted()) to "System-wide screen brightness adjustment",
             Triple("notification_listener", "Notification Access", isNotificationListenerEnabled()) to "Smart WhatsApp/Gmail/SMS priority announcements",
-            Triple("accessibility", "Accessibility Control", isAccessibilityServiceEnabled()) to "Assisted cross-app navigation & screen reading"
+            Triple("accessibility", "Accessibility Control", isAccessibilityServiceEnabled()) to "Assisted cross-app navigation & screen reading",
+            Triple("device_admin", "Device Administrator", isDeviceAdminGranted()) to "Instant lock screen, camera privacy lock & failed unlock security alerts"
         )
 
         val editor = prefs.edit()
@@ -304,6 +311,7 @@ class JarvisPermissionManager(private val context: Context) {
             )
             "notification_listener" -> android.content.Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             "accessibility" -> android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            "device_admin" -> buildDeviceAdminActivationIntent()
             else -> android.content.Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 android.net.Uri.fromParts("package", context.packageName, null)
@@ -312,5 +320,21 @@ class JarvisPermissionManager(private val context: Context) {
             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }.onFailure { openAppPermissionSettings(context) }
+    }
+
+    /**
+     * Talk-first diagnostic helper: summarizes critical missing permissions in friendly spoken language
+     * so Jarvis can speak aloud before the user hunts through menus.
+     */
+    fun buildSpokenMissingPermissionGuidance(preferredAddress: String = "Sir"): String? {
+        val missing = mutableListOf<String>()
+        if (!isMicGranted()) missing.add("Microphone access so I can hear your voice")
+        if (!isNotificationListenerEnabled()) missing.add("Notification access so I can announce calls and messages intelligently")
+        if (!isOverlayGranted()) missing.add("Display over other apps so the floating J icon can stay ready")
+        if (!isAccessibilityServiceEnabled()) missing.add("Accessibility control so I can read and translate screens hands-free")
+        if (!isDeviceAdminGranted()) missing.add("Device Administrator privilege so I can lock your screen and guard security")
+        if (missing.isEmpty()) return null
+        val top = missing.take(3).joinToString("; ")
+        return "Hey $preferredAddress, quick heads up — to work at full power I still need $top. You can tap Enable inside Settings anytime!"
     }
 }

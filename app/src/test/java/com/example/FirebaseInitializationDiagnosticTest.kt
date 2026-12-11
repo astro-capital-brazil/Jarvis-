@@ -87,7 +87,7 @@ class FirebaseInitializationDiagnosticTest {
 
         val offlineRepo = JarvisFirestoreRepository(db = null)
         val offlineTasks = runBlocking { offlineRepo.observeTasks("offline_boss").first() }
-        assertTrue("Expected seeded offline tasks in fallback mode", offlineTasks.isNotEmpty())
+        assertTrue("Expected clean offline tasks in fallback mode", offlineTasks.isEmpty())
 
         // Ensure attemptAutoSignIn handles missing Firebase safely if all apps cleared
         FirebaseApp.getApps(context).forEach { runCatching { it.delete() } }

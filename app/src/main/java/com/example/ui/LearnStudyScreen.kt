@@ -42,20 +42,28 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -102,6 +110,13 @@ import com.example.model.StudyMessage
 import com.example.model.StudyPersona
 import com.example.model.StudySession
 import com.example.ui.theme.ArcCyan
+import com.example.ui.theme.ChatGptAiSurface
+import com.example.ui.theme.ChatGptBackground
+import com.example.ui.theme.ChatGptComposerSurface
+import com.example.ui.theme.ChatGptPopupSurface
+import com.example.ui.theme.ChatGptSendBlue
+import com.example.ui.theme.ChatGptTextPrimary
+import com.example.ui.theme.ChatGptUserBubble
 import com.example.ui.theme.EmeraldOnline
 import com.example.ui.theme.HudSurface
 import com.example.ui.theme.HudSurfaceBorder
@@ -133,6 +148,7 @@ fun LearnStudyScreen(
     onSendMessage: (String) -> Unit,
     onUploadPdf: (Uri) -> Unit,
     onUploadImage: (Uri) -> Unit,
+    onUploadFiles: (Uri) -> Unit = {},
     onClearPendingImage: () -> Unit = {},
     onReplyMessage: (StudyMessage) -> Unit = {},
     onClearReply: () -> Unit = {},
@@ -160,7 +176,9 @@ fun LearnStudyScreen(
     val inputFocusRequester = remember { FocusRequester() }
     var inputState by remember(draftText) { mutableStateOf(draftText) }
     var showHistoryDialog by remember { mutableStateOf(false) }
+    var showVersionOptionsInDrawer by remember { mutableStateOf(false) }
     var showAttachDialog by remember { mutableStateOf(false) }
+    var showExpandedStudyComposer by remember { mutableStateOf(false) }
     var showSearchPdfDialog by remember { mutableStateOf(false) }
     var previewImagePair by remember { mutableStateOf<Pair<String, String>?>(null) }
     var previewDocPair by remember { mutableStateOf<Triple<String, String, String>?>(null) }
@@ -187,7 +205,15 @@ fun LearnStudyScreen(
         }
     }
 
-    val activePersona = session?.persona ?: StudyPersona.JARVIS_2_1
+    val anyFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            onUploadFiles(uri)
+        }
+    }
+
+    val activePersona = session?.persona ?: StudyPersona.JARVIS_1_0
     val messages = session?.messages.orEmpty()
     val listState = rememberLazyListState()
 
@@ -253,65 +279,23 @@ fun LearnStudyScreen(
                     Text(
                         text = session?.pdfTitle ?: session?.title ?: "Interactive Socratic Study",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StarkGold,
+                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 160.dp)
+                        modifier = Modifier.widthIn(max = 190.dp)
                     )
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Persona Toggle Pill: Jarvis 1.0 vs Jarvis 2.1
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(HudSurfaceElevated)
-                        .border(1.dp, HudSurfaceBorder, RoundedCornerShape(12.dp))
-                        .padding(2.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (activePersona == StudyPersona.JARVIS_1_0) ArcCyan else Color.Transparent)
-                            .clickable { onSwitchPersona(StudyPersona.JARVIS_1_0) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                            .testTag("learn_study_v1_btn")
-                    ) {
-                        Text(
-                            text = "1.0",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (activePersona == StudyPersona.JARVIS_1_0) ObsidianBlack else TextSecondary
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (activePersona == StudyPersona.JARVIS_2_1) StarkGold else Color.Transparent)
-                            .clickable { onSwitchPersona(StudyPersona.JARVIS_2_1) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                            .testTag("learn_study_v2_btn")
-                    ) {
-                        Text(
-                            text = "2.1",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (activePersona == StudyPersona.JARVIS_2_1) ObsidianBlack else TextSecondary
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onNewChat,
-                    modifier = Modifier.testTag("learn_study_new_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "New Chat",
-                        tint = ArcCyan
-                    )
-                }
+            IconButton(
+                onClick = onNewChat,
+                modifier = Modifier.testTag("learn_study_new_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = "New Chat",
+                    tint = Color.White
+                )
             }
         }
 
@@ -578,7 +562,7 @@ fun LearnStudyScreen(
             }
         }
 
-        // Bottom Bar: [+] [Message JARVIS...] [Mic] [Send]
+        // ChatGPT-style dark composer: gradually expands while typing, Mic + Blue ArrowUpward Send
         val canSend = inputState.isNotBlank() || pendingStudyImage != null
         val triggerSend: () -> Unit = {
             val toSend = inputState.trim()
@@ -590,234 +574,331 @@ fun LearnStudyScreen(
             }
         }
 
-        Row(
+        Surface(
+            color = ChatGptComposerSurface,
+            border = BorderStroke(1.dp, HudSurfaceBorder),
+            shape = RoundedCornerShape(26.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .background(HudSurface)
-                .border(BorderStroke(1.dp, HudSurfaceBorder))
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            IconButton(
-                onClick = { showAttachDialog = true },
+            Column(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(HudSurfaceElevated)
-                    .testTag("learn_study_attach_btn")
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Attach PDF or Photo",
-                    tint = ArcCyan
-                )
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            OutlinedTextField(
-                value = inputState,
-                onValueChange = {
-                    inputState = it
-                    onDraftChange(it)
-                },
-                placeholder = {
-                    Text(
-                        text = if (activePersona == StudyPersona.JARVIS_2_1 && session?.awaitingUnderstandConfirm == true) {
-                            "Say 'Yes' to advance, or ask..."
-                        } else "Message JARVIS...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextMuted,
-                        maxLines = 1
-                    )
-                },
-                singleLine = false,
-                keyboardOptions = KeyboardOptions.Default,
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(inputFocusRequester)
-                    .testTag("learn_study_input_field"),
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = ArcCyan,
-                    unfocusedBorderColor = HudSurfaceBorder,
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    cursorColor = ArcCyan,
-                    focusedContainerColor = HudSurfaceElevated,
-                    unfocusedContainerColor = HudSurfaceElevated
-                ),
-                minLines = 1,
-                maxLines = 6
-            )
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Surface(
-                onClick = onVoiceMicClick,
-                shape = CircleShape,
-                color = if (isVoiceListening) StarkGold else ArcCyan.copy(alpha = 0.22f),
-                border = BorderStroke(1.5.dp, if (isVoiceListening) StarkGold else ArcCyan),
-                modifier = Modifier
-                    .size(44.dp)
-                    .testTag("tiny_jarvis_orb_btn")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (isVoiceListening) {
-                        Icon(
-                            imageVector = Icons.Filled.Mic,
-                            contentDescription = "Listening...",
-                            tint = ObsidianBlack,
-                            modifier = Modifier.size(20.dp)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = inputState,
+                        onValueChange = {
+                            inputState = it
+                            onDraftChange(it)
+                        },
+                        placeholder = {
+                            Text(
+                                text = if (activePersona == StudyPersona.JARVIS_2_1 && session?.awaitingUnderstandConfirm == true) {
+                                    "Say 'Yes' to advance, or ask..."
+                                } else "Ask anything...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextMuted,
+                                maxLines = 1
+                            )
+                        },
+                        singleLine = false,
+                        minLines = 1,
+                        maxLines = 10,
+                        keyboardOptions = KeyboardOptions.Default,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 34.dp)
+                            .focusRequester(inputFocusRequester)
+                            .testTag("learn_study_input_field"),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = ChatGptSendBlue,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedPlaceholderColor = TextMuted,
+                            unfocusedPlaceholderColor = TextMuted
                         )
-                    } else {
-                        Text(
-                            text = "J",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Black,
-                            color = ArcCyan
+                    )
+                    IconButton(
+                        onClick = { showExpandedStudyComposer = true },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(32.dp)
+                            .testTag("learn_study_expand_composer_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.OpenInFull,
+                            contentDescription = "Expand Study Composer",
+                            tint = TextMuted,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.width(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(
+                        onClick = { showAttachDialog = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("learn_study_attach_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "Attach PDF, Picture, or File",
+                            tint = Color.White
+                        )
+                    }
 
-            IconButton(
-                onClick = onVoiceMicClick,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(if (isVoiceListening) StarkGold.copy(alpha = 0.25f) else HudSurfaceElevated)
-                    .testTag("learn_study_mic_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Mic,
-                    contentDescription = "Voice Input",
-                    tint = StarkGold
-                )
-            }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(
+                            onClick = onVoiceMicClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(if (isVoiceListening) StarkGold.copy(alpha = 0.25f) else Color.Transparent)
+                                .testTag("learn_study_mic_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (isVoiceListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                                contentDescription = if (isVoiceListening) "Stop voice input" else "Tap to speak",
+                                tint = if (isVoiceListening) StarkGold else Color.White
+                            )
+                        }
 
-            Spacer(modifier = Modifier.width(4.dp))
-
-            IconButton(
-                onClick = triggerSend,
-                enabled = canSend,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(if (canSend) ArcCyan else HudSurfaceElevated)
-                    .testTag("learn_study_send_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send",
-                    tint = if (canSend) ObsidianBlack else TextMuted
-                )
+                        IconButton(
+                            onClick = triggerSend,
+                            enabled = canSend,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(if (canSend) ChatGptSendBlue else ChatGptUserBubble)
+                                .testTag("learn_study_send_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ArrowUpward,
+                                contentDescription = "Send",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 
-    // Attach Dialog: Upload PDF or Photo or Search
-    if (showAttachDialog) {
-        Dialog(onDismissRequest = { showAttachDialog = false }) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = HudSurface),
-                border = BorderStroke(1.dp, ArcCyan),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth(0.92f)
+    // Expanded fullscreen composer for long Study prompts
+    if (showExpandedStudyComposer) {
+        BackHandler { showExpandedStudyComposer = false }
+        Dialog(
+            onDismissRequest = { showExpandedStudyComposer = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                color = ChatGptBackground,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .imePadding()
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "ATTACH TO STUDY",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ArcCyan,
-                        fontWeight = FontWeight.Bold
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Compose Study Prompt",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        IconButton(onClick = { showExpandedStudyComposer = false }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Collapse composer", tint = TextSecondary)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = inputState,
+                        onValueChange = {
+                            inputState = it
+                            onDraftChange(it)
+                        },
+                        placeholder = { Text("Write a detailed study question or topic...", color = TextMuted) },
+                        singleLine = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("learn_study_expanded_text_input"),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = ChatGptComposerSurface,
+                            unfocusedContainerColor = ChatGptComposerSurface,
+                            focusedBorderColor = HudSurfaceBorder,
+                            unfocusedBorderColor = HudSurfaceBorder,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = ChatGptSendBlue
+                        )
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val expandedCanSend = inputState.isNotBlank() || pendingStudyImage != null
+                        IconButton(
+                            onClick = {
+                                val toSend = inputState.trim()
+                                showExpandedStudyComposer = false
+                                if (toSend.isNotBlank() || pendingStudyImage != null) {
+                                    inputState = ""
+                                    onDraftChange("")
+                                    onSendMessage(toSend)
+                                }
+                            },
+                            enabled = expandedCanSend,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(if (expandedCanSend) ChatGptSendBlue else ChatGptUserBubble)
+                                .testTag("learn_study_expanded_send_btn")
+                        ) {
+                            Icon(Icons.Filled.ArrowUpward, contentDescription = "Send", tint = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
+    // ChatGPT-style + Floating Menu with ONLY 3 items: Upload PDF, Upload Picture, Upload Files
+    if (showAttachDialog) {
+        BackHandler { showAttachDialog = false }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable { showAttachDialog = false }
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 52.dp, bottom = 92.dp)
+                .testTag("learn_study_attach_scrim"),
+            contentAlignment = Alignment.BottomStart
+        ) {
+            Surface(
+                color = ChatGptPopupSurface,
+                border = BorderStroke(1.dp, HudSurfaceBorder),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .fillMaxWidth(0.76f)
+                    .widthIn(min = 240.dp, max = 320.dp)
+                    .clickable(enabled = false) {}
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(HudSurfaceElevated)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 showAttachDialog = false
                                 pdfPickerLauncher.launch(arrayOf("application/pdf"))
                             }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 10.dp, vertical = 12.dp)
+                            .testTag("learn_study_upload_pdf_btn"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = StarkGold)
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(ChatGptUserBubble),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
                         Column {
-                            Text("Upload Handout (PDF)", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text("Picks from phone storage or downloads", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                            Text("Upload PDF", color = Color.White, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("Handouts, textbooks & PDF notes", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                         }
                     }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(HudSurfaceElevated)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 showAttachDialog = false
                                 imagePickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 10.dp, vertical = 12.dp)
+                            .testTag("learn_study_upload_picture_btn"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Icon(Icons.Filled.Image, contentDescription = null, tint = ArcCyan)
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(ChatGptUserBubble),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.Image, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
                         Column {
-                            Text("Upload Study Photo / Diagram", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text("Snaps or picks textbook diagrams & notes", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                            Text("Upload Picture", color = Color.White, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("Diagrams, board photos & pages", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                         }
                     }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(HudSurfaceElevated)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 showAttachDialog = false
-                                showSearchPdfDialog = true
+                                anyFilePickerLauncher.launch(arrayOf("*/*"))
                             }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 10.dp, vertical = 12.dp)
+                            .testTag("learn_study_upload_files_btn"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Icon(Icons.Filled.Search, contentDescription = null, tint = EmeraldOnline)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text("Ask J to Find Saved PDF", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text("Search by course code, document title, or topic", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(ChatGptUserBubble),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.AttachFile, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(HudSurfaceElevated)
-                            .clickable {
-                                showAttachDialog = false
-                                showStudyImageGenDialog = true
-                            }
-                            .padding(14.dp)
-                            .testTag("learn_study_generate_image_btn"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = StarkGold)
-                        Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text("Generate AI Diagram / Image", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text("Create illustrations, schematics, or study visuals", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                            Text("Upload Files", color = Color.White, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("Any file, document, ZIP, video or APK", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -881,50 +962,193 @@ fun LearnStudyScreen(
         }
     }
 
-    // History Menu Modal: Unlimited saved sessions
+    // ChatGPT-style Sliding Study Drawer with Version (1.0 / 2.0) and Unlimited Study History
     if (showHistoryDialog) {
-        Dialog(onDismissRequest = { showHistoryDialog = false }) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = HudSurface),
-                border = BorderStroke(1.dp, ArcCyan),
-                shape = RoundedCornerShape(20.dp),
+        BackHandler {
+            showHistoryDialog = false
+            showVersionOptionsInDrawer = false
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .clickable {
+                    showHistoryDialog = false
+                    showVersionOptionsInDrawer = false
+                }
+        ) {
+            Surface(
+                color = ChatGptAiSurface,
+                border = BorderStroke(1.dp, HudSurfaceBorder),
+                shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp),
                 modifier = Modifier
-                    .fillMaxWidth(0.96f)
-                    .fillMaxHeight(0.78f)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.84f)
+                    .widthIn(max = 330.dp)
+                    .clickable(enabled = false) {}
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(18.dp)
+                        .navigationBarsPadding()
+                        .padding(16.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.History, contentDescription = null, tint = ArcCyan)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "STUDY HISTORY",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                        IconButton(onClick = { showHistoryDialog = false }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = TextSecondary)
+                        Text(
+                            text = "Study Menu",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        IconButton(onClick = {
+                            showHistoryDialog = false
+                            showVersionOptionsInDrawer = false
+                        }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close Menu", tint = TextSecondary)
                         }
                     }
 
-                    Text(
-                        text = "Unlimited saved topics. Tap any old study to continue where you stopped.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Divider(color = HudSurfaceBorder)
+                    // + Start Fresh Study button
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ChatGptUserBubble)
+                            .clickable {
+                                showHistoryDialog = false
+                                showVersionOptionsInDrawer = false
+                                onNewChat()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("learn_study_drawer_new_btn"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text("Start Fresh Study", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Version menu button -> reveals 1.0 (Default) and 2.0 options inside the menu
+                    Surface(
+                        color = ChatGptComposerSurface,
+                        border = BorderStroke(1.dp, HudSurfaceBorder),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showVersionOptionsInDrawer = !showVersionOptionsInDrawer }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                                    .testTag("learn_study_version_menu_btn"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.Tune, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Text("Version", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = if (activePersona == StudyPersona.JARVIS_1_0) "1.0" else "2.0",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ChatGptSendBlue
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = if (showVersionOptionsInDrawer) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = "Toggle Version Options",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            if (showVersionOptionsInDrawer) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Divider(color = HudSurfaceBorder)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (activePersona == StudyPersona.JARVIS_1_0) ChatGptSendBlue.copy(alpha = 0.22f) else ChatGptPopupSurface)
+                                            .border(
+                                                1.dp,
+                                                if (activePersona == StudyPersona.JARVIS_1_0) ChatGptSendBlue else HudSurfaceBorder,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable {
+                                                onSwitchPersona(StudyPersona.JARVIS_1_0)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("learn_study_v1_btn"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text("1.0 (Default)", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                            Text("Clear structured guide", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        if (activePersona == StudyPersona.JARVIS_1_0) {
+                                            Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ChatGptSendBlue, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (activePersona == StudyPersona.JARVIS_2_1) ChatGptSendBlue.copy(alpha = 0.22f) else ChatGptPopupSurface)
+                                            .border(
+                                                1.dp,
+                                                if (activePersona == StudyPersona.JARVIS_2_1) ChatGptSendBlue else HudSurfaceBorder,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable {
+                                                onSwitchPersona(StudyPersona.JARVIS_2_1)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("learn_study_v2_btn"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text("2.0", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                            Text("Step-by-step interactive coach", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        if (activePersona == StudyPersona.JARVIS_2_1) {
+                                            Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ChatGptSendBlue, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "STUDY HISTORY",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
 
                     if (allSessions.isEmpty()) {
@@ -951,14 +1175,15 @@ fun LearnStudyScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isSelected) ArcCyan.copy(alpha = 0.20f) else HudSurfaceElevated)
+                                        .background(if (isSelected) ChatGptUserBubble else ChatGptComposerSurface)
                                         .border(
                                             1.dp,
-                                            if (isSelected) ArcCyan else HudSurfaceBorder,
+                                            if (isSelected) ChatGptSendBlue else HudSurfaceBorder,
                                             RoundedCornerShape(12.dp)
                                         )
                                         .clickable {
                                             showHistoryDialog = false
+                                            showVersionOptionsInDrawer = false
                                             onSelectSession(item.id)
                                         }
                                         .padding(12.dp)
@@ -967,7 +1192,7 @@ fun LearnStudyScreen(
                                         text = item.title,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isSelected) ArcCyan else Color.White,
+                                        color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -977,7 +1202,7 @@ fun LearnStudyScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = "${item.messages.size} messages • ${item.persona.label}",
+                                            text = "${item.messages.size} messages • ${if (item.persona == StudyPersona.JARVIS_1_0) "1.0" else "2.0"}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary
                                         )
@@ -990,27 +1215,6 @@ fun LearnStudyScreen(
                                 }
                             }
                         }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ArcCyan)
-                            .clickable {
-                                showHistoryDialog = false
-                                onNewChat()
-                            }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "+ Start Fresh Study",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = ObsidianBlack
-                        )
                     }
                 }
             }
@@ -1277,10 +1481,10 @@ private fun StudyChatBubble(
                         bottomEnd = if (isUser) 4.dp else 16.dp
                     )
                 )
-                .background(if (isUser) ArcCyan else HudSurfaceElevated)
+                .background(if (isUser) ChatGptUserBubble else ChatGptAiSurface)
                 .border(
                     1.dp,
-                    if (isUser) ArcCyan else HudSurfaceBorder,
+                    if (isUser) HudSurfaceBorder else HudSurfaceBorder.copy(alpha = 0.65f),
                     RoundedCornerShape(
                         topStart = 16.dp,
                         topEnd = 16.dp,
@@ -1294,20 +1498,22 @@ private fun StudyChatBubble(
             if (!msg.attachmentLabel.isNullOrBlank()) {
                 val isClickableDoc = !docAttachmentPath.isNullOrBlank()
                 Surface(
-                    color = if (isUser) ObsidianBlack.copy(alpha = 0.14f) else StarkGold.copy(alpha = 0.12f),
+                    color = if (isUser) Color.White.copy(alpha = 0.12f) else StarkGold.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.clickable(enabled = isClickableDoc || !studioImagePath.isNullOrBlank()) {
+                    modifier = Modifier.clickable(enabled = isClickableDoc || !studioImagePath.isNullOrBlank() || !msg.attachmentPath.isNullOrBlank()) {
                         if (!docAttachmentPath.isNullOrBlank()) {
                             onOpenDocPreview(docAttachmentPath, msg.attachmentLabel, displayText)
                         } else if (!studioImagePath.isNullOrBlank()) {
                             onOpenImagePreview(studioImagePath, msg.attachmentLabel)
+                        } else if (!msg.attachmentPath.isNullOrBlank()) {
+                            onShareFile(msg.attachmentPath, msg.attachmentMimeType ?: "application/octet-stream")
                         }
                     }
                 ) {
                     Text(
                         text = if (isClickableDoc) "📄 ${msg.attachmentLabel} (Tap to preview)" else "📎 ${msg.attachmentLabel}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isUser) ObsidianBlack else StarkGold,
+                        color = if (isUser) Color.White else StarkGold,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
@@ -1317,8 +1523,8 @@ private fun StudyChatBubble(
             if (displayText.isNotBlank()) {
                 JarvisFormattedContent(
                     text = displayText,
-                    textColor = if (isUser) ObsidianBlack else Color.White,
-                    linkColor = if (isUser) ObsidianBlack else ArcCyan,
+                    textColor = if (isUser) Color.White else ChatGptTextPrimary,
+                    linkColor = if (isUser) Color.White else ArcCyan,
                     isUserBubble = isUser
                 )
             }
@@ -1357,22 +1563,22 @@ private fun StudyChatBubble(
                         Text(
                             text = "Edited",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = ObsidianBlack.copy(alpha = 0.7f),
+                            color = Color.White.copy(alpha = 0.72f),
                             modifier = Modifier.padding(end = 6.dp)
                         )
                     }
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(ObsidianBlack.copy(alpha = 0.14f))
+                            .background(Color.White.copy(alpha = 0.14f))
                             .clickable(onClick = onEdit)
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                             .testTag("study_edit_msg_btn_${msg.id}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Edit Study Message", tint = ObsidianBlack, modifier = Modifier.size(12.dp))
-                        Text("Edit", style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = ObsidianBlack, fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit Study Message", tint = Color.White, modifier = Modifier.size(12.dp))
+                        Text("Edit", style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

@@ -75,6 +75,20 @@ class PhoneControlManager(
         }
     }
 
+    fun isDeviceCharging(): Boolean {
+        return try {
+            val statusIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val status = statusIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val plugged = statusIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+            status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL ||
+                plugged != 0 ||
+                (batteryManager?.isCharging == true)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun getRingerLabel(): String {
         return runCatching {
             when (audioManager?.ringerMode) {
@@ -415,6 +429,98 @@ class PhoneControlManager(
                 captured.forEach { appendLine("- [${it.appName}] ${it.senderOrTitle}: ${it.body.take(80)}") }
             }
         }.trim()
+    }
+
+    /**
+     * Saves a new contact cleanly via Android ContactsContract when WRITE_CONTACTS is granted,
+     * falling back safely to the system Contacts Insert screen otherwise, and mirrors it to JARVIS memory.
+     */
+    fun saveContact(name: String, phoneNumber: String, email: String = ""): String {
+        val cleanName = name.trim()
+        val cleanPhone = phoneNumber.trim()
+        if (cleanName.isBlank() || cleanPhone.isBlank()) {
+            return "Tell me both the contact's name and phone number, ${preferredAddr()}."
+        }
+        runCatching {
+            com.example.data.JarvisMemoryManager.getInstance(context).saveMemory(
+                category = com.example.model.MemoryCategory.RELATIONSHIPS,
+                key = "Contact: $cleanName",
+                content = "$cleanName — Phone: $cleanPhone" + (if (email.isNotBlank()) ", Email: $email" else ""),
+                source = "voice_contact"
+            )
+        }
+        val hasWritePerm = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.WRITE_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (hasWritePerm) {
+            val savedDirectly = runCatching {
+                val ops = arrayListOf<android.content.ContentProviderOperation>()
+                ops.add(
+                    android.content.ContentProviderOperation.newInsert(android.provider.ContactsContract.RawContacts.CONTENT_URI)
+                        .withValue(android.provider.ContactsContract.RawContacts.ACCOUNT_TYPE, null as String?)
+                        .withValue(android.provider.ContactsContract.RawContacts.ACCOUNT_NAME, null as String?)
+                        .build()
+                )
+                ops.add(
+                    android.content.ContentProviderOperation.newInsert(android.provider.ContactsContract.Data.CONTENT_URI)
+                        .withValueBackReference(android.provider.ContactsContract.Data.RAW_CONTACT_ID, 0)
+                        .withValue(
+                            android.provider.ContactsContract.Data.MIMETYPE,
+                            android.provider.ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE
+                        )
+                        .withValue(android.provider.ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, cleanName)
+                        .build()
+                )
+                ops.add(
+                    android.content.ContentProviderOperation.newInsert(android.provider.ContactsContract.Data.CONTENT_URI)
+                        .withValueBackReference(android.provider.ContactsContract.Data.RAW_CONTACT_ID, 0)
+                        .withValue(
+                            android.provider.ContactsContract.Data.MIMETYPE,
+                            android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE
+                        )
+                        .withValue(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER, cleanPhone)
+                        .withValue(
+                            android.provider.ContactsContract.CommonDataKinds.Phone.TYPE,
+                            android.provider.ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
+                        )
+                        .build()
+                )
+                if (email.isNotBlank()) {
+                    ops.add(
+                        android.content.ContentProviderOperation.newInsert(android.provider.ContactsContract.Data.CONTENT_URI)
+                            .withValueBackReference(android.provider.ContactsContract.Data.RAW_CONTACT_ID, 0)
+                            .withValue(
+                                android.provider.ContactsContract.Data.MIMETYPE,
+                                android.provider.ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE
+                            )
+                            .withValue(android.provider.ContactsContract.CommonDataKinds.Email.ADDRESS, email.trim())
+                            .build()
+                    )
+                }
+                context.contentResolver.applyBatch(android.provider.ContactsContract.AUTHORITY, ops)
+                true
+            }.getOrDefault(false)
+            if (savedDirectly) {
+                return "Saved $cleanName ($cleanPhone) directly to your phone contacts and my memory, ${preferredAddr()}!"
+            }
+        }
+
+        return runCatching {
+            val insertIntent = Intent(android.provider.ContactsContract.Intents.Insert.ACTION).apply {
+                type = android.provider.ContactsContract.RawContacts.CONTENT_TYPE
+                putExtra(android.provider.ContactsContract.Intents.Insert.NAME, cleanName)
+                putExtra(android.provider.ContactsContract.Intents.Insert.PHONE, cleanPhone)
+                if (email.isNotBlank()) {
+                    putExtra(android.provider.ContactsContract.Intents.Insert.EMAIL, email.trim())
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(insertIntent)
+            "Opened your Contacts editor pre-filled with $cleanName ($cleanPhone) so you can tap Save, ${preferredAddr()}."
+        }.getOrElse {
+            "I noted $cleanName ($cleanPhone) in memory, ${preferredAddr()}, though your phone blocked direct contact creation."
+        }
     }
 
     fun openExternalApp(appName: String): String {
@@ -840,6 +946,11 @@ class PhoneControlManager(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+            runCatching {
+                val busyEng = com.example.intelligence.BusyAndScheduleIntelligenceEngine.getInstance(context)
+                busyEng.recordOutgoingCall(label)
+                busyEng.recordOutgoingCall(phoneNumber)
+            }
             if (hasCallPerm) "Calling $label ($phoneNumber) now, ${preferredAddr()}!" else "Opening dialer for $label ($phoneNumber), ${preferredAddr()}!"
         } catch (e: Exception) {
             Log.w(TAG, "Unable to initiate call", e)
@@ -1635,13 +1746,23 @@ class PhoneControlManager(
     }
 
     fun lockDeviceScreen(): String {
-        val ok = JarvisAccessibilityService.activeInstance?.performLockScreen() == true
-        return if (ok) {
-            "Screen locked, ${preferredAddr()}."
-        } else {
-            openSettingsIntent(Settings.ACTION_ACCESSIBILITY_SETTINGS, "Enable JARVIS Deep Control Accessibility once so I can lock the screen on command.")
+        val adminController = JarvisDeviceAdminController(context)
+        if (adminController.lockScreenViaAdmin()) {
+            return "Screen locked via Device Admin, ${preferredAddr()}."
         }
+        val ok = JarvisAccessibilityService.activeInstance?.performLockScreen() == true
+        if (ok) {
+            return "Screen locked, ${preferredAddr()}."
+        }
+        adminController.openDeviceAdminActivation()
+        return "To lock your screen immediately from anywhere, grant JARVIS Device Administration in the screen I just opened, ${preferredAddr()}."
     }
+
+    fun setCameraPrivacyLock(disableCamera: Boolean): String =
+        JarvisDeviceAdminController(context).setCameraDisabled(disableCamera, preferredAddr()).second
+
+    fun getDeviceAdminSecuritySummary(): String =
+        JarvisDeviceAdminController(context).getSecurityPolicySummary(preferredAddr())
 
     fun takeDeviceScreenshot(): String {
         val ok = JarvisAccessibilityService.activeInstance?.performTakeScreenshot() == true

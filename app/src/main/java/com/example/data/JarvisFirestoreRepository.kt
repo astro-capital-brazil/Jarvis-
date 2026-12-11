@@ -60,16 +60,25 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
             userName = ""
         )
     )
-    private val offlineTasksFlow = MutableStateFlow<List<TaskItem>>(
-        listOf(
-            TaskItem(id = "offline_task_init", title = "Welcome to JARVIS", dueLabel = "Today", completed = false)
-        )
-    )
+    private val offlineTasksFlow = MutableStateFlow<List<TaskItem>>(emptyList())
     private val offlineTimetableFlow = MutableStateFlow<List<TimetableEntry>>(emptyList())
     private val offlineMessagesFlow = MutableStateFlow<List<ChatMessageRecord>>(emptyList())
     private val offlineNotificationsFlow = MutableStateFlow<List<InboxNotification>>(emptyList())
     private val offlineNotesFlow = MutableStateFlow<List<NoteItem>>(emptyList())
     private val offlineImagesFlow = MutableStateFlow<List<SavedImageItem>>(emptyList())
+
+    fun clearAllSampleTasksAndProjects() {
+        offlineTasksFlow.update { list ->
+            list.filterNot {
+                it.id.startsWith("offline_task_init") ||
+                    it.id.startsWith("seed_") ||
+                    it.title.equals("Welcome to JARVIS", ignoreCase = true) ||
+                    it.title.contains("sample", ignoreCase = true) ||
+                    it.title.contains("example", ignoreCase = true)
+            }
+        }
+        offlineNotificationsFlow.value = emptyList()
+    }
 
     private fun requireUserId(): String {
         return auth?.currentUser?.uid?.takeIf { it.isNotBlank() }

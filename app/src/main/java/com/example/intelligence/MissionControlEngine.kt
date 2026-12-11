@@ -302,6 +302,19 @@ class MissionControlEngine(context: Context) {
     fun getActiveMissions(): List<MissionRecord> =
         _missions.value.filterNot { it.isTerminal() }
 
+    fun clearAllExampleMissions() {
+        val filtered = _missions.value.filterNot {
+            it.id.startsWith("seed_") ||
+                it.title.contains("sample", ignoreCase = true) ||
+                it.title.contains("example", ignoreCase = true)
+        }
+        saveList(filtered)
+    }
+
+    fun clearAllMissions() {
+        saveList(emptyList())
+    }
+
     fun buildStatusSummary(): String {
         val all = _missions.value
         if (all.isEmpty()) return "Mission Control: No missions scheduled yet."

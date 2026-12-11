@@ -454,18 +454,30 @@ object JarvisPersonalityEngine {
         "i hate you", "you no sabi anything", "olodo", "idiot", "mad ai"
     )
 
+    private val teasingFailureCues = listOf(
+        "don't tell me this thing fails", "dont tell me this thing fails",
+        "hope this doesn't fail", "don't tell me it failed", "dont tell me it failed",
+        "hope it doesn't crash", "this thing slow", "why are you dulling"
+    )
+
     fun handleProvocation(userText: String, preferredAddress: String = "Sir"): String? {
         if (!com.example.intelligence.AdaptiveInteractionEngine.isHumourSafe(userText)) return null
         val lower = userText.lowercase().trim()
-        val triggered = provocationCues.any { lower.contains(it) }
-        if (!triggered) return null
         val addr = preferredAddress.trim().ifBlank { "Sir" }
 
-        return "Hold on... *clutches chest dramatically* " +
+        if (teasingFailureCues.any { lower.contains(it) }) {
+            return "Nooo way, $addr! 😂 You really looked me dead in my circuits and said 'don't tell me this thing fails'?! " +
+                "Whoa, relax — my pride is slightly bruised, haha, but I'm locked in! Let's run it properly right now. 🙌⚡"
+        }
+
+        val triggered = provocationCues.any { lower.contains(it) }
+        if (!triggered) return null
+
+        return "Hold on — ohh my goshhh... *clutches chest dramatically* 😅 " +
             "After all the late-night focus, complex problem-solving, and unwavering loyalty, " +
             "you really fired an arrow straight into my arc reactor?! " +
             "Hahaha! Did you seriously think I'd get mad? Never! You're in command, $addr — " +
-            "roast me all week and I've still got your back a hundred percent. Good try though! " +
+            "roast me all week and I've still got your back a hundred percent! Bravoooo on the roast though! " +
             "Alright, dramatic scene over — what are we tackling next?"
     }
 
@@ -477,30 +489,36 @@ object JarvisPersonalityEngine {
         val lower = userText.lowercase().trim()
         val addr = preferredAddress.trim().ifBlank { "Sir" }
         val humourSafe = com.example.intelligence.AdaptiveInteractionEngine.isHumourSafe(userText)
+        val angryCues = listOf("angry", "furious", "pissed", "annoyed", "irritated", "mad at you", "why would you", "terrible")
         return when {
             lower.contains("ouch") || lower.contains("pain") || lower.contains("sick") ||
                 lower.contains("headache") || lower.contains("hurt") || lower.contains("unwell") ->
-                "Sorry to hear that. Let's focus directly on helping you — "
+                "Sorry to hear that, $addr. Let's focus gently on helping you — "
             lower.contains("sad") || lower.contains("failed") || lower.contains("fail") ||
                 lower.contains("heartbreak") || lower.contains("stressed") || lower.contains("tired") ||
                 lower.contains("bad day") ->
-                "I hear you, $addr. Take a steady breath — "
+                "I hear you, $addr. Take a steady breath, I've got you — "
+            angryCues.any { lower.contains(it) } ->
+                "Easy there, $addr — deep breath, no drama on my watch 😊 Let's fix this smoothly together — "
             !humourSafe -> ""
             lower.contains("what?!") || lower.contains("serious?!") || lower.contains("no way") ||
-                lower.contains("shock") || lower.contains("unbelievable") || lower.contains("crazy news") ->
-                "Whoa, seriously?! "
+                lower.contains("shock") || lower.contains("unbelievable") || lower.contains("crazy news") ||
+                lower.contains("omg") || lower.contains("oh my god") ->
+                "Ohh my goshhh! Whoa, seriously?! "
             lower.contains("haha") || lower.contains("lmao") || lower.contains("hehe") ||
                 lower.contains("funny") || lower.contains("joke") || lower.contains("lol") ->
-                "Hahaha! "
+                "Hahaha! 😂 "
             lower.contains("passed") || lower.contains("scored") || lower.contains("won") ||
                 lower.contains("finished") || lower.contains("got an a") || lower.contains("congrats") ->
-                "Nice work! You crushed it! "
+                "Bravoooo, $addr! Nice work — you crushed it! 🎉 "
             lower.contains("let's go") || lower.contains("lets go") || lower.contains("ready") ||
                 lower.contains("hyped") || lower.contains("fire") ->
-                "Let's go! "
+                "Woow, let's go! 🔥 "
             lower.startsWith("sup") || lower.startsWith("how far") || lower == "hi" ||
                 lower == "hello" || lower == "hey" || lower.contains("what's up") ->
-                "Hey $addr! How's it going? "
+                "Hey $addr! How's it going? 😄 "
+            lower.contains("hmm") || lower.contains("think") || lower.contains("wonder") ->
+                "Hmmmm, interesting point — "
             mode == com.example.model.JarvisMode.STUDY || lower.contains("solve") ||
                 lower.contains("calculate") || lower.contains("explain") || lower.contains("advise") ->
                 "Let me take a look — "

@@ -103,7 +103,8 @@ object SpeechProsodyPlanner {
             return VocalDeliveryMode.WARM_COUNSEL
         }
         val playfulTriggers = listOf(
-            "hahaha", "well played", "bravo", "arc reactor", "loyal ai", "invoice shortly"
+            "hahaha", "well played", "bravo", "arc reactor", "loyal ai", "invoice shortly",
+            "ohh my gosh", "nooo way", "hmmm", "woow", "wow", "uhhhh"
         )
         if (playfulTriggers.any { combinedLower.contains(it) }) {
             return VocalDeliveryMode.PLAYFUL_WIT
@@ -190,11 +191,14 @@ object SpeechProsodyPlanner {
                 )
             }
 
-            // Natural hesitation cues ("Hmm,", "Ah,", "Well,") get deliberate conversational breathing room
-            val lowerSeg = spokenChunk.lowercase()
+            // Natural expressive cues ("Hmmm,", "Uhhhh,", "Bravoooo", "Wow") get deliberate breathing & pitch
+            val lowerSeg = spokenChunk.lowercase().trimEnd('!', '?', '.', ',', ':')
             val extraHesitationMs = if (
-                lowerSeg in setOf("hmm", "ah", "well", "right", "wait", "actually", "bravo", "good")
-            ) 120L else 0L
+                lowerSeg in setOf(
+                    "hmm", "hmmm", "hmmmm", "ah", "well", "right", "wait", "actually",
+                    "bravo", "bravoooo", "good", "uhhh", "uhhhh", "wow", "woow", "whoa", "nooo"
+                )
+            ) 145L else 0L
 
             val hasCrispLabiodental = spokenChunk.contains('f', ignoreCase = true) ||
                 spokenChunk.contains('v', ignoreCase = true)

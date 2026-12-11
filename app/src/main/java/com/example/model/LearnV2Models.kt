@@ -18,7 +18,7 @@ enum class StudyPersona(val label: String) {
 
     companion object {
         fun fromRaw(raw: String?): StudyPersona =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: JARVIS_2_1
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: JARVIS_1_0
     }
 }
 
@@ -62,7 +62,7 @@ data class StudySession(
     val title: String,
     val pdfId: String? = null,
     val pdfTitle: String? = null,
-    val persona: StudyPersona = StudyPersona.JARVIS_2_1,
+    val persona: StudyPersona = StudyPersona.JARVIS_1_0,
     val messages: List<StudyMessage> = emptyList(),
     val currentConceptIndex: Int = 0,
     val awaitingUnderstandConfirm: Boolean = false,

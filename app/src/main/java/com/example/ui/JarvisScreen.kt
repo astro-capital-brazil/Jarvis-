@@ -17,6 +17,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,6 +34,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,30 +54,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Assignment
-import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.PresentToAll
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
@@ -82,15 +87,10 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -98,7 +98,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -190,6 +189,7 @@ fun JarvisScreen(
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val gombeYolaWeather by viewModel.gombeYolaWeather.collectAsStateWithLifecycle()
     val uiLayoutConfig by viewModel.uiLayoutConfig.collectAsStateWithLifecycle()
+    val savedChatSessions by viewModel.savedChatSessions.collectAsStateWithLifecycle()
 
     val deviceControls by viewModel.deviceControls.collectAsStateWithLifecycle()
     val streamingReply by viewModel.streamingReply.collectAsStateWithLifecycle()
@@ -327,6 +327,7 @@ fun JarvisScreen(
     var selectedDestination by remember { mutableStateOf(JarvisDestination.CHAT) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
+    var showExpandedComposerDialog by remember { mutableStateOf(false) }
     var showMemoryDialog by remember { mutableStateOf(false) }
     var showVoiceSettingsDialog by remember { mutableStateOf(false) }
     var showBriefingExpanded by remember { mutableStateOf(true) }
@@ -434,6 +435,15 @@ fun JarvisScreen(
         }
     }
 
+    val anyFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.uploadAnyFileUri(uri)
+            selectedDestination = JarvisDestination.CHAT
+        }
+    }
+
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -465,20 +475,8 @@ fun JarvisScreen(
             when (selectedDestination) {
                 JarvisDestination.CHAT -> {
                     ChatTopBar(
-                        activeMode = activeMode,
-                        isOnline = systemConsciousness.isOnline && !settings.offlineModeForced,
-                        isListening = isListening,
-                        isSpeaking = isSpeaking,
-                        isThinking = isThinking,
-                        isMuted = isMuted,
-                        isScreenSharing = isScreenSharing,
-                        showOverflowMenu = showOverflowMenu,
-                        onToggleMute = { viewModel.toggleMute() },
                         onToggleMenu = { showOverflowMenu = it },
-                        onSelectDestination = { dest ->
-                            showOverflowMenu = false
-                            selectedDestination = dest
-                        }
+                        onNewChat = { viewModel.startFreshChatSession() }
                     )
 
                     // Diagnostic banner is managed internally and in Settings -> System Diagnostics
@@ -1014,6 +1012,7 @@ fun JarvisScreen(
                                 onInputChange = { viewModel.updateChatDraft(it) },
                                 isListening = isListening,
                                 onOpenAttachments = { showAttachmentSheet = true },
+                                onExpandComposer = { showExpandedComposerDialog = true },
                                 onSend = {
                                     val toSend = inputText.trim()
                                     viewModel.updateChatDraft("")
@@ -1100,6 +1099,7 @@ fun JarvisScreen(
                         onSendStudyMessage = { viewModel.learnCoordinator.sendStudyMessage(it) },
                         onUploadStudyPdf = { viewModel.learnCoordinator.uploadPdfToStudy(it) },
                         onUploadStudyImage = { viewModel.learnCoordinator.attachStudyImage(it) },
+                        onUploadStudyFiles = { viewModel.learnCoordinator.uploadAnyFileToStudy(it) },
                         onClearPendingStudyImage = { viewModel.learnCoordinator.clearPendingStudyImage() },
                         onReplyStudyMessage = { viewModel.learnCoordinator.setStudyReplyTarget(it) },
                         onClearStudyReply = { viewModel.learnCoordinator.clearStudyReplyTarget() },
@@ -1338,94 +1338,206 @@ fun JarvisScreen(
         }
     }
 
+    // Sliding ChatGPT-Style Navigation & History Drawer
+    if (selectedDestination == JarvisDestination.CHAT) {
+        ChatGptSlideMenuDrawer(
+            visible = showOverflowMenu,
+            savedChatSessions = savedChatSessions,
+            onDismiss = { showOverflowMenu = false },
+            onNewChat = {
+                showOverflowMenu = false
+                viewModel.startFreshChatSession()
+            },
+            onSelectDestination = { dest ->
+                showOverflowMenu = false
+                selectedDestination = dest
+            },
+            onSelectChatSession = { sessionId ->
+                showOverflowMenu = false
+                viewModel.selectSavedChatSession(sessionId)
+            },
+            onDeleteChatSession = { sessionId ->
+                viewModel.deleteSavedChatSession(sessionId)
+            }
+        )
+    }
+
+    // Compact ChatGPT-Style Floating '+' Attachment Menu (ONLY 3 items: Upload PDF, Upload Picture, Upload Files)
     if (showAttachmentSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showAttachmentSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = HudSurface,
-            contentColor = TextPrimary
+        BackHandler { showAttachmentSheet = false }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.52f))
+                .clickable { showAttachmentSheet = false }
+                .navigationBarsPadding()
+                .padding(start = 14.dp, end = 14.dp, bottom = 78.dp)
+                .testTag("chat_attach_scrim"),
+            contentAlignment = Alignment.BottomStart
         ) {
-            Column(
+            Surface(
+                color = com.example.ui.theme.ChatGptPopupSurface,
+                border = BorderStroke(1.dp, HudSurfaceBorder),
+                shape = RoundedCornerShape(22.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .widthIn(min = 230.dp, max = 270.dp)
+                    .clickable(enabled = false) {}
             ) {
-                Text("Attach & Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
-                AttachmentActionTile(
-                    icon = Icons.Filled.PhotoLibrary,
-                    title = "Photo Library",
-                    subtitle = "Analyze image or circuit",
-                    tag = "pick_photo_button"
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    showAttachmentSheet = false
-                    photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    GptPopupActionRow(
+                        icon = Icons.Filled.PictureAsPdf,
+                        title = "Upload PDF",
+                        tag = "chat_upload_pdf_button"
+                    ) {
+                        showAttachmentSheet = false
+                        runCatching { pdfPickerLauncher.launch(arrayOf("application/pdf")) }
+                    }
+                    GptPopupActionRow(
+                        icon = Icons.Filled.PhotoLibrary,
+                        title = "Upload Picture",
+                        tag = "pick_photo_button"
+                    ) {
+                        showAttachmentSheet = false
+                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
+                    GptPopupActionRow(
+                        icon = Icons.Filled.UploadFile,
+                        title = "Upload Files",
+                        tag = "chat_upload_files_button"
+                    ) {
+                        showAttachmentSheet = false
+                        runCatching { anyFilePickerLauncher.launch(arrayOf("*/*")) }
+                    }
                 }
-                AttachmentActionTile(
-                    icon = Icons.Filled.CameraAlt,
-                    title = "Camera Vision & Live Eyes",
-                    subtitle = "Capture photo or live scene Q&A",
-                    tag = "camera_photo_button"
+            }
+        }
+    }
+
+    // Full-screen / Expanded Composer Dialog matching ChatGPT tall writing canvas
+    if (showExpandedComposerDialog) {
+        BackHandler { showExpandedComposerDialog = false }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(com.example.ui.theme.ChatGptBackground)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(16.dp)
+        ) {
+            Surface(
+                color = com.example.ui.theme.ChatGptComposerSurface,
+                border = BorderStroke(1.dp, HudSurfaceBorder),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
                 ) {
-                    showAttachmentSheet = false
-                    showCameraVisionModal = true
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Compose Message",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        IconButton(
+                            onClick = { showExpandedComposerDialog = false },
+                            modifier = Modifier.testTag("chat_collapse_composer_btn")
+                        ) {
+                            Icon(Icons.Filled.CloseFullscreen, contentDescription = "Collapse composer", tint = TextPrimary)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { viewModel.updateChatDraft(it) },
+                        placeholder = { Text("Ask anything...", color = TextMuted) },
+                        singleLine = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("chat_expanded_text_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = com.example.ui.theme.ChatGptSendBlue
+                        )
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = {
+                            showExpandedComposerDialog = false
+                            showAttachmentSheet = true
+                        }) {
+                            Icon(Icons.Filled.Add, contentDescription = "Attach", tint = TextPrimary)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    if (isListening) viewModel.stopVoiceListening()
+                                    else {
+                                        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                        viewModel.startVoiceListening(
+                                            onNeedPermission = {
+                                                multiplePermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                                            },
+                                            hasPermission = hasPerm
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .background(if (isListening) StarkGold.copy(alpha = 0.22f) else Color.Transparent)
+                            ) {
+                                Icon(
+                                    imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                                    contentDescription = "Voice input",
+                                    tint = if (isListening) StarkGold else TextPrimary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val toSend = inputText.trim()
+                                    viewModel.updateChatDraft("")
+                                    showExpandedComposerDialog = false
+                                    if (toSend.isNotBlank()) {
+                                        if (JarvisResearchClassifier.isBareImageGenRequest(toSend)) {
+                                            showImageGenDialog = true
+                                        } else {
+                                            viewModel.sendUserMessage(toSend, activity)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(com.example.ui.theme.ChatGptSendBlue)
+                                    .testTag("chat_expanded_send_btn")
+                            ) {
+                                Icon(Icons.Filled.ArrowUpward, contentDescription = "Send", tint = Color.White)
+                            }
+                        }
+                    }
                 }
-                AttachmentActionTile(
-                    icon = Icons.Filled.AudioFile,
-                    title = "Audio Recording",
-                    subtitle = "Transcribe and summarize audio file",
-                    tag = "pick_audio_button"
-                ) {
-                    showAttachmentSheet = false
-                    runCatching { audioPickerLauncher.launch(arrayOf("audio/*")) }
-                }
-                AttachmentActionTile(
-                    icon = Icons.Filled.UploadFile,
-                    title = "Upload Document (PDF)",
-                    subtitle = "Index into PDF study & assignment vault",
-                    tag = "chat_upload_pdf_button"
-                ) {
-                    showAttachmentSheet = false
-                    runCatching { pdfPickerLauncher.launch(arrayOf("application/pdf")) }
-                }
-                AttachmentActionTile(
-                    icon = Icons.Filled.CameraAlt,
-                    title = "Snap Handwritten Note",
-                    subtitle = "Digitize notes via Camera",
-                    tag = "chat_snap_note_button"
-                ) {
-                    showAttachmentSheet = false
-                    runCatching { snapNoteCameraLauncher.launch(null) }
-                }
-                AttachmentActionTile(
-                    icon = Icons.Filled.PresentToAll,
-                    title = if (isScreenSharing) "Stop Screen Share" else "Share Screen With Jarvis",
-                    subtitle = "Let Jarvis inspect screen content live",
-                    tag = "sheet_screen_share_btn"
-                ) {
-                    showAttachmentSheet = false
-                    if (isScreenSharing) viewModel.stopScreenSharing() else startScreenShareFlow()
-                }
-                AttachmentActionTile(
-                    icon = Icons.Filled.AutoAwesome,
-                    title = "Generate AI Image",
-                    subtitle = "Create custom artwork or diagram",
-                    tag = "sheet_image_studio_btn"
-                ) {
-                    showAttachmentSheet = false
-                    showImageGenDialog = true
-                }
-                AttachmentActionTile(
-                    icon = Icons.Filled.Build,
-                    title = "System Diagnostics & Morning Briefing",
-                    subtitle = "Inspect device health or hear morning brief",
-                    tag = "sheet_diag_btn"
-                ) {
-                    showAttachmentSheet = false
-                    viewModel.runDiagnostics()
-                }
-                Spacer(Modifier.height(10.dp))
             }
         }
     }
@@ -1700,20 +1812,11 @@ fun JarvisScreen(
 
 @Composable
 private fun ChatTopBar(
-    activeMode: JarvisMode,
-    isOnline: Boolean,
-    isListening: Boolean,
-    isSpeaking: Boolean,
-    isThinking: Boolean,
-    isMuted: Boolean,
-    isScreenSharing: Boolean,
-    showOverflowMenu: Boolean,
-    onToggleMute: () -> Unit,
     onToggleMenu: (Boolean) -> Unit,
-    onSelectDestination: (JarvisDestination) -> Unit
+    onNewChat: () -> Unit
 ) {
     Surface(
-        color = ObsidianBlack,
+        color = com.example.ui.theme.ChatGptBackground,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column {
@@ -1724,92 +1827,323 @@ private fun ChatTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Left: Hamburger menu icon (☰) matching reference image
-                Box {
-                    IconButton(
-                        onClick = { onToggleMenu(true) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("main_hamburger_menu_btn")
-                    ) {
+                Surface(
+                    color = com.example.ui.theme.ChatGptComposerSurface,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable { onToggleMenu(true) }
+                        .testTag("main_hamburger_menu_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Icon(
-                            imageVector = androidx.compose.material.icons.Icons.Filled.Menu,
+                            imageVector = Icons.Filled.Menu,
                             contentDescription = "Open Navigation Menu",
-                            tint = TextPrimary
-                        )
-                    }
-
-                    // Exact menu destinations
-                    DropdownMenu(
-                        expanded = showOverflowMenu,
-                        onDismissRequest = { onToggleMenu(false) },
-                        modifier = Modifier
-                            .background(HudSurfaceElevated)
-                            .border(1.dp, HudSurfaceBorder, RoundedCornerShape(8.dp))
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("SETTINGS", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                            leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null, tint = TextSecondary) },
-                            onClick = { onSelectDestination(JarvisDestination.SETTINGS) },
-                            modifier = Modifier.testTag("menu_item_settings")
-                        )
-                        DropdownMenuItem(
-                            text = { Text("STUDY / LEARN", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                            leadingIcon = { Icon(Icons.Filled.School, contentDescription = null, tint = StarkGold) },
-                            onClick = { onSelectDestination(JarvisDestination.LEARN) },
-                            modifier = Modifier.testTag("menu_item_study_learn")
-                        )
-                        DropdownMenuItem(
-                            text = { Text("INVENTORY", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null, tint = ArcCyan) },
-                            onClick = { onSelectDestination(JarvisDestination.INVENTORY) },
-                            modifier = Modifier.testTag("menu_item_inventory")
-                        )
-                        DropdownMenuItem(
-                            text = { Text("MANAGEMENT", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                            leadingIcon = { Icon(Icons.Filled.Assignment, contentDescription = null, tint = ArcCyan) },
-                            onClick = { onSelectDestination(JarvisDestination.MANAGEMENT) },
-                            modifier = Modifier.testTag("menu_item_management")
-                        )
-                        DropdownMenuItem(
-                            text = { Text("ACCESSIBILITY", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                            leadingIcon = { Icon(Icons.Filled.AccessibilityNew, contentDescription = null, tint = StarkGold) },
-                            onClick = { onSelectDestination(JarvisDestination.ACCESSIBILITY) },
-                            modifier = Modifier.testTag("menu_item_accessibility")
-                        )
-                        DropdownMenuItem(
-                            text = { Text("SECURITY", color = TextPrimary, fontWeight = FontWeight.Medium) },
-                            leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = EmeraldOnline) },
-                            onClick = { onSelectDestination(JarvisDestination.SECURITY) },
-                            modifier = Modifier.testTag("menu_item_security")
+                            tint = TextPrimary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                // Top Right: Pill dropdown button (like "ChatGPT v" in reference image)
                 Surface(
-                    color = Color.White,
+                    color = com.example.ui.theme.ChatGptComposerSurface,
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .clickable { onToggleMenu(true) }
                         .testTag("chatgpt_style_pill_btn")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Jarvis ∨",
+                            text = "Jarvis",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color.Black,
+                            color = TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
+
+                Surface(
+                    color = com.example.ui.theme.ChatGptComposerSurface,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable(onClick = onNewChat)
+                        .testTag("main_topbar_new_chat_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "New Chat",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
-            HorizontalDivider(color = HudSurfaceBorder, thickness = 0.75.dp)
+            HorizontalDivider(color = HudSurfaceBorder.copy(alpha = 0.6f), thickness = 0.75.dp)
         }
+    }
+}
+
+@Composable
+private fun ChatGptSlideMenuDrawer(
+    visible: Boolean,
+    savedChatSessions: List<com.example.model.SavedChatSession>,
+    onDismiss: () -> Unit,
+    onNewChat: () -> Unit,
+    onSelectDestination: (JarvisDestination) -> Unit,
+    onSelectChatSession: (String) -> Unit,
+    onDeleteChatSession: (String) -> Unit
+) {
+    if (visible) {
+        BackHandler { onDismiss() }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.68f))
+                .clickable(onClick = onDismiss)
+        )
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(initialOffsetX = { -it }),
+        exit = slideOutHorizontally(targetOffsetX = { -it })
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Surface(
+                color = com.example.ui.theme.ChatGptAiSurface,
+                border = BorderStroke(1.dp, HudSurfaceBorder),
+                shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp),
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .widthIn(min = 270.dp, max = 320.dp)
+                    .fillMaxWidth(0.84f)
+                    .clickable(enabled = false) {}
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = com.example.ui.theme.ChatGptComposerSurface,
+                            border = BorderStroke(1.dp, HudSurfaceBorder),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onNewChat)
+                                .testTag("main_new_chat_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "New Chat", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                                Text("New Chat", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            }
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close Drawer", tint = TextSecondary)
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "WORKSPACE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextMuted,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                    Spacer(Modifier.height(4.dp))
+
+                    val workspaceDestinations = listOf(
+                        Triple(JarvisDestination.SETTINGS, "SETTINGS", Icons.Filled.Settings to "menu_item_settings"),
+                        Triple(JarvisDestination.LEARN, "STUDY / LEARN", Icons.Filled.School to "menu_item_study_learn"),
+                        Triple(JarvisDestination.INVENTORY, "INVENTORY", Icons.Filled.Code to "menu_item_inventory"),
+                        Triple(JarvisDestination.MANAGEMENT, "MANAGEMENT", Icons.Filled.Assignment to "menu_item_management"),
+                        Triple(JarvisDestination.ACCESSIBILITY, "ACCESSIBILITY", Icons.Filled.AccessibilityNew to "menu_item_accessibility"),
+                        Triple(JarvisDestination.SECURITY, "SECURITY", Icons.Filled.Shield to "menu_item_security")
+                    )
+
+                    workspaceDestinations.forEach { (dest, label, iconAndTag) ->
+                        Surface(
+                            color = com.example.ui.theme.ChatGptComposerSurface.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectDestination(dest) }
+                                .testTag(iconAndTag.second)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(iconAndTag.first, contentDescription = label, tint = TextPrimary, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = HudSurfaceBorder)
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.History, contentDescription = null, tint = TextMuted, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "CHAT HISTORY",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TextMuted
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+
+                    if (savedChatSessions.isEmpty()) {
+                        Text(
+                            text = "Conversations appear here. Device commands stay hidden internally.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(savedChatSessions, key = { it.id }) { session ->
+                                Surface(
+                                    color = com.example.ui.theme.ChatGptComposerSurface.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSelectChatSession(session.id) }
+                                        .testTag("chat_history_item_${session.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = session.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = session.preview.ifBlank { "${session.messageCount} messages" },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteChatSession(session.id) },
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .testTag("chat_history_delete_${session.id}")
+                                        ) {
+                                            Icon(Icons.Filled.Delete, contentDescription = "Delete chat", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GptPopupActionRow(
+    icon: ImageVector,
+    title: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(com.example.ui.theme.ChatGptUserBubble),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = title, tint = TextPrimary, modifier = Modifier.size(19.dp))
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = TextPrimary
+        )
     }
 }
 
@@ -1823,17 +2157,12 @@ private fun CleanChatHeroEmptyState(onSelectPrompt: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "Welcome.",
-            style = MaterialTheme.typography.headlineMedium,
+            text = "What can I help with?",
+            style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = TextPrimary
         )
-        Text(
-            text = "What can I help you with today?",
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary
-        )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             listOf(
                 "Make a recipe",
@@ -1842,7 +2171,7 @@ private fun CleanChatHeroEmptyState(onSelectPrompt: (String) -> Unit) {
                 "Generate code"
             ).forEach { prompt ->
                 Surface(
-                    color = HudSurface,
+                    color = com.example.ui.theme.ChatGptAiSurface,
                     border = BorderStroke(1.dp, HudSurfaceBorder),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
@@ -1857,37 +2186,6 @@ private fun CleanChatHeroEmptyState(onSelectPrompt: (String) -> Unit) {
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AttachmentActionTile(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    tag: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        color = HudSurfaceElevated,
-        border = BorderStroke(1.dp, HudSurfaceBorder),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(tag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(icon, contentDescription = title, tint = ArcCyan, modifier = Modifier.size(22.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = TextMuted)
             }
         }
     }
@@ -1971,21 +2269,21 @@ private fun ChatBubble(
                 .widthIn(max = if (isUser) 320.dp else 640.dp)
                 .clip(
                     RoundedCornerShape(
-                        topStart = if (isUser) 18.dp else 6.dp,
-                        topEnd = if (isUser) 6.dp else 18.dp,
-                        bottomStart = 18.dp,
-                        bottomEnd = 18.dp
+                        topStart = if (isUser) 20.dp else 6.dp,
+                        topEnd = if (isUser) 6.dp else 20.dp,
+                        bottomStart = 20.dp,
+                        bottomEnd = 20.dp
                     )
                 )
-                .background(if (isUser) HudSurfaceElevated else HudSurface)
+                .background(if (isUser) com.example.ui.theme.ChatGptUserBubble else com.example.ui.theme.ChatGptAiSurface)
                 .border(
-                    1.dp,
-                    if (isUser) HudSurfaceBorder else HudSurfaceBorder.copy(alpha = 0.65f),
-                    RoundedCornerShape(
-                        topStart = if (isUser) 18.dp else 6.dp,
-                        topEnd = if (isUser) 6.dp else 18.dp,
-                        bottomStart = 18.dp,
-                        bottomEnd = 18.dp
+                    width = if (isUser) 0.dp else 0.75.dp,
+                    color = if (isUser) Color.Transparent else HudSurfaceBorder.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(
+                        topStart = if (isUser) 20.dp else 6.dp,
+                        topEnd = if (isUser) 6.dp else 20.dp,
+                        bottomStart = 20.dp,
+                        bottomEnd = 20.dp
                     )
                 )
                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1997,7 +2295,7 @@ private fun ChatBubble(
                         text = if (isStreaming) "J.A.R.V.I.S. • thinking" else "J.A.R.V.I.S.",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = ArcCyan
+                        color = TextSecondary
                     )
                 }
             }
@@ -2040,6 +2338,33 @@ private fun ChatBubble(
                             style = MaterialTheme.typography.labelMedium,
                             color = StarkGold,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else if (attachedMediaMeta != null) {
+                val fileLabel = attachedMediaMeta.second.ifBlank { java.io.File(attachedMediaMeta.third).name }
+                Surface(
+                    color = com.example.ui.theme.ChatGptComposerSurface,
+                    border = BorderStroke(1.dp, HudSurfaceBorder),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onShareImage(attachedMediaMeta.third) }
+                        .testTag("chat_generic_file_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Description, contentDescription = fileLabel, tint = TextPrimary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = fileLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -2135,12 +2460,13 @@ private fun BottomComposerBar(
     onInputChange: (String) -> Unit,
     isListening: Boolean,
     onOpenAttachments: () -> Unit,
+    onExpandComposer: () -> Unit,
     onSend: () -> Unit,
     onMicClick: () -> Unit
 ) {
     val inputFocusRequester = remember { FocusRequester() }
     Surface(
-        color = HudSurface,
+        color = com.example.ui.theme.ChatGptComposerSurface,
         border = BorderStroke(1.dp, HudSurfaceBorder),
         shape = RoundedCornerShape(26.dp),
         modifier = Modifier
@@ -2148,84 +2474,110 @@ private fun BottomComposerBar(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            IconButton(
-                onClick = onOpenAttachments,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("chat_attach_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Attachments and Tools",
-                    tint = TextSecondary
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = onInputChange,
+                    placeholder = { Text("Ask anything...", color = TextMuted) },
+                    singleLine = false,
+                    minLines = 1,
+                    maxLines = 10,
+                    keyboardOptions = KeyboardOptions.Default,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 34.dp)
+                        .focusRequester(inputFocusRequester)
+                        .testTag("chat_text_input"),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = com.example.ui.theme.ChatGptSendBlue,
+                        focusedPlaceholderColor = TextMuted,
+                        unfocusedPlaceholderColor = TextMuted
+                    )
                 )
+                IconButton(
+                    onClick = onExpandComposer,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(32.dp)
+                        .testTag("chat_expand_composer_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.OpenInFull,
+                        contentDescription = "Expand composer",
+                        tint = TextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
 
-            OutlinedTextField(
-                value = inputText,
-                onValueChange = onInputChange,
-                placeholder = { Text("Ask me anything...", color = TextMuted) },
-                singleLine = false,
-                minLines = 1,
-                maxLines = 6,
-                keyboardOptions = KeyboardOptions.Default,
-                modifier = Modifier
-                    .weight(1f)
-                    .widthIn(min = 96.dp)
-                    .focusRequester(inputFocusRequester)
-                    .testTag("chat_text_input"),
-                shape = RoundedCornerShape(20.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = HudSurfaceElevated,
-                    unfocusedContainerColor = HudSurfaceElevated,
-                    focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    cursorColor = ArcCyan,
-                    focusedPlaceholderColor = TextMuted,
-                    unfocusedPlaceholderColor = TextMuted
-                )
-            )
-
-            IconButton(
-                onClick = onMicClick,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(if (isListening) StarkGold.copy(alpha = 0.22f) else Color.Transparent)
-                    .testTag("hey_jarvis_mic_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                    contentDescription = if (isListening) "Stop voice input" else "Voice input",
-                    tint = if (isListening) StarkGold else TextSecondary
-                )
-            }
+                IconButton(
+                    onClick = onOpenAttachments,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("chat_attach_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Attach PDF, Picture, or File",
+                        tint = TextPrimary
+                    )
+                }
 
-            IconButton(
-                onClick = {
-                    onSend()
-                    runCatching { inputFocusRequester.requestFocus() }
-                },
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(ArcCyan)
-                    .testTag("send_message_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send",
-                    tint = ObsidianBlack
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = onMicClick,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(if (isListening) StarkGold.copy(alpha = 0.22f) else Color.Transparent)
+                            .testTag("hey_jarvis_mic_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                            contentDescription = if (isListening) "Stop voice input" else "Voice input",
+                            tint = if (isListening) StarkGold else TextPrimary
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            onSend()
+                            runCatching { inputFocusRequester.requestFocus() }
+                        },
+                        modifier = Modifier
+                            .size(42.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(com.example.ui.theme.ChatGptSendBlue)
+                            .testTag("send_message_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ArrowUpward,
+                            contentDescription = "Send",
+                            tint = Color.White
+                        )
+                    }
+                }
             }
         }
     }

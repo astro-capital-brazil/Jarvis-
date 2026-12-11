@@ -55,6 +55,15 @@ class JarvisCallScreeningService : CallScreeningService() {
                 callCount = decision.callCountInWindow,
                 actionTaken = "Auto-declined during ${decision.activeCourseCode ?: "class"} (attempt #${decision.callCountInWindow})"
             )
+            runCatching {
+                com.example.intelligence.BusyAndScheduleIntelligenceEngine
+                    .getInstance(applicationContext)
+                    .recordMissedOrDeclinedCall(
+                        callerName = displayCaller,
+                        phoneNumber = rawNumber,
+                        duringCourse = decision.activeCourseCode
+                    )
+            }
             onCallScreenedCallback?.invoke(
                 displayCaller,
                 decision.callCountInWindow,

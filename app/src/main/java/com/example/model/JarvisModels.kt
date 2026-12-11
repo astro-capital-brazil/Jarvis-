@@ -126,6 +126,7 @@ data class TimetableEntry(
     val timeLabel: String = "",
     val venue: String = "",
     val lecturer: String = "Engr. / Prof.",
+    val expiresAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -227,7 +228,8 @@ data class SavedChatSession(
     val title: String,
     val preview: String,
     val messageCount: Int,
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val messages: List<ChatMessageRecord> = emptyList()
 )
 
 data class JarvisSettingsState(

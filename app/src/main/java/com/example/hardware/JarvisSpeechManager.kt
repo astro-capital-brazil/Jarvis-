@@ -181,7 +181,7 @@ class JarvisSpeechManager(private val context: Context) {
             Regex("\\b(?:chem|chm)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "CHM $1",
             Regex("\\b(?:bio)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "BIO $1",
             Regex("\\b(?:gst)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "GST $1",
-            Regex("^(?:hey|ok|yo)?\\s*(?:javis|jarviz|gervis|jervis|charvis)\\b", RegexOption.IGNORE_CASE) to "Jarvis"
+            Regex("\\b(?:jar\\s+vis|javis|jarviz|gervis|jervis|charvis)\\b", RegexOption.IGNORE_CASE) to "Jarvis"
         )
 
         fun normalizeSpokenTranscript(raw: String): String {
@@ -193,20 +193,34 @@ class JarvisSpeechManager(private val context: Context) {
             return out.trim()
         }
 
-        fun selectBestRecognitionCandidate(matches: List<String>?): String {
+        fun selectBestRecognitionCandidate(matches: List<String>?): String =
+            selectBestRecognitionCandidate(matches, null)
+
+        fun selectBestRecognitionCandidate(
+            matches: List<String>?,
+            confidenceScores: FloatArray?
+        ): String {
             if (matches.isNullOrEmpty()) return ""
-            val cleaned = matches.map { normalizeSpokenTranscript(it) }.filter { it.isNotBlank() }
-            if (cleaned.isEmpty()) return ""
-            return cleaned.maxByOrNull { candidate ->
-                val l = candidate.lowercase()
-                var score = candidate.length.coerceAtMost(60)
-                if (l.contains("jarvis")) score += 50
-                if (Regex("\\b(MEE|MTH|PHY|CHM|BIO|GST)\\s*\\d{3}\\b", RegexOption.IGNORE_CASE).containsMatchIn(candidate)) {
-                    score += 35
+            val scoredCandidates = matches.mapIndexedNotNull { idx, raw ->
+                val norm = normalizeSpokenTranscript(raw)
+                if (norm.isBlank()) return@mapIndexedNotNull null
+                val lower = norm.lowercase()
+                var score = norm.length.coerceAtMost(60).toFloat()
+                val conf = confidenceScores?.getOrNull(idx)
+                if (conf != null && conf > 0f) {
+                    score += conf * 45f
                 }
-                if (Regex("\\d").containsMatchIn(candidate)) score += 10
-                score
-            } ?: cleaned.first()
+                if (lower.contains("jarvis")) score += 50f
+                if (Regex("\\b(MEE|MTH|PHY|CHM|BIO|GST)\\s*\\d{3}\\b", RegexOption.IGNORE_CASE).containsMatchIn(norm)) {
+                    score += 35f
+                }
+                if (Regex("\\b(call|timer|alarm|translate|summarize|open|lock|save|study|pdf|build|code)\\b").containsMatchIn(lower)) {
+                    score += 18f
+                }
+                if (Regex("\\d").containsMatchIn(norm)) score += 10f
+                norm to score
+            }
+            return scoredCandidates.maxByOrNull { it.second }?.first ?: ""
         }
 
         fun isLikelyEchoTranscript(
@@ -502,8 +516,8 @@ class JarvisSpeechManager(private val context: Context) {
 
                         val addr = runCatching { com.example.data.JarvisVaultRepository(context.applicationContext).getPreferredAddress() }.getOrDefault("Sir")
                         val message = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH -> "I didn't hear words clearly, $addr. Speak closer and try again."
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No voice detected. Tap the JARVIS icon and speak right away, $addr."
+                            SpeechRecognizer.ERROR_NO_MATCH -> "Sorry $addr, I caught a faint sound but missed the words — please repeat that once."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "I didn't hear you clearly, $addr. Tap the mic or J icon and speak right away."
                             SpeechRecognizer.ERROR_AUDIO -> "Microphone hardware audio error on device."
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required — grant it once in Permissions."
                             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech engine was busy; tap mic again in a moment."
@@ -521,7 +535,8 @@ class JarvisSpeechManager(private val context: Context) {
                         _rmsLevel.value = 0f
                         _partialTranscript.value = ""
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val spoken = selectBestRecognitionCandidate(matches)
+                        val confidences = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                        val spoken = selectBestRecognitionCandidate(matches, confidences)
                         if (spoken.isNotEmpty()) {
                             if (_isSpeaking.value || isRecentTtsEcho(spoken)) {
                                 Log.d(TAG, "Ignored TTS self-echo in foreground speech: $spoken")
@@ -532,7 +547,7 @@ class JarvisSpeechManager(private val context: Context) {
                             onResult(spoken)
                         } else {
                             val addr = runCatching { com.example.data.JarvisVaultRepository(context.applicationContext).getPreferredAddress() }.getOrDefault("Sir")
-                            onError("Nothing recognized, $addr. Try again.")
+                            onError("I didn't catch that clearly, $addr. Could you say it one more time?")
                         }
                     }
 
@@ -556,13 +571,14 @@ class JarvisSpeechManager(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, activeLocaleTag)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 6)
                 if (fastOneShot) {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1150L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 450L)
                 } else {
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
                 }
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)

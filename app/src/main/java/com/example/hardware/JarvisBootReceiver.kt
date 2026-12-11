@@ -23,10 +23,24 @@ class JarvisBootReceiver : BroadcastReceiver() {
         val alwaysListen = prefs.getBoolean("setting_always_listening", false)
         val autopilotEnabled = prefs.getBoolean("setting_autopilot_enabled", true)
 
-        // Always re-arm durable WorkManager schedules and offline sync queue on boot/update/watchdog
+        // Always re-arm durable WorkManager schedules, offline sync queue, and notification listener on boot/update/watchdog
         runCatching {
             JarvisWorkScheduler.ensurePeriodicScheduled(context)
             JarvisWorkScheduler.ensureOfflineSyncWhenConnected(context)
+            JarvisNotificationListenerService.requestRebindSafely(context)
+        }
+
+        val floatingOrbEnabled = prefs.getBoolean("setting_floating_orb_enabled", true)
+        if (floatingOrbEnabled && android.provider.Settings.canDrawOverlays(context)) {
+            runCatching {
+                context.startService(
+                    Intent(context, JarvisFloatingService::class.java).apply {
+                        this.action = JarvisFloatingService.ACTION_SHOW_FLOATING_ORB
+                    }
+                )
+            }.onFailure { e ->
+                Log.w("JarvisBootReceiver", "Floating orb restart skipped ($action): ${e.message}")
+            }
         }
 
         if (alwaysListen || autopilotEnabled) {

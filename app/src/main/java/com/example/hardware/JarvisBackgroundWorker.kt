@@ -56,6 +56,7 @@ class JarvisBackgroundWorker(
                 ACTION_CROSS_DEVICE_SYNC -> handleCrossDeviceDispatch()
                 ACTION_OFFLINE_QUEUE_SYNC -> handleOfflineQueueSync()
                 ACTION_WORKFLOW_EXECUTION -> handleWorkflowExecution(inputData.getString(KEY_WORKFLOW_ID).orEmpty())
+                ACTION_POST_CLASS_DEBRIEF -> handlePostClassDebriefCheck()
                 else -> handlePeriodicHealthAndSchedule()
             }
         } catch (e: Exception) {
@@ -67,14 +68,18 @@ class JarvisBackgroundWorker(
     private suspend fun handlePeriodicHealthAndSchedule(): Result {
         val vault = JarvisVaultRepository.getInstance(applicationContext)
         val settings = vault.loadSettings()
-        val timetable = vault.loadTimetableSnapshot()
+        val nowMs = System.currentTimeMillis()
+        JarvisNotificationListenerService.requestRebindSafely(applicationContext)
 
-        // 1. Evaluate configurable multi-offset timetable reminders (60/30/15/10/5m)
+        // 1. Auto-delete finished schedules, then evaluate 60/30/15/10/5m timetable reminders
+        vault.pruneExpiredLocalTimetableEntries(nowMs)
+        val timetable = vault.loadTimetableSnapshot()
         val firedKeys = vault.loadFiredReminderKeys().toMutableSet()
         val alerts = ScheduleAndCalendarEngine.evaluateDueReminders(
             timetable = timetable,
             leadMinutesSet = settings.reminderLeadMinutes,
-            firedKeys = firedKeys
+            firedKeys = firedKeys,
+            nowMillis = nowMs
         )
         if (alerts.isNotEmpty()) {
             vault.saveFiredReminderKeys(firedKeys)
@@ -85,6 +90,21 @@ class JarvisBackgroundWorker(
                     body = alert.detailMessage
                 )
             }
+        }
+
+        // 1b. Night Review fallback at 9 PM if foreground/background service did not run it yet
+        val calNow = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+        val todayDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(calNow.time)
+        if (calNow.get(java.util.Calendar.HOUR_OF_DAY) == 21 && vault.getLastNightReviewDate() != todayDate) {
+            vault.markNightReviewDone(todayDate)
+            val addr = vault.getPreferredAddress()
+            val summary = "Evening check-in, $addr! Open or tap your J orb for your full task & tomorrow class recap."
+            vault.logTimeline("Night Review ($todayDate)", "Review", summary)
+            postStatusNotification(
+                notifId = 8921,
+                title = "Night Review, $addr",
+                body = summary
+            )
         }
 
         // 2. Ambient storage & battery check
@@ -221,7 +241,86 @@ class JarvisBackgroundWorker(
             )
         }
 
+        // 10. Proactive Resource & Wellbeing Advisor (low storage, low battery, charging, sleep check)
+        val resSnapshot = com.example.intelligence.ResourceIntelligenceEngine(applicationContext).sampleResources(isOnline)
+        com.example.intelligence.JarvisProactiveResourceAdvisor.evaluateProactiveAdvice(
+            context = applicationContext,
+            snapshot = resSnapshot,
+            settings = settings
+        )?.let { advice ->
+            postStatusNotification(
+                notifId = 8130,
+                title = "JARVIS Advisor",
+                body = advice
+            )
+        }
+
+        // 11. 30-minute post-class debrief check (strictly silent if 0 unseen notifications & missed calls remain)
+        evaluateAndEmitPostClassDebrief(vault)
+
+        // 12. Multi-stage academic test, assignment, class, and meeting countdown reminders
+        runCatching {
+            val academicEngine = com.example.intelligence.AcademicAndScheduleIntelligenceEngine.getInstance(applicationContext)
+            val dueAcademic = academicEngine.evaluateDueReminders(
+                nowMillis = nowMs,
+                preferredAddr = vault.getPreferredAddress()
+            )
+            dueAcademic.forEach { reminder ->
+                postStatusNotification(
+                    notifId = reminder.eventId.hashCode(),
+                    title = "JARVIS Academic Reminder",
+                    body = reminder.spokenText
+                )
+                val speakIntent = android.content.Intent(applicationContext, JarvisBackgroundService::class.java).apply {
+                    action = JarvisBackgroundService.ACTION_SPEAK_ALERT
+                    putExtra(JarvisBackgroundService.EXTRA_SPEAK_TEXT, reminder.spokenText)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ContextCompat.startForegroundService(applicationContext, speakIntent)
+                } else {
+                    applicationContext.startService(speakIntent)
+                }
+            }
+        }
+
         return Result.success()
+    }
+
+    private fun handlePostClassDebriefCheck(): Result {
+        val vault = JarvisVaultRepository.getInstance(applicationContext)
+        evaluateAndEmitPostClassDebrief(vault)
+        return Result.success()
+    }
+
+    private fun evaluateAndEmitPostClassDebrief(vault: JarvisVaultRepository) {
+        val busyEngine = com.example.intelligence.BusyAndScheduleIntelligenceEngine.getInstance(applicationContext)
+        val activeKeys = JarvisNotificationListenerService.activeInstance?.getCurrentActiveNotificationKeys()
+        val debrief = busyEngine.evaluateDuePostClassDebrief(
+            preferredAddress = vault.getPreferredAddress(),
+            activeNotificationKeys = activeKeys
+        ) ?: return
+        val spoken = debrief.spokenMessage ?: return
+        vault.logAutopilotAction("30m post-class debrief (${debrief.courseCode}): $spoken")
+        postStatusNotification(
+            notifId = 8145,
+            title = "After ${debrief.courseCode}: Unseen Alerts",
+            body = spoken
+        )
+        val serviceIntent = android.content.Intent(applicationContext, JarvisBackgroundService::class.java).apply {
+            action = JarvisBackgroundService.ACTION_ANNOUNCE_NOTIFICATION
+            putExtra(JarvisBackgroundService.EXTRA_NOTIF_ANNOUNCEMENT, spoken)
+            putExtra(JarvisBackgroundService.EXTRA_NOTIF_SHOULD_SPEAK, true)
+            putExtra(JarvisBackgroundService.EXTRA_NOTIF_TIER, "HIGH")
+            putExtra(JarvisBackgroundService.EXTRA_NOTIF_APP, "Schedule Debrief")
+            putExtra(JarvisBackgroundService.EXTRA_NOTIF_TITLE, debrief.courseCode)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(applicationContext, serviceIntent)
+            } else {
+                applicationContext.startService(serviceIntent)
+            }
+        }
     }
 
     private suspend fun handleOfflineQueueSync(): Result {
@@ -428,6 +527,7 @@ class JarvisBackgroundWorker(
         const val ACTION_CROSS_DEVICE_SYNC = "cross_device_sync"
         const val ACTION_OFFLINE_QUEUE_SYNC = "offline_queue_sync"
         const val ACTION_WORKFLOW_EXECUTION = "workflow_execution"
+        const val ACTION_POST_CLASS_DEBRIEF = "post_class_debrief_30m"
     }
 }
 
@@ -568,6 +668,28 @@ object JarvisWorkScheduler {
             )
         }.onFailure { err ->
             Log.w(TAG, "Failed to enqueue workflow run: ${err.message}")
+        }
+    }
+
+    fun schedulePostClassDebrief(context: Context, delayMinutes: Long = 30L) {
+        val manager = workManagerOrNull(context) ?: return
+        val request = OneTimeWorkRequestBuilder<JarvisBackgroundWorker>()
+            .setInitialDelay(delayMinutes.coerceAtLeast(1L), TimeUnit.MINUTES)
+            .setInputData(
+                Data.Builder()
+                    .putString(JarvisBackgroundWorker.KEY_ACTION, JarvisBackgroundWorker.ACTION_POST_CLASS_DEBRIEF)
+                    .build()
+            )
+            .addTag("jarvis_post_class_debrief")
+            .build()
+        runCatching {
+            manager.enqueueUniqueWork(
+                "jarvis_post_class_debrief_work",
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to schedule 30m post-class debrief: ${err.message}")
         }
     }
 }

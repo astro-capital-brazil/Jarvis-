@@ -474,13 +474,19 @@ class JarvisMemoryManager private constructor(context: Context) {
             }
 
             // 4. Relationships & People
-            lower.contains("my friend ") || lower.contains("my lecturer ") || lower.contains("my teammate ") || lower.contains("my brother ") -> {
+            lower.contains("best friend") || lower.contains("close friend") -> {
+                MemoryCandidate(MemoryCategory.RELATIONSHIPS, "Best Friend / Inner Circle", original.take(220))
+            }
+            lower.contains("my friend ") || lower.contains("my lecturer ") || lower.contains("my teammate ") || lower.contains("my brother ") || lower.contains("my sister ") -> {
                 val key = when {
                     lower.contains("lecturer") -> "Academic Lecturer"
                     lower.contains("teammate") -> "Project Teammate"
                     else -> "Personal Circle"
                 }
                 MemoryCandidate(MemoryCategory.RELATIONSHIPS, key, original.take(200))
+            }
+            (lower.contains("number is ") || lower.contains("phone is ")) && Regex("\\d{6,}").containsMatchIn(lower) -> {
+                MemoryCandidate(MemoryCategory.RELATIONSHIPS, "Saved Phone Number", original.take(200))
             }
 
             // 5. Goals & Plans
@@ -500,8 +506,14 @@ class JarvisMemoryManager private constructor(context: Context) {
             }
 
             // 8. Personal Context
-            lower.contains("i live in ") || lower.contains("i am in ") || lower.contains("my department is ") -> {
-                val key = if (lower.contains("live") || lower.contains("city")) "Home Location" else "Personal Background"
+            lower.contains("i live in ") || lower.contains("i am in ") || lower.contains("my department is ") ||
+                lower.contains("my birthday") || lower.contains("my hobby") || lower.contains("my hobbies") -> {
+                val key = when {
+                    lower.contains("live") || lower.contains("city") -> "Home Location"
+                    lower.contains("birthday") -> "Birthday"
+                    lower.contains("hobby") || lower.contains("hobbies") -> "Hobbies & Interests"
+                    else -> "Personal Background"
+                }
                 MemoryCandidate(MemoryCategory.PERSONAL_CONTEXT, key, original.take(200))
             }
 

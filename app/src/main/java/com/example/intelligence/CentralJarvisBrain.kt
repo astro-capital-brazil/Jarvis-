@@ -276,9 +276,24 @@ class CentralJarvisBrain private constructor(val context: Context) {
     val vaultRepository: JarvisVaultRepository = JarvisVaultRepository.getInstance(context)
     val internalBrainManager: JarvisInternalBrainManager = JarvisInternalBrainManager.getInstance(context)
     val taskManager: JarvisTaskManager = JarvisTaskManager(context)
+    val temporalMemoryStore: TemporalSurfaceMemoryStore = TemporalSurfaceMemoryStore.getInstance(context)
+    val capabilityRegistry: CapabilityRegistryEngine = CapabilityRegistryEngine()
+    val softwareDevEngine: SoftwareDevEngine = SoftwareDevEngine(context)
+    val agentFactoryEngine: AgentFactoryEngine = AgentFactoryEngine(context)
+    val selfEvolutionEngine: SelfEvolutionEngine = SelfEvolutionEngine(context, capabilityRegistry, softwareDevEngine)
+    val securityAgent: SecurityAgent = SecurityAgent(context)
 
     @Volatile
     private var cachedPreferredAddress: String? = null
+
+    @Volatile
+    private var pendingProposal: PendingPermissionProposal? = null
+
+    fun getPendingProposal(): PendingPermissionProposal? = pendingProposal
+
+    fun clearPendingProposal() {
+        pendingProposal = null
+    }
 
     fun prepareUnifiedContext(
         surface: IntelligenceSurface,
@@ -341,12 +356,21 @@ class CentralJarvisBrain private constructor(val context: Context) {
 
         val knowledgeAddendum = ideasEngine.buildPromptKnowledgeAddendum(rawInput, memories)
         val memoryPromptSummary = memoryManager.formatMemoriesForPrompt(memories)
+        val recentTemporal = temporalMemoryStore.recallMatching(rawInput, limit = 4)
+        val temporalPromptBlock = if (recentTemporal.isNotEmpty()) {
+            "[CROSS-SURFACE TIMELINE MEMORY (Chat, Study, Voice, Media)]:\n" +
+                recentTemporal.joinToString("\n") {
+                    val mTag = it.mediaLabel?.let { m -> " [Media: $m]" }.orEmpty()
+                    "- ${it.formattedTimestamp()} (${it.surface}$mTag): ${it.topic} -> ${it.summary.take(120)}"
+                }
+        } else ""
 
         val combinedAddendum = buildString {
             if (analysis.promptAddendum.isNotBlank()) append(analysis.promptAddendum).append("\n\n")
             if (adaptation.promptDirective.isNotBlank()) append(adaptation.promptDirective).append("\n\n")
             if (knowledgeAddendum.isNotBlank()) append(knowledgeAddendum).append("\n\n")
             if (memoryPromptSummary.isNotBlank()) append(memoryPromptSummary).append("\n\n")
+            if (temporalPromptBlock.isNotBlank()) append(temporalPromptBlock).append("\n\n")
         }.trim()
 
         return UnifiedBrainContext(
@@ -376,6 +400,39 @@ class CentralJarvisBrain private constructor(val context: Context) {
         voiceStyle: Any? = null
     ): CentralBrainReply {
         val lower = ctx.rawInput.lowercase(Locale.ROOT).trim()
+
+        // 0. Check pending Permission-First Proposal confirmation ("yes" / "no" / "do it yourself")
+        tryResolvePendingProposal(ctx.rawInput, ctx.preferredAddress)?.let { propReply ->
+            return CentralBrainReply(
+                replyText = propReply,
+                outcomeStatus = "SUCCESS",
+                suggestedMode = JarvisMode.TASK,
+                vocalDeliveryMode = SpeechProsodyPlanner.VocalDeliveryMode.BALANCED,
+                actionPlanned = "PERMISSION_PROPOSAL_RESOLVED"
+            )
+        }
+
+        // 0b. Cross-Surface Temporal Context Recall (Chat / Study & Learn / Media / Dates & Times)
+        temporalMemoryStore.buildCrossSurfaceRecallReply(ctx.rawInput, ctx.preferredAddress)?.let { recall ->
+            return CentralBrainReply(
+                replyText = recall,
+                outcomeStatus = "SUCCESS",
+                suggestedMode = JarvisMode.NORMAL,
+                vocalDeliveryMode = SpeechProsodyPlanner.VocalDeliveryMode.BALANCED,
+                actionPlanned = "CROSS_SURFACE_RECALL"
+            )
+        }
+
+        // 0c. Self-Architecture Understanding, Upgrade Proposal & Permission-First Worker AI Request
+        handleSelfArchitectureOrWorkerProposal(ctx.rawInput, ctx.preferredAddress)?.let { archReply ->
+            return CentralBrainReply(
+                replyText = archReply,
+                outcomeStatus = "SUCCESS",
+                suggestedMode = JarvisMode.TASK,
+                vocalDeliveryMode = SpeechProsodyPlanner.VocalDeliveryMode.BALANCED,
+                actionPlanned = "PROPOSAL_AWAITING_PERMISSION"
+            )
+        }
 
         if (lower.startsWith("forget ") || lower.startsWith("delete memory ") || lower.startsWith("remove memory ")) {
             val keyQuery = lower.removePrefix("forget ")
@@ -515,18 +572,177 @@ class CentralJarvisBrain private constructor(val context: Context) {
         )
     }
 
+    fun tryResolvePendingProposal(rawInput: String, preferredAddress: String = getPreferredAddress()): String? {
+        val current = pendingProposal ?: return null
+        val lower = SharedIntelligenceCore.stripWakePrefix(rawInput).lowercase(Locale.ROOT).trim()
+        val approved = lower in setOf(
+            "yes", "yeah", "yep", "ok", "okay", "sure", "go ahead", "do it",
+            "do it yourself", "create it", "approve", "yes please", "proceed", "apply it"
+        ) || lower.startsWith("yes,") || lower.startsWith("yes ") || lower.contains("go ahead") || lower.contains("do it yourself")
+
+        val declined = lower in setOf(
+            "no", "nope", "cancel", "stop", "don't", "do not", "i'll do it myself", "ill do it myself", "nevermind", "skip"
+        ) || lower.startsWith("no,") || lower.startsWith("no ")
+
+        if (!approved && !declined) return null
+        pendingProposal = null
+
+        if (declined) {
+            return "Understood, $preferredAddress — I won't ${if (current.kind == PermissionProposalKind.WORKER_AI) "create that Worker Sub-AI" else "apply that upgrade"} automatically. Let me know whenever you want manual steps instead."
+        }
+
+        return when (current.kind) {
+            PermissionProposalKind.WORKER_AI -> {
+                val (created, msg) = agentFactoryEngine.createAgent(
+                    name = current.workerName,
+                    role = current.workerRole,
+                    instructions = current.workerInstructions,
+                    preferredBrain = BrainId.GROQ,
+                    allowedTools = current.allowedTools,
+                    memoryScope = "SCOPED_TASK",
+                    permissionLevel = AutonomyLevel.LEVEL_2_ASSISTED,
+                    securityAgent = securityAgent
+                )
+                if (created != null) {
+                    "Permission granted, $preferredAddress! $msg It is now active and ready to assist automatically."
+                } else {
+                    "Permission noted, $preferredAddress, but Safety Guard flagged the worker config: $msg"
+                }
+            }
+            PermissionProposalKind.SELF_UPGRADE, PermissionProposalKind.SANDBOX_CODE -> {
+                val prop = selfEvolutionEngine.proposeUpgrade(
+                    title = current.title,
+                    targetComponent = current.targetComponent.ifBlank { "CentralJarvisBrain" },
+                    changeSummary = current.changeSummary
+                )
+                val (_, applyMsg) = selfEvolutionEngine.applyProposalWithBackupAndVerification(
+                    proposalId = prop.id,
+                    explicitUserApproved = true
+                )
+                "Upgrade applied safely with backup verification, $preferredAddress: $applyMsg"
+            }
+        }
+    }
+
+    fun handleSelfArchitectureOrWorkerProposal(
+        rawInput: String,
+        preferredAddress: String = getPreferredAddress()
+    ): String? {
+        val lower = SharedIntelligenceCore.stripWakePrefix(rawInput).lowercase(Locale.ROOT).trim()
+
+        val asksSelfStructure = lower.contains("your structure") ||
+            lower.contains("your coding") ||
+            lower.contains("your code base") ||
+            lower.contains("your codebase") ||
+            lower.contains("how are you built") ||
+            lower.contains("your architecture") ||
+            lower.contains("understand yourself")
+
+        val asksSelfUpgrade = lower.contains("upgrade yourself") ||
+            lower.contains("update yourself") ||
+            lower.contains("check for updates to your") ||
+            lower.contains("improve yourself") ||
+            lower.contains("evolve yourself") ||
+            (lower.contains("research") && lower.contains("upgrade") && (lower.contains("yourself") || lower.contains("jarvis")))
+
+        val asksCreateWorker = lower.contains("create a worker") ||
+            lower.contains("create small ai") ||
+            lower.contains("create another ai") ||
+            lower.contains("create a sub ai") ||
+            lower.contains("make a helper ai") ||
+            lower.contains("spawn an agent") ||
+            lower.contains("delegate to a small ai")
+
+        if (asksCreateWorker) {
+            val domain = when {
+                lower.contains("call") -> "Calls & Contacts" to listOf("CONTACTS", "CALL_LOG")
+                lower.contains("translat") -> "Live Translation" to listOf("TRANSLATE", "ACCESSIBILITY_READ")
+                lower.contains("study") || lower.contains("math") -> "Study & Assignment Tutor" to listOf("PDF_SEARCH", "STUDY_NOTES")
+                lower.contains("code") || lower.contains("web") -> "Sandbox Developer" to listOf("SANDBOX_CODE", "SYNTAX_CHECK")
+                else -> "Background Task Specialist" to listOf("RESEARCH", "MEMORY")
+            }
+            val workerName = "${domain.first} Worker AI"
+            pendingProposal = PendingPermissionProposal(
+                kind = PermissionProposalKind.WORKER_AI,
+                title = "Create $workerName",
+                workerName = workerName,
+                workerRole = "${domain.first} Specialist",
+                workerInstructions = "Assist JARVIS strictly within ${domain.first} tasks under user-approved guardrails.",
+                allowedTools = domain.second
+            )
+            return "I can spin up a lightweight **$workerName** to handle ${domain.first} tasks smoothly in the background, $preferredAddress.\n\n" +
+                "**Should I create and activate $workerName for you?** Reply **\"Yes, create it\"** to authorize me, or **\"No\"** if you prefer I handle everything directly."
+        }
+
+        if (asksSelfUpgrade) {
+            val audit = JarvisSelfUnderstandingEngine.runSelfDiagnosticAudit(context)
+            val missingNote = audit.repairActionsSuggested.take(2).joinToString("; ")
+                .ifBlank { "Memory indexing, Worker AI orchestration, and Sandbox tooling" }
+            pendingProposal = PendingPermissionProposal(
+                kind = PermissionProposalKind.SELF_UPGRADE,
+                title = "Self-Evolution Tuning Snapshot",
+                targetComponent = "CentralJarvisBrain_Routing",
+                changeSummary = "Tune background routing, cross-surface memory cadence, and health recovery ($missingNote)."
+            )
+            return "I inspected my internal modules and diagnostic health (**${audit.scorePercent}%**), $preferredAddress.\n\n" +
+                "**Available Upgrade Path:** Tune internal routing & sandbox evolution snapshot ($missingNote).\n" +
+                "• **Option A (Do it yourself):** Review Diagnostics & Permissions in Settings -> Grant any pending permissions (e.g., Device Admin / Accessibility).\n" +
+                "• **Option B (Let me apply safely):** Reply **\"Yes, upgrade yourself\"** and I will back up state, apply the verified evolution snapshot, and keep rollback ready."
+        }
+
+        if (asksSelfStructure) {
+            val map = selfEvolutionEngine.buildOperationalArchitectureMap(
+                activeWorkflowsCount = WorkflowAutomationEngine.getInstance(context).workflows.value.size,
+                dynamicAgentsCount = agentFactoryEngine.agents.value.size,
+                offlineQueueCount = OfflineOperationQueue.getInstance(context).getPendingOperations().size,
+                knowledgeEntriesCount = ResearchAndKnowledgeEngine(context).entries.value.size
+            )
+            val workersSummary = agentFactoryEngine.agents.value
+                .filter { it.status == DynamicAgentStatus.ACTIVE }
+                .joinToString(", ") { it.name }
+                .ifBlank { "None spun up yet (I ask permission first)" }
+            return "$map\n• **Active Worker Sub-AIs:** $workersSummary\n• **Memory Layers:** Short-term coreference + Long-term Vault (`JarvisMemoryManager`) + Cross-Surface Timeline (`TemporalSurfaceMemoryStore`)."
+        }
+
+        return null
+    }
+
+    fun delegateIfMatchingWorkerExists(domainHint: String, taskSummary: String): String? {
+        val activeWorker = agentFactoryEngine.agents.value.firstOrNull {
+            it.status == DynamicAgentStatus.ACTIVE && it.testPassed &&
+                (it.role.contains(domainHint, ignoreCase = true) || it.name.contains(domainHint, ignoreCase = true))
+        } ?: return null
+        val (ok, msg) = agentFactoryEngine.delegateTaskToAgent(
+            agentIdOrName = activeWorker.id,
+            taskDescription = taskSummary,
+            currentAutonomy = AutonomyLevel.LEVEL_2_ASSISTED
+        )
+        return if (ok) msg else null
+    }
+
     fun recordTurnOutcome(
         queryOrPrompt: String,
         replyText: String,
         status: String = "SUCCESS",
         surface: IntelligenceSurface = IntelligenceSurface.MAIN_CHAT,
-        userFeedback: String? = null
+        userFeedback: String? = null,
+        mediaLabel: String? = null,
+        timestampMillis: Long = System.currentTimeMillis()
     ) {
         detectAndCachePreferredAddress(queryOrPrompt)
+        if (queryOrPrompt.isNotBlank() && status == "SUCCESS") {
+            temporalMemoryStore.recordDiscussion(
+                surface = surface.label,
+                topic = queryOrPrompt.take(90),
+                summary = replyText.take(280),
+                mediaLabel = mediaLabel,
+                timestampMillis = timestampMillis
+            )
+        }
         if (queryOrPrompt.length > 8 && status == "SUCCESS") {
             vaultRepository.logTimeline(
                 topic = queryOrPrompt.take(50),
-                category = "Central Brain Turn",
+                category = "${surface.label} Turn",
                 summary = replyText.take(240)
             )
         }

@@ -164,17 +164,17 @@ class JarvisFloatingService : Service() {
     private fun showFloatingOrb() {
         if (floatingOrbView != null) return
         val density = resources.displayMetrics.density
-        val orbSizePx = (26 * density).toInt()
+        val orbSizePx = (44 * density).toInt()
 
         val orbBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.parseColor("#EB091220"))
-            setStroke((1.4f * density).toInt(), Color.parseColor("#00E5FF"))
+            setStroke((1.8f * density).toInt(), Color.parseColor("#00E5FF"))
         }
 
         val letterTv = TextView(this).apply {
             text = "J"
-            textSize = 11f
+            textSize = 16f
             paint.isFakeBoldText = true
             setTextColor(Color.parseColor("#00E5FF"))
             gravity = Gravity.CENTER
@@ -516,6 +516,34 @@ class JarvisFloatingService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val prefs = getSharedPreferences("jarvis_vault_store", MODE_PRIVATE)
+        val orbEnabled = prefs.getBoolean("setting_floating_orb_enabled", true)
+        if (orbEnabled && Settings.canDrawOverlays(this)) {
+            scheduleFloatingOrbRestart()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun scheduleFloatingOrbRestart() {
+        runCatching {
+            val restartIntent = Intent(applicationContext, JarvisBootReceiver::class.java).apply {
+                action = JarvisBackgroundService.ACTION_RESTART_BACKGROUND_SERVICE
+            }
+            val flags = android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE
+            val pendingIntent = android.app.PendingIntent.getBroadcast(applicationContext, 9924, restartIntent, flags)
+            val alarmManager = getSystemService(ALARM_SERVICE) as? android.app.AlarmManager ?: return
+            val triggerAt = android.os.SystemClock.elapsedRealtime() + 650L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+            } else {
+                alarmManager.set(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Floating orb watchdog restart scheduling skipped: ${err.message}")
+        }
+    }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)

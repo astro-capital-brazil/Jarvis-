@@ -29,15 +29,18 @@ object ContextAndNluEngine {
     )
 
     private val INDIRECT_ASSISTANCE_PHRASES = listOf(
-        "give me a hand", "lend me a hand", "help me out", "can you assist", "need a hand"
+        "give me a hand", "gimme a hand", "lend me a hand", "help me out",
+        "can you assist", "need a hand", "bail me out", "break this down",
+        "break it down", "spell it out", "walk me through"
     )
     private val INDIRECT_DELEGATE_PHRASES = listOf(
         "take care of it", "take care of this", "handle that", "handle it", "sort it out",
-        "sort that out", "fix it", "just do it for me"
+        "sort that out", "fix it", "just do it for me", "get on it", "knock this out"
     )
     private val INDIRECT_WATCH_PHRASES = listOf(
-        "keep an eye on this", "keep an eye on that", "watch this for me",
-        "monitor this", "let me know if anything changes", "stay alert on this",
+        "keep an eye on this", "keep an eye on that", "keep an eye out", "keep tabs on",
+        "watch this for me", "get eyes on this", "monitor this",
+        "let me know if anything changes", "stay alert on this",
         "watch out for updates", "keep watching"
     )
     private val CONVERSATIONAL_APPROVAL_PHRASES = listOf(
@@ -421,6 +424,17 @@ object ContextAndNluEngine {
             "send it" ->
                 null // Handled cleanly if a draft exists
             else -> null
+        }
+    }
+
+    fun summarizeCompoundTaskOutcome(completedSteps: List<String>, failedSteps: List<String>): String {
+        val doneCount = completedSteps.size
+        val failCount = failedSteps.size
+        val total = doneCount + failCount
+        return when {
+            total == 0 -> "No actions were queued."
+            failCount == 0 -> "Completed all $doneCount of $total steps cleanly: ${completedSteps.joinToString("; ")}."
+            else -> "Completed $doneCount of $total steps (${completedSteps.joinToString("; ").ifBlank { "none" }}). Still remaining ($failCount): ${failedSteps.joinToString("; ")}."
         }
     }
 }

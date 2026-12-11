@@ -149,10 +149,16 @@ class LearnV2DiagnosticTest {
         composeRule.onNodeWithTag("learn_study_attach_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("learn_study_input_field").assertIsDisplayed()
         composeRule.onNodeWithTag("learn_study_mic_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("tiny_jarvis_orb_btn").assertDoesNotExist()
 
         composeRule.onNodeWithTag("learn_study_new_btn").performClick()
         assertTrue(newChatClicked)
 
+        // Open Study menu -> tap Version -> verify 1.0 and 2.0 selector works
+        composeRule.onNodeWithTag("learn_study_menu_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("learn_study_version_menu_btn").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("learn_study_v1_btn").performClick()
         assertEquals(StudyPersona.JARVIS_1_0, switchedPersona)
 

@@ -1437,10 +1437,6 @@ private fun MissionsAndProactiveSection(
     var mGoal by remember { mutableStateOf("") }
     var mSteps by remember { mutableStateOf("") }
     var mPriority by remember { mutableStateOf(MissionPriority.HIGH) }
-    var emailTo by remember { mutableStateOf("") }
-    var emailSubject by remember { mutableStateOf("") }
-    var emailBody by remember { mutableStateOf("") }
-    var pendingEmailConfirm by remember { mutableStateOf<EmailDraftSpec?>(null) }
 
     // 1. Mission Control Scheduler Card
     Card(
@@ -1613,66 +1609,6 @@ private fun MissionsAndProactiveSection(
         }
     }
 
-    // 4. Communication Triage & Confirmed Outbound Email Composer
-    Card(
-        colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
-        border = BorderStroke(1.dp, HudSurfaceBorder),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.Email, contentDescription = null, tint = ArcCyan, modifier = Modifier.size(16.dp))
-                Text("COMMUNICATION TRIAGE (${triagedThreads.size})", style = MaterialTheme.typography.titleSmall, color = ArcCyan, fontWeight = FontWeight.Bold)
-            }
-            triagedThreads.take(3).forEach { t ->
-                Surface(color = HudSurface, border = BorderStroke(1.dp, HudSurfaceBorder), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("[${t.category.label}] ${t.sender} (${t.appName}) • ${t.unansweredMinutes}m ago", style = MaterialTheme.typography.labelSmall, color = StarkGold, fontWeight = FontWeight.Bold)
-                        Text(t.snippet, style = MaterialTheme.typography.bodySmall, color = Color.White)
-                        Text("Suggested Reply: ${t.suggestedReply}", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
-                    }
-                }
-            }
-            OutlinedTextField(value = emailTo, onValueChange = { emailTo = it }, label = { Text("Email Recipient (optional)") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = emailSubject, onValueChange = { emailSubject = it }, label = { Text("Email Subject") }, singleLine = true, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = emailBody, onValueChange = { emailBody = it }, label = { Text("Draft Body") }, colors = hudTextFieldColors(), modifier = Modifier.fillMaxWidth())
-            Button(
-                onClick = {
-                    pendingEmailConfirm = EmailDraftSpec(
-                        recipientEmail = emailTo,
-                        subject = emailSubject.ifBlank { "Follow-up Update" },
-                        body = emailBody.ifBlank { "Hello, following up respectfully." }
-                    )
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack),
-                modifier = Modifier.fillMaxWidth().testTag("prepare_email_draft_btn")
-            ) {
-                Text("Review & Confirm Email Draft", fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-
-    if (pendingEmailConfirm != null) {
-        val draft = pendingEmailConfirm!!
-        AlertDialog(
-            onDismissRequest = { pendingEmailConfirm = null },
-            containerColor = HudSurface,
-            title = { Text("Confirm Email Composer Launch", color = StarkGold) },
-            text = {
-                Text("To: ${draft.recipientEmail.ifBlank { "(choose in app)" }}\nSubject: ${draft.subject}\n\n${draft.body}", color = Color.White, style = MaterialTheme.typography.bodySmall)
-            },
-            confirmButton = {
-                Button(onClick = { onLaunchEmailDraft(draft); pendingEmailConfirm = null }, colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = ObsidianBlack)) {
-                    Text("Open Mail App", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingEmailConfirm = null }) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
-        )
-    }
 }
 
 @Composable

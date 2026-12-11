@@ -5,4 +5,6 @@
     <string name="title_timetable_automation">Timetable Automation and Calendar Sync</string>
     <string name="title_ambient_control">Ambient and Background Environment Control</string>
     <string name="title_revoked_permissions">Revoked Permissions Warning</string>
+    <string name="jarvis_device_admin_label">JARVIS Device Administration</string>
+    <string name="jarvis_device_admin_desc">Grants JARVIS system administration privileges to lock your screen on voice command, monitor failed unlock attempts, enforce password rules, and toggle camera privacy.</string>
 </resources>

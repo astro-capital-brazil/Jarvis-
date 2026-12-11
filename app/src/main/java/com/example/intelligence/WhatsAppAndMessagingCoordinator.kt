@@ -117,6 +117,50 @@ class WhatsAppAndMessagingCoordinator(private val appContext: Context) {
         val lower = clean.lowercase(Locale.ROOT)
         if (clean.isBlank()) return null
 
+        if (lower in setOf("i know", "i already know", "i carried it", "noted", "got it")) {
+            return AcademicAndScheduleIntelligenceEngine.getInstance(appContext).acknowledgeActiveReminders()
+        }
+
+        // Quick live notification voice actions
+        if (lower in setOf("open it", "open notification", "open the notification", "open message", "open the message")) {
+            val opened = JarvisNotificationListenerService.tryOpenLatestNotification()
+            return if (opened != null) "Opened the notification from ${opened.senderOrTitle}, $preferredAddress."
+            else "No active notification to open, $preferredAddress."
+        }
+
+        if (lower in setOf("delete it", "clear notification", "dismiss it", "dismiss notification", "clear alert")) {
+            val dismissed = JarvisNotificationListenerService.dismissLatestNotification()
+            return if (dismissed) "Dismissed the latest notification, $preferredAddress."
+            else "No notification found to dismiss, $preferredAddress."
+        }
+
+        if (lower in setOf("ignore it", "ignore notification", "ignore")) {
+            return "Ignored, $preferredAddress."
+        }
+
+        val directReplyMatch = Regex(
+            "^(?:please\\s+)?reply(?:\\s+(?:the|to|a)?\\s*(?:new|latest)?\\s*(?:whatsapp)?\\s*(?:message|notification)?)?\\s+(?:and\\s+say|saying|that|:)?\\s*(.+)$",
+            RegexOption.IGNORE_CASE
+        ).find(clean)
+        if (directReplyMatch != null && (lower.startsWith("reply the new message") || lower.startsWith("reply new message") || lower.startsWith("reply message")) && !lower.startsWith("reply to ")) {
+            val replyText = directReplyMatch.groupValues[1].trim()
+                .replace(Regex("^(?:and\\s+say|saying|that|:)\\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (replyText.isNotBlank()) {
+                val inlineRes = JarvisNotificationListenerService.replyToLatestNotification(appContext, replyText)
+                if (inlineRes != null && inlineRes.success) {
+                    onInteractionLogged("NotificationReply", "Replied inline: $replyText", inlineRes.target)
+                    return inlineRes.userMessage
+                } else {
+                    val opened = JarvisNotificationListenerService.tryOpenLatestNotification()
+                    if (opened != null) {
+                        phoneControlManager.typeIntoFocusedField(replyText)
+                        return "Typed and replied \"$replyText\" to ${opened.senderOrTitle}, $preferredAddress!"
+                    }
+                }
+            }
+        }
+
         // 1. Handle active stateful draft (disambiguation, dictation body, voice edits, read-back, confirm/cancel)
         val pending = activeDraft
         if (pending != null) {

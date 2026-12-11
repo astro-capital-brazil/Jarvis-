@@ -2,13 +2,16 @@ package com.example.data
 
 import android.content.Context
 import com.example.model.CallButlerLog
+import com.example.model.ChatMessageRecord
 import com.example.model.CreationItem
 import com.example.model.EmergencyProfile
 import com.example.model.ExamResultItem
 import com.example.model.ExpenseItem
 import com.example.model.FavouriteMediaItem
 import com.example.model.HealthSleepLog
+import com.example.model.JarvisMode
 import com.example.model.JarvisSettingsState
+import com.example.model.MessageSender
 import com.example.model.PdfVaultItem
 import com.example.model.ScamAlertItem
 import com.example.model.TimelineEntry
@@ -88,6 +91,7 @@ class JarvisVaultRepository(context: Context) {
         private const val KEY_SAVED_CHAT_SESSIONS = "jarvis_saved_chat_sessions_json"
         private const val KEY_BATTERY_LOW_CYCLE_WARNED = "battery_low_cycle_warned"
         private const val KEY_LAST_BIWEEKLY_BACKUP = "last_biweekly_backup_millis"
+        private const val KEY_LAST_NIGHT_REVIEW_DATE = "last_night_review_date"
 
         @Volatile
         private var instance: JarvisVaultRepository? = null
@@ -198,11 +202,13 @@ class JarvisVaultRepository(context: Context) {
         entries.forEach { e ->
             arr.put(JSONObject().apply {
                 put("id", e.id)
+                put("userId", e.userId)
                 put("courseCode", e.courseCode)
                 put("dayOfWeek", e.dayOfWeek)
                 put("timeLabel", e.timeLabel)
                 put("venue", e.venue)
                 put("lecturer", e.lecturer)
+                put("expiresAtMillis", e.expiresAtMillis)
             })
         }
         prefs.edit().putString(KEY_CACHED_TIMETABLE, arr.toString()).apply()
@@ -216,17 +222,55 @@ class JarvisVaultRepository(context: Context) {
                 val obj = arr.getJSONObject(idx)
                 com.example.model.TimetableEntry(
                     id = obj.optString("id"),
+                    userId = obj.optString("userId"),
                     courseCode = obj.optString("courseCode"),
                     dayOfWeek = obj.optString("dayOfWeek"),
                     timeLabel = obj.optString("timeLabel"),
                     venue = obj.optString("venue"),
-                    lecturer = obj.optString("lecturer")
+                    lecturer = obj.optString("lecturer"),
+                    expiresAtMillis = obj.optLong("expiresAtMillis", 0L)
                 )
             }
         }.getOrDefault(emptyList())
     }
 
     fun loadTimetableSnapshot(): List<com.example.model.TimetableEntry> = getCachedTimetableSnapshot()
+
+    fun upsertLocalTimetableEntries(newEntries: List<com.example.model.TimetableEntry>): List<com.example.model.TimetableEntry> {
+        if (newEntries.isEmpty()) return emptyList()
+        val existing = getCachedTimetableSnapshot().toMutableList()
+        val existingKeys = existing.map {
+            "${it.courseCode.lowercase().trim()}|${it.dayOfWeek.lowercase().trim()}|${it.timeLabel.lowercase().trim()}"
+        }.toMutableSet()
+        val added = mutableListOf<com.example.model.TimetableEntry>()
+        newEntries.forEach { entry ->
+            val key = "${entry.courseCode.lowercase().trim()}|${entry.dayOfWeek.lowercase().trim()}|${entry.timeLabel.lowercase().trim()}"
+            if (existingKeys.add(key)) {
+                existing.add(entry)
+                added.add(entry)
+            }
+        }
+        if (added.isNotEmpty()) {
+            saveTimetableSnapshot(existing)
+        }
+        return added
+    }
+
+    fun pruneExpiredLocalTimetableEntries(nowMillis: Long = System.currentTimeMillis()): List<com.example.model.TimetableEntry> {
+        val current = getCachedTimetableSnapshot()
+        val result = com.example.intelligence.ScheduleAndCalendarEngine.pruneExpiredSchedules(current, nowMillis)
+        if (result.removedEntries.isNotEmpty()) {
+            saveTimetableSnapshot(result.activeEntries)
+        }
+        return result.removedEntries
+    }
+
+    fun getLastNightReviewDate(): String =
+        prefs.getString(KEY_LAST_NIGHT_REVIEW_DATE, "").orEmpty()
+
+    fun markNightReviewDone(dateStr: String) {
+        prefs.edit().putString(KEY_LAST_NIGHT_REVIEW_DATE, dateStr).apply()
+    }
 
     fun loadFiredReminderKeys(): Set<String> {
         val raw = prefs.getString(KEY_FIRED_REMINDER_KEYS, null) ?: return emptySet()
@@ -1065,14 +1109,21 @@ class JarvisVaultRepository(context: Context) {
     }
 
     // --- SAVED CONVERSATION SESSIONS (HISTORY SEPARATION) ---
-    fun saveConversationSessionSnapshot(title: String, preview: String, messageCount: Int, sessionId: String = UUID.randomUUID().toString()) {
+    fun saveConversationSessionSnapshot(
+        title: String,
+        preview: String,
+        messageCount: Int,
+        sessionId: String = UUID.randomUUID().toString(),
+        messages: List<ChatMessageRecord> = emptyList()
+    ) {
         if (messageCount <= 0 || title.isBlank()) return
         val entry = com.example.model.SavedChatSession(
             id = sessionId,
             title = title.trim().take(72),
             preview = preview.trim().take(120),
             messageCount = messageCount,
-            updatedAtMillis = System.currentTimeMillis()
+            updatedAtMillis = System.currentTimeMillis(),
+            messages = messages.takeLast(80)
         )
         val updated = (listOf(entry) + _savedChatSessions.value.filterNot { it.id == sessionId }).take(40)
         _savedChatSessions.value = updated
@@ -1085,6 +1136,19 @@ class JarvisVaultRepository(context: Context) {
         persistSavedChatSessions(updated)
     }
 
+    fun recordInternalCommandAudit(command: String, response: String) {
+        val cleanCmd = command.trim().take(120)
+        val cleanResp = response.trim().take(180)
+        if (cleanCmd.isBlank()) return
+        logGeneralInteraction(
+            category = "CommandAudit",
+            summary = "$cleanCmd -> $cleanResp".take(160),
+            appName = "Jarvis",
+            targetName = cleanCmd.take(40)
+        )
+        logAutopilotAction("CMD: $cleanCmd | $cleanResp".take(160))
+    }
+
     private fun persistSavedChatSessions(list: List<com.example.model.SavedChatSession>) {
         val arr = JSONArray()
         list.forEach { s ->
@@ -1094,6 +1158,22 @@ class JarvisVaultRepository(context: Context) {
                 put("preview", s.preview)
                 put("messageCount", s.messageCount)
                 put("updatedAtMillis", s.updatedAtMillis)
+                put("messages", JSONArray().apply {
+                    s.messages.forEach { m ->
+                        put(JSONObject().apply {
+                            put("id", m.id)
+                            put("userId", m.userId)
+                            put("sender", m.sender)
+                            put("text", m.text)
+                            put("mood", m.mood)
+                            put("hasImage", m.hasImage)
+                            put("attachmentPath", m.attachmentPath)
+                            put("attachmentMimeType", m.attachmentMimeType)
+                            put("attachmentLabel", m.attachmentLabel)
+                            put("isEdited", m.isEdited)
+                        })
+                    }
+                })
             })
         }
         prefs.edit().putString(KEY_SAVED_CHAT_SESSIONS, arr.toString()).apply()
@@ -1105,12 +1185,31 @@ class JarvisVaultRepository(context: Context) {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { idx ->
                 val obj = arr.getJSONObject(idx)
+                val msgArr = obj.optJSONArray("messages")
+                val decodedMsgs = if (msgArr != null) {
+                    (0 until msgArr.length()).map { mIdx ->
+                        val mo = msgArr.getJSONObject(mIdx)
+                        ChatMessageRecord(
+                            id = mo.optString("id", UUID.randomUUID().toString()),
+                            userId = mo.optString("userId", ""),
+                            sender = mo.optString("sender", MessageSender.JARVIS.name),
+                            text = mo.optString("text", ""),
+                            mood = mo.optString("mood", JarvisMode.JIST.name),
+                            hasImage = mo.optBoolean("hasImage", false),
+                            attachmentPath = mo.optString("attachmentPath", ""),
+                            attachmentMimeType = mo.optString("attachmentMimeType", ""),
+                            attachmentLabel = mo.optString("attachmentLabel", ""),
+                            isEdited = mo.optBoolean("isEdited", false)
+                        )
+                    }
+                } else emptyList()
                 com.example.model.SavedChatSession(
                     id = obj.optString("id"),
                     title = obj.optString("title"),
                     preview = obj.optString("preview"),
-                    messageCount = obj.optInt("messageCount", 0),
-                    updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                    messageCount = obj.optInt("messageCount", decodedMsgs.size),
+                    updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis()),
+                    messages = decodedMsgs
                 )
             }.filter { it.title.isNotBlank() }
         }.getOrDefault(emptyList())

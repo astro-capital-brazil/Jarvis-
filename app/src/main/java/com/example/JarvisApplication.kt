@@ -46,6 +46,25 @@ class JarvisApplication : Application() {
         runCatching {
             com.example.hardware.JarvisWorkScheduler.ensurePeriodicScheduled(this)
             com.example.hardware.JarvisWorkScheduler.ensureOfflineSyncWhenConnected(this)
+            com.example.hardware.JarvisNotificationListenerService.requestRebindSafely(this)
+            val vault = com.example.data.JarvisVaultRepository.getInstance(this)
+            val settings = vault.loadSettings()
+            if (settings.autopilotEnabled || settings.alwaysListeningEnabled) {
+                val bgIntent = Intent(this, com.example.hardware.JarvisBackgroundService::class.java).apply {
+                    action = com.example.hardware.JarvisBackgroundService.ACTION_SYNC_BACKGROUND_AUTOMATION
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(bgIntent)
+                } else {
+                    startService(bgIntent)
+                }
+            }
+            if (settings.floatingOrbEnabled && android.provider.Settings.canDrawOverlays(this)) {
+                val orbIntent = Intent(this, com.example.hardware.JarvisFloatingService::class.java).apply {
+                    action = com.example.hardware.JarvisFloatingService.ACTION_SHOW_FLOATING_ORB
+                }
+                startService(orbIntent)
+            }
         }
     }
 

@@ -8,6 +8,7 @@ import android.os.Build
 import com.example.model.JarvisSettingsState
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class NotificationPriorityTier {
     CRITICAL,
@@ -38,9 +39,11 @@ object NotificationPriorityEngine {
 
     private const val DEFAULT_COOLDOWN_MS = 20_000L
     private val recentSignatures = ConcurrentHashMap<String, Long>()
+    private val announcementCursor = AtomicInteger(0)
 
     fun clearDedupHistoryForTests() {
         recentSignatures.clear()
+        announcementCursor.set(0)
     }
 
     fun classifyAndEvaluate(
@@ -123,7 +126,19 @@ object NotificationPriorityEngine {
             }
         }
 
-        // 3. Classify into 5 clear priority tiers
+        // 3. Classify into 5 clear priority tiers across ALL device apps
+        val isFinanceOrPayment = combined.contains("debit") || combined.contains("credit alert") ||
+            combined.contains("transfer") || combined.contains("payment") || combined.contains("₦") ||
+            combined.contains("transaction") || pkgLower.contains("opay") || pkgLower.contains("palmpay") ||
+            pkgLower.contains("kuda") || pkgLower.contains("bank")
+        val isPromoOrTrivialSocial = category == Notification.CATEGORY_PROMO ||
+            category == Notification.CATEGORY_RECOMMENDATION ||
+            combined.contains("sale") || combined.contains("promo") ||
+            combined.contains("newsletter") || combined.contains("discount") ||
+            combined.contains("unsubscribe") || combined.contains("liked your") ||
+            combined.contains("started following") || combined.contains("suggested for you") ||
+            Regex("\\b\\d+%\\s*(?:downloaded|uploaded|complete)").containsMatchIn(combined)
+
         val tier = when {
             isScam || isCall || isMissedCall ||
                 category == Notification.CATEGORY_ALARM ||
@@ -132,7 +147,7 @@ object NotificationPriorityEngine {
                 combined.contains("security alert") || combined.contains("unauthorized") ->
                 NotificationPriorityTier.CRITICAL
 
-            isUrgentWatcher || isEmail ||
+            isUrgentWatcher || isEmail || isFinanceOrPayment ||
                 category == Notification.CATEGORY_MESSAGE ||
                 category == Notification.CATEGORY_EMAIL ||
                 category == Notification.CATEGORY_REMINDER ||
@@ -140,14 +155,11 @@ object NotificationPriorityEngine {
                 pkgLower.contains("whatsapp") || pkgLower.contains("telegram") ||
                 pkgLower.contains("orca") || pkgLower.contains("messaging") ||
                 pkgLower.contains("sms") || pkgLower.contains("dialer") ||
-                combined.contains("urgent") || combined.contains("deadline") ->
+                combined.contains("urgent") || combined.contains("deadline") ||
+                combined.contains("reminder") || combined.contains("assignment") ->
                 NotificationPriorityTier.HIGH
 
-            category == Notification.CATEGORY_PROMO ||
-                category == Notification.CATEGORY_RECOMMENDATION ||
-                combined.contains("sale") || combined.contains("promo") ||
-                combined.contains("newsletter") || combined.contains("discount") ||
-                combined.contains("unsubscribe") ->
+            isPromoOrTrivialSocial ->
                 NotificationPriorityTier.LOW
 
             else -> NotificationPriorityTier.NORMAL
@@ -158,8 +170,8 @@ object NotificationPriorityEngine {
             dndFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
         val privacyRedacted = isDeviceLocked && !settings.announceNotificationsWhenLocked
 
+        // silentHudEnabled suppresses passive wake-beep/mic chimes — NEVER mute real incoming notifications
         val allowSpeech = when {
-            settings.silentHudEnabled && tier != NotificationPriorityTier.CRITICAL -> false
             inDnd && tier != NotificationPriorityTier.CRITICAL -> false
             inQuietHours && tier != NotificationPriorityTier.CRITICAL -> false
             tier == NotificationPriorityTier.LOW || tier == NotificationPriorityTier.SILENT -> false
@@ -270,12 +282,14 @@ object NotificationPriorityEngine {
         isScam: Boolean = false,
         preferredAddress: String = "Sir",
         isDeviceLocked: Boolean = false,
-        allowBodyWhenLocked: Boolean = false
+        allowBodyWhenLocked: Boolean = false,
+        variantIndex: Int? = null
     ): String {
         val addr = preferredAddress.trim().ifBlank { "Sir" }
         val cleanSender = sender.trim().take(50)
         val cleanApp = appName.trim().ifBlank { "your device" }
         val cleanBody = body.trim().replace(Regex("\\s+"), " ").take(120)
+        val pickIdx = (variantIndex ?: announcementCursor.getAndIncrement()) and 0x7FFFFFFF
 
         if (isDeviceLocked && !allowBodyWhenLocked) {
             return when {
@@ -293,23 +307,63 @@ object NotificationPriorityEngine {
             val fromPart = if (cleanSender.isNotBlank() && !cleanSender.equals("Notification", true)) {
                 " from $cleanSender"
             } else ""
-            return "$addr, you missed a call$fromPart."
+            val templates = listOf(
+                "$addr, you missed a call$fromPart.",
+                "Quick heads up $addr, there was a missed call$fromPart.",
+                "$addr, ${if (cleanSender.isNotBlank()) "$cleanSender tried reaching you — missed call." else "you have a missed call."}"
+            )
+            return templates[pickIdx % templates.size]
         }
         if (isCall) {
             val fromPart = if (cleanSender.isNotBlank() && !cleanSender.equals("Notification", true)) {
                 " from $cleanSender"
             } else ""
-            return "$addr, incoming call$fromPart."
+            val templates = listOf(
+                "$addr, incoming call$fromPart.",
+                "$addr, your phone is ringing${if (cleanSender.isNotBlank()) " — $cleanSender is calling." else "."}",
+                "Heads up $addr, call coming in$fromPart."
+            )
+            return templates[pickIdx % templates.size]
         }
         if (isEmail) {
             val subjectPart = if (cleanBody.isNotBlank()) ": $cleanBody" else ""
-            return "$addr, new email on $cleanApp from $cleanSender$subjectPart."
+            val templates = listOf(
+                "$addr, new email on $cleanApp from $cleanSender$subjectPart.",
+                "$cleanSender just emailed you on $cleanApp, $addr$subjectPart.",
+                "Inbox update, $addr — $cleanSender wrote via $cleanApp$subjectPart."
+            )
+            return templates[pickIdx % templates.size]
         }
 
-        return if (cleanSender.isNotBlank() && !cleanSender.equals("Notification", true)) {
-            "$addr, $cleanSender sent you a message on $cleanApp: $cleanBody"
+        val hasRealSender = cleanSender.isNotBlank() && !cleanSender.equals("Notification", true)
+        val bodySuffix = if (cleanBody.isNotBlank()) ": $cleanBody" else "."
+        return if (hasRealSender) {
+            val appLower = cleanApp.lowercase()
+            val isMessaging = appLower.contains("whatsapp") || appLower.contains("telegram") ||
+                appLower.contains("message") || appLower.contains("sms") || appLower.contains("messenger")
+            val templates = if (isMessaging) {
+                listOf(
+                    "$addr, $cleanSender messaged you on $cleanApp$bodySuffix",
+                    "$addr, new message from $cleanSender on $cleanApp$bodySuffix",
+                    "$addr, $cleanSender just texted you on $cleanApp$bodySuffix",
+                    "$addr, heads up — $cleanSender dropped a note on $cleanApp$bodySuffix",
+                    "$addr, $cleanSender sent a message via $cleanApp$bodySuffix"
+                )
+            } else {
+                listOf(
+                    "$addr, $cleanSender sent you an update on $cleanApp$bodySuffix",
+                    "$addr, new $cleanApp alert from $cleanSender$bodySuffix",
+                    "Heads up $addr — $cleanApp shows a notice from $cleanSender$bodySuffix"
+                )
+            }
+            templates[pickIdx % templates.size]
         } else {
-            "$addr, you have a new $cleanApp update: $cleanBody"
+            val templates = listOf(
+                "$addr, you have a new $cleanApp update$bodySuffix",
+                "Quick notification from $cleanApp, $addr$bodySuffix",
+                "$cleanApp just sent an alert, $addr$bodySuffix"
+            )
+            templates[pickIdx % templates.size]
         }
     }
 

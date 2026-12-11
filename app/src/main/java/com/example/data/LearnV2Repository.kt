@@ -49,7 +49,7 @@ class LearnV2Repository(context: Context) {
         title: String = "New Study",
         pdfId: String? = null,
         pdfTitle: String? = null,
-        persona: StudyPersona = StudyPersona.JARVIS_2_1
+        persona: StudyPersona = StudyPersona.JARVIS_1_0
     ): StudySession {
         val session = StudySession(
             id = UUID.randomUUID().toString(),

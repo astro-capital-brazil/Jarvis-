@@ -304,7 +304,7 @@ class JarvisUpgradePlanVerificationTest {
     }
 
     @Test
-    fun `study screen supports multi-line draft and ai image generation option`() {
+    fun `study screen supports multi-line draft and strictly 3 upload actions in plus popup`() {
         val demoSession = StudySession(
             id = "ui_test_study",
             title = "Physics Study",
@@ -335,13 +335,13 @@ class JarvisUpgradePlanVerificationTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("learn_study_input_field").assertIsDisplayed()
+        composeRule.onNodeWithTag("tiny_jarvis_orb_btn").assertDoesNotExist()
         composeRule.onNodeWithTag("learn_study_attach_btn").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("learn_study_generate_image_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("learn_study_generate_image_btn").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Generate Study Diagram / Image").assertIsDisplayed()
-        composeRule.onNodeWithTag("study_image_gen_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("learn_study_upload_pdf_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("learn_study_upload_picture_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("learn_study_upload_files_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("learn_study_generate_image_btn").assertDoesNotExist()
     }
 
     @Test

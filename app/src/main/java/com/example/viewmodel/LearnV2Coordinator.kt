@@ -184,7 +184,7 @@ class LearnV2Coordinator(
         }
     }
 
-    fun createNewStudySession(persona: StudyPersona = StudyPersona.JARVIS_2_1): StudySession {
+    fun createNewStudySession(persona: StudyPersona = StudyPersona.JARVIS_1_0): StudySession {
         val created = repository.createNewStudySession(
             title = "New Study",
             pdfId = null,
@@ -218,6 +218,61 @@ class LearnV2Coordinator(
                 return@launch
             }
             attachPdfToStudySession(pdf)
+        }
+    }
+
+    fun uploadAnyFileToStudy(uri: Uri) {
+        val resolver = appContext.contentResolver
+        val rawMime = runCatching { resolver.getType(uri) }.getOrNull().orEmpty().lowercase(Locale.US)
+        var displayName = "study_file"
+        runCatching {
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) displayName = cursor.getString(idx)?.takeIf { it.isNotBlank() } ?: displayName
+                }
+            }
+        }
+        val lowerName = displayName.lowercase(Locale.US)
+        when {
+            rawMime == "application/pdf" || lowerName.endsWith(".pdf") -> uploadPdfToStudy(uri)
+            rawMime.startsWith("image/") || lowerName.endsWith(".png") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".webp") -> attachStudyImage(uri)
+            else -> {
+                _pendingStudyImage.value = null
+                _replyingToStudyMessage.value = null
+                scope.launch {
+                    val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "study_file.bin" }
+                    val dir = java.io.File(appContext.filesDir, "study_files").apply { mkdirs() }
+                    val outFile = java.io.File(dir, "${System.currentTimeMillis()}_$safeName")
+                    val copied = runCatching {
+                        resolver.openInputStream(uri)?.use { input ->
+                            outFile.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        outFile.exists() && outFile.length() > 0L
+                    }.getOrDefault(false)
+                    val cur = ensureActiveStudySession()
+                    if (!copied) {
+                        appendStudyAssistantMessage(cur, "Couldn't read **$displayName**. Try selecting another file.")
+                        return@launch
+                    }
+                    val textSnippet = if (rawMime.startsWith("text/") || lowerName.endsWith(".txt") || lowerName.endsWith(".md") || lowerName.endsWith(".csv") || lowerName.endsWith(".json") || lowerName.endsWith(".kt") || lowerName.endsWith(".py") || lowerName.endsWith(".java") || lowerName.endsWith(".html")) {
+                        runCatching { outFile.readText().trim().take(700) }.getOrNull().orEmpty()
+                    } else ""
+                    val previewNote = if (textSnippet.isNotBlank()) {
+                        "Loaded **$displayName** (${rawMime.ifBlank { "file" }}). Ask any question about it!\n\nPreview:\n$textSnippet"
+                    } else {
+                        "Loaded **$displayName** (${outFile.length() / 1024} KB). Tell me how you'd like to analyze or study it."
+                    }
+                    appendStudyAssistantMessage(
+                        session = cur,
+                        text = previewNote,
+                        attachmentLabel = displayName,
+                        attachmentPath = outFile.absolutePath,
+                        attachmentMimeType = rawMime.ifBlank { "application/octet-stream" }
+                    )
+                    _learnRoute.value = LearnRoute.STUDY
+                }
+            }
         }
     }
 
@@ -671,7 +726,13 @@ class LearnV2Coordinator(
                             resultSummary = aiText.take(240)
                         )
                     }
-                    centralBrain.recordTurnOutcome(cleanInput, aiText)
+                    val studyMediaLabel = attachedPdf?.title ?: if (effectiveBitmap != null) "Study Image" else null
+                    centralBrain.recordTurnOutcome(
+                        cleanInput,
+                        aiText,
+                        surface = IntelligenceSurface.STUDY_TUTOR,
+                        mediaLabel = studyMediaLabel
+                    )
                     if (effectiveBitmap == null && !isCasualTurn && sharedAnalysis.coreference == null &&
                         session.persona == StudyPersona.JARVIS_1_0 && JarvisPerformanceEngine.isCacheableQuery(cleanInput)
                     ) {
@@ -708,7 +769,13 @@ class LearnV2Coordinator(
                     batteryPercent = phoneControlManager.getBatteryPercent(),
                     weatherSummary = vaultRepository.getCachedWeather()
                 )
-                centralBrain.recordTurnOutcome(cleanInput, ideaReply.replyText)
+                val studyMediaLabel = attachedPdf?.title ?: if (effectiveBitmap != null) "Study Image" else null
+                centralBrain.recordTurnOutcome(
+                    cleanInput,
+                    ideaReply.replyText,
+                    surface = IntelligenceSurface.STUDY_TUTOR,
+                    mediaLabel = studyMediaLabel
+                )
                 val jMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = ideaReply.replyText)
                 repository.upsertStudySession(session.copy(messages = session.messages + jMsg))
                 return@launch
@@ -721,7 +788,12 @@ class LearnV2Coordinator(
                 weakAreaNote = weakAreasSummary,
                 precomputedAnalysis = sharedAnalysis
             )
-            centralBrain.recordTurnOutcome(cleanInput, socratic.replyText)
+            centralBrain.recordTurnOutcome(
+                cleanInput,
+                socratic.replyText,
+                surface = IntelligenceSurface.STUDY_TUTOR,
+                mediaLabel = attachedPdf?.title
+            )
             val jMsg = StudyMessage(id = UUID.randomUUID().toString(), isFromUser = false, text = socratic.replyText)
             repository.upsertStudySession(
                 session.copy(
@@ -1226,7 +1298,7 @@ class LearnV2Coordinator(
                 title = pdf.title,
                 pdfId = pdf.id,
                 pdfTitle = pdf.title,
-                persona = existing?.persona ?: StudyPersona.JARVIS_2_1
+                persona = existing?.persona ?: StudyPersona.JARVIS_1_0
             )
         } else {
             val updated = existing.copy(

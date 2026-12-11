@@ -73,6 +73,17 @@ object JarvisSelfUnderstandingEngine {
                 category = "Device Automation",
                 isOperational = true,
                 operationalSummary = if (canWriteSettings) "System settings write permission granted." else "System write permission restricted; brightness adjustments prompt safely or adjust app-level brightness."
+            ),
+            SystemComponentStatus(
+                name = "Android Device Administrator",
+                category = "Security & Lock Control",
+                isOperational = permManager.isDeviceAdminGranted(),
+                operationalSummary = if (permManager.isDeviceAdminGranted()) {
+                    "Device Admin ACTIVE — instant screen lock, camera privacy lock, and failed-unlock watch enabled."
+                } else {
+                    "Device Admin not yet activated in Phone Settings."
+                },
+                restrictionNote = if (!permManager.isDeviceAdminGranted()) "Grant Device Admin in Settings for lock & privacy policies" else ""
             )
         )
     }

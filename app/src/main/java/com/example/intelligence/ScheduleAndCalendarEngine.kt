@@ -46,6 +46,11 @@ data class CalendarSyncOutcome(
     val summaryMessage: String
 )
 
+data class SchedulePruneResult(
+    val activeEntries: List<TimetableEntry>,
+    val removedEntries: List<TimetableEntry>
+)
+
 /**
  * System 5: Generic Timetable Document Parser, Android CalendarContract Sync,
  * Recurring Schedule Querying, and Configurable Multi-Offset Reminder Engine (60/30/15/10/5m).
@@ -188,6 +193,92 @@ object ScheduleAndCalendarEngine {
             }
         }
         return parsed.distinctBy { "${it.dayOfWeek.lowercase()}|${it.timeLabel.lowercase()}|${it.courseCode.lowercase()}" }
+    }
+
+    /**
+     * Parses ad-hoc schedules, deadlines, meetings, or reminders spotted on Screen Share / notifications.
+     * Assigns an automatic expiration timestamp (`expiresAtMillis`) so finished one-time schedules delete themselves cleanly.
+     */
+    fun parseScreenCapturedSchedules(
+        rawText: String,
+        userId: String = "",
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<TimetableEntry> {
+        val clean = rawText.trim()
+        if (clean.length < 10) return emptyList()
+
+        val docEntries = parseTimetableDocument(clean, userId).map { entry ->
+            entry.copy(expiresAtMillis = computeExpiryTimestampMillis(entry.dayOfWeek, entry.timeLabel, nowMillis))
+        }.toMutableList()
+
+        val lines = clean.replace("\r\n", "\n").split("\n").map { it.trim() }.filter { it.length >= 8 }
+        val scheduleCue = Regex(
+            "\\b(class|lecture|meeting|seminar|exam|quiz|test|deadline|submit|submission|reminder|appointment|schedule)\\b",
+            RegexOption.IGNORE_CASE
+        )
+
+        for (line in lines) {
+            if (!scheduleCue.containsMatchIn(line)) continue
+            val timeRange = TIME_RANGE_REGEX.find(line)?.value
+            val singleTime = SINGLE_TIME_REGEX.find(line)?.value
+            val timeRaw = timeRange ?: singleTime ?: continue
+
+            val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+            val dayName = when {
+                line.contains("tomorrow", ignoreCase = true) -> {
+                    cal.add(Calendar.DAY_OF_YEAR, 1)
+                    SimpleDateFormat("EEEE", Locale.ENGLISH).format(cal.time)
+                }
+                DAY_REGEX.containsMatchIn(line) -> {
+                    val m = DAY_REGEX.find(line)!!.groupValues[1].lowercase()
+                    DAY_ALIASES[m] ?: SimpleDateFormat("EEEE", Locale.ENGLISH).format(cal.time)
+                }
+                else -> SimpleDateFormat("EEEE", Locale.ENGLISH).format(cal.time)
+            }
+
+            val title = line
+                .replace(timeRaw, " ")
+                .replace(Regex("\\b(today|tomorrow|at|by|on)\\b", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim(' ', '-', ':', '|', ',', '.')
+                .take(60)
+                .ifBlank { "Captured Schedule" }
+
+            val normalizedTime = normalizeTimeLabel(timeRaw)
+            val expiresAt = computeExpiryTimestampMillis(dayName, normalizedTime, nowMillis)
+            docEntries.add(
+                TimetableEntry(
+                    id = UUID.randomUUID().toString(),
+                    userId = userId,
+                    courseCode = title,
+                    dayOfWeek = dayName,
+                    timeLabel = normalizedTime,
+                    venue = "Auto-Captured",
+                    lecturer = "Screen Watcher",
+                    expiresAtMillis = expiresAt
+                )
+            )
+        }
+
+        return docEntries.distinctBy {
+            "${it.dayOfWeek.lowercase()}|${it.timeLabel.lowercase()}|${it.courseCode.lowercase()}"
+        }
+    }
+
+    fun pruneExpiredSchedules(
+        entries: List<TimetableEntry>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): SchedulePruneResult {
+        val active = mutableListOf<TimetableEntry>()
+        val removed = mutableListOf<TimetableEntry>()
+        for (entry in entries) {
+            if (entry.expiresAtMillis > 0L && nowMillis > entry.expiresAtMillis) {
+                removed.add(entry)
+            } else {
+                active.add(entry)
+            }
+        }
+        return SchedulePruneResult(activeEntries = active, removedEntries = removed)
     }
 
     fun hasReadCalendarPermission(context: Context): Boolean =
@@ -356,6 +447,7 @@ object ScheduleAndCalendarEngine {
         val alerts = mutableListOf<ScheduleReminderAlert>()
 
         for (entry in timetable) {
+            if (entry.expiresAtMillis in 1..nowMillis) continue
             if (!entry.dayOfWeek.equals(todayName, ignoreCase = true)) continue
             val startMin = parseStartMinutesOfDay(entry.timeLabel) ?: continue
             val diff = startMin - currentMinOfDay
@@ -455,6 +547,30 @@ object ScheduleAndCalendarEngine {
         return null
     }
 
+    private fun computeExpiryTimestampMillis(
+        dayOfWeek: String,
+        timeLabel: String,
+        nowMillis: Long
+    ): Long {
+        val (startMs, defaultEndMs) = computeNextOccurrenceWindow(dayOfWeek, timeLabel, nowMillis)
+        val endPart = timeLabel.split("-", "–", "to").getOrNull(1)?.trim()
+        val endMin = endPart?.let { parseStartMinutesOfDay(it) }
+        val baseEndMs = if (endMin != null) {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = startMs
+                set(Calendar.HOUR_OF_DAY, endMin / 60)
+                set(Calendar.MINUTE, endMin % 60)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (cal.timeInMillis <= startMs) cal.add(Calendar.DAY_OF_YEAR, 1)
+            cal.timeInMillis
+        } else {
+            defaultEndMs
+        }
+        return baseEndMs + 5 * 60_000L
+    }
+
     private fun normalizeTimeLabel(raw: String): String {
         return raw.replace(Regex("\\s+"), " ")
             .replace("-", " - ")
@@ -463,7 +579,11 @@ object ScheduleAndCalendarEngine {
             .trim()
     }
 
-    private fun computeNextOccurrenceWindow(dayOfWeek: String, timeLabel: String): Pair<Long, Long> {
+    private fun computeNextOccurrenceWindow(
+        dayOfWeek: String,
+        timeLabel: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Pair<Long, Long> {
         val targetDay = when (dayOfWeek.lowercase().take(3)) {
             "sun" -> Calendar.SUNDAY
             "mon" -> Calendar.MONDAY
@@ -476,13 +596,15 @@ object ScheduleAndCalendarEngine {
         }
         val startMin = parseStartMinutesOfDay(timeLabel) ?: (9 * 60)
         val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
             set(Calendar.HOUR_OF_DAY, startMin / 60)
             set(Calendar.MINUTE, startMin % 60)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
         var daysUntil = (targetDay - cal.get(Calendar.DAY_OF_WEEK) + 7) % 7
-        if (daysUntil == 0 && cal.timeInMillis < System.currentTimeMillis()) {
+        // Allow same-day schedule if within 60 min after start (still ongoing), otherwise next week
+        if (daysUntil == 0 && cal.timeInMillis + 60 * 60_000L < nowMillis) {
             daysUntil = 7
         }
         cal.add(Calendar.DAY_OF_YEAR, daysUntil)

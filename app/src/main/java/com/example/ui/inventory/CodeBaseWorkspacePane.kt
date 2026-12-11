@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +72,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
@@ -245,6 +250,7 @@ fun CodeBaseWorkspacePane(
     var showFindReplace by remember { mutableStateOf(false) }
     var showSymbolOutline by remember { mutableStateOf(false) }
     var showFileExplorer by remember { mutableStateOf(false) }
+    var isFullScreenIde by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
 
@@ -669,6 +675,35 @@ fun CodeBaseWorkspacePane(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                var lastTapUpMillis = 0L
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    val startPos = down.position
+                                    var upTime = 0L
+                                    var movedTooFar = false
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if ((change.position - startPos).getDistance() > 36f) {
+                                            movedTooFar = true
+                                        }
+                                        if (change.changedToUp()) {
+                                            upTime = System.currentTimeMillis()
+                                            break
+                                        }
+                                    }
+                                    if (!movedTooFar && upTime > 0L) {
+                                        if (upTime - lastTapUpMillis in 1L..400L) {
+                                            lastTapUpMillis = 0L
+                                            isFullScreenIde = true
+                                        } else {
+                                            lastTapUpMillis = upTime
+                                        }
+                                    }
+                                }
+                            }
+                            .testTag("codebase_editor_surface")
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Row(
@@ -770,20 +805,37 @@ fun CodeBaseWorkspacePane(
                                 }
                             }
 
-                            // Editor Footer Info Line
+                            // Editor Footer Info Line + Double-tap Full-Screen hint
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(HudSurfaceElevated)
-                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                                    .clickable { isFullScreenIde = true }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("codebase_fullscreen_enter_hint"),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Ln $cursorLine/${lines.size} • ${selectedLang.displayName}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                Text("Auto-Saved", style = MaterialTheme.typography.labelSmall, color = EmeraldOnline)
+                                Text("Double-tap editor • Full Screen", style = MaterialTheme.typography.labelSmall, color = ArcCyan, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(4.dp))
+                    CodingSymbolKeyboardBar(
+                        onInsertSymbol = { token ->
+                            val start = editorValue.selection.min.coerceIn(0, editorValue.text.length)
+                            val end = editorValue.selection.max.coerceIn(0, editorValue.text.length)
+                            val actualInsert = if (token == "Tab") "    " else token
+                            val updated = StringBuilder(editorValue.text).replace(start, end, actualInsert).toString()
+                            val nextCursor = when (actualInsert) {
+                                "{}", "()", "[]", "\"\"", "''" -> start + 1
+                                else -> start + actualInsert.length
+                            }
+                            pushEdit(TextFieldValue(updated, TextRange(nextCursor)))
+                        }
+                    )
 
                     // PRIMARY ACTIONS UNDERNEATH THE LIVE CODING INTERFACE:
                     // SAVE, RUN, PREVIEW, ROLLBACK
@@ -1229,6 +1281,26 @@ fun CodeBaseWorkspacePane(
             confirmButton = {
                 TextButton(onClick = { showSettingsDialog = false }) { Text("Done", color = ArcCyan) }
             }
+        )
+    }
+
+    if (isFullScreenIde) {
+        CodeBaseFullScreenIdeDialog(
+            viewModel = viewModel,
+            fileName = fileNameInput,
+            language = selectedLang,
+            editorValue = editorValue,
+            settings = settings,
+            onPushEdit = ::pushEdit,
+            onSave = {
+                viewModel.saveSandboxLabFile(fileNameInput, editorValue.text)
+            },
+            onPreview = {
+                viewModel.executeInventoryCode(selectedLang, fileNameInput, editorValue.text)
+                isFullScreenIde = false
+                onSelectSubTab(CodeBaseTopTab.PREVIEW)
+            },
+            onExitFullScreen = { isFullScreenIde = false }
         )
     }
 }

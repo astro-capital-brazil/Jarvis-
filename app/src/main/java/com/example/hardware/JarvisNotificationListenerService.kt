@@ -62,6 +62,43 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         }
 
         @Synchronized
+        fun clearBufferForTests() {
+            recentBuffer.clear()
+        }
+
+        @Synchronized
+        fun recordIncomingForTesting(
+            appName: String,
+            sender: String,
+            body: String,
+            key: String = "",
+            contentIntent: android.app.PendingIntent? = null,
+            replyActionIntent: android.app.PendingIntent? = null,
+            replyRemoteInputs: List<android.app.RemoteInput> = emptyList(),
+            isEmail: Boolean = false
+        ) {
+            val pkg = when {
+                appName.contains("whatsapp", ignoreCase = true) -> "com.whatsapp"
+                appName.contains("gmail", ignoreCase = true) -> "com.google.android.gm"
+                else -> "com.example.${appName.lowercase().replace(Regex("[^a-z0-9]"), "")}"
+            }
+            recordNotification(
+                CapturedNotification(
+                    appPackage = pkg,
+                    appName = appName,
+                    senderOrTitle = sender,
+                    body = body,
+                    isEmail = isEmail || pkg.contains("gm"),
+                    timestampMillis = System.currentTimeMillis(),
+                    contentIntent = contentIntent,
+                    notificationKey = key,
+                    replyActionIntent = replyActionIntent,
+                    replyRemoteInputs = replyRemoteInputs
+                )
+            )
+        }
+
+        @Synchronized
         fun getLatestNotifications(limit: Int = 6): List<CapturedNotification> =
             recentBuffer.take(limit)
 
@@ -191,6 +228,50 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 runCatching { intent.send() }.map { candidate }.getOrNull()
             }
         }
+
+        @Synchronized
+        fun dismissLatestNotification(hint: String? = null): Boolean {
+            val query = hint?.trim()?.lowercase().orEmpty()
+            val candidate = if (query.isNotBlank()) {
+                recentBuffer.firstOrNull {
+                    it.appName.lowercase().contains(query) ||
+                        it.senderOrTitle.lowercase().contains(query) ||
+                        it.body.lowercase().contains(query)
+                }
+            } else {
+                recentBuffer.firstOrNull()
+            } ?: recentBuffer.firstOrNull()
+
+            if (candidate != null) {
+                recentBuffer.remove(candidate)
+                runCatching {
+                    activeInstance?.cancelNotification(candidate.notificationKey)
+                }
+                return true
+            }
+            return false
+        }
+
+        @Synchronized
+        fun replyToLatestNotification(context: Context, replyText: String): com.example.intelligence.ActionExecutionResult? {
+            val candidate = recentBuffer.firstOrNull { it.supportsInlineReply } ?: recentBuffer.firstOrNull()
+            if (candidate != null && candidate.supportsInlineReply) {
+                return sendInlineReply(context, candidate, replyText)
+            }
+            return null
+        }
+
+        fun requestRebindSafely(context: Context) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                runCatching {
+                    requestRebind(
+                        ComponentName(context.applicationContext, JarvisNotificationListenerService::class.java)
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "requestRebind skipped safely: ${err.message}")
+                }
+            }
+        }
     }
 
     override fun onListenerConnected() {
@@ -207,25 +288,55 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         Log.d(TAG, "Jarvis Notification Listener disconnected.")
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        super.onNotificationRemoved(sbn)
+        if (sbn == null) return
+        val key = sbn.key.orEmpty()
+        val title = sbn.notification?.extras?.getCharSequence("android.title")?.toString()?.trim()
+        runCatching {
+            com.example.intelligence.BusyAndScheduleIntelligenceEngine
+                .getInstance(applicationContext)
+                .markNotificationSeenOrRemoved(key = key, senderOrTitle = title)
+        }
+    }
+
+    fun getCurrentActiveNotificationKeys(): Set<String>? = runCatching {
+        activeNotifications?.mapNotNull { it.key }?.toSet()
+    }.getOrNull()
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         if (sbn == null) return
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
-        if (sbn.isOngoing) return
         if (pkg == "com.android.systemui" || pkg == "android" || pkg == "com.android.providers.downloads") return
 
         val extras = sbn.notification.extras
         val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty().ifBlank { "Notification" }
-        val text = (extras.getCharSequence("android.bigText") ?: extras.getCharSequence("android.text"))
+        var text = (extras.getCharSequence("android.bigText") ?: extras.getCharSequence("android.text"))
             ?.toString()?.trim().orEmpty()
-        if (text.isBlank()) return
+        val combinedProbe = "${title.lowercase()} ${text.lowercase()}"
+        val isCall = sbn.notification.category == Notification.CATEGORY_CALL ||
+            pkg.contains("dialer", ignoreCase = true) ||
+            pkg.contains("telecom", ignoreCase = true) ||
+            pkg.contains("incallui", ignoreCase = true) ||
+            combinedProbe.contains("incoming call") ||
+            combinedProbe.contains("missed call")
+
+        // Calls on Android are often marked ongoing while ringing; never drop calls!
+        if (sbn.isOngoing && !isCall) return
+        if (text.isBlank()) {
+            if (isCall) text = "Incoming call" else return
+        }
 
         val appLabel = resolveFriendlyAppName(pkg)
         val isEmail = isEmailPackage(pkg)
 
         val vault = runCatching { com.example.data.JarvisVaultRepository.getInstance(applicationContext) }.getOrNull()
         val settings = vault?.loadSettings() ?: com.example.model.JarvisSettingsState()
+
+        val scamResult = JarvisSecurityScanner.scanText("$title $text")
+        val watchedPreview = JarvisWatcherClassifier.classify("$appLabel • $title", text)
 
         val classification = com.example.intelligence.NotificationPriorityEngine.evaluateFromAndroidContext(
             context = this,
@@ -236,8 +347,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             category = sbn.notification.category,
             isOngoing = sbn.isOngoing,
             isEmail = isEmail,
-            isUrgentWatcher = false,
-            isScam = false,
+            isUrgentWatcher = watchedPreview.isImportant,
+            isScam = scamResult.isSuspicious,
             settings = settings
         )
 
@@ -266,10 +377,33 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             )
         )
 
+        runCatching {
+            val busyEngine = com.example.intelligence.BusyAndScheduleIntelligenceEngine.getInstance(applicationContext)
+            if (combinedProbe.contains("missed call")) {
+                busyEngine.recordMissedOrDeclinedCall(
+                    callerName = title,
+                    phoneNumber = text,
+                    timestampMillis = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+            } else {
+                busyEngine.recordIncomingNotification(
+                    key = sbn.key.orEmpty(),
+                    appName = appLabel,
+                    senderOrTitle = title,
+                    body = text,
+                    tier = classification.tier.name,
+                    timestampMillis = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+            }
+        }
+
         // 1. Upgrade 13: Jarvis Guard Scam & Phishing Detector
-        val scamResult = JarvisSecurityScanner.scanText("$title $text")
         if (scamResult.isSuspicious) {
-            onScamDetected?.invoke(appLabel, title, text, scamResult.reason)
+            if (onScamDetected != null && com.example.viewmodel.JarvisCommandBus.isUiActive) {
+                onScamDetected?.invoke(appLabel, title, text, scamResult.reason)
+            } else {
+                vault?.addScamAlert(appLabel, title, text, scamResult.reason)
+            }
         }
 
         // 2. Upgrade 16C: Automatic OPay / PalmPay / Bank Expense Tracker
@@ -281,25 +415,63 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         if (isFinanceApp) {
             val expense = JarvisMoneyParser.parseTransaction("$title: $text", sourceLabel = appLabel)
             if (expense != null) {
-                onMoneyTransactionDetected?.invoke(expense)
+                if (onMoneyTransactionDetected != null && com.example.viewmodel.JarvisCommandBus.isUiActive) {
+                    onMoneyTransactionDetected?.invoke(expense)
+                } else {
+                    vault?.addExpenseItem(expense)
+                    vault?.logTimeline("Money Alert: ₦${expense.amount.toInt()}", "Money", expense.title)
+                }
             }
         }
 
-        // 3. WhatsApp + Academic Watcher (Upgrades 7 & 16A)
-        if (pkg.contains("whatsapp", ignoreCase = true)) {
-            Log.d(TAG, "Captured WhatsApp message from $title: $text")
-            onNewWhatsAppMessage?.invoke(title, text)
-
-            val watched = JarvisWatcherClassifier.classify(title, text)
-            if (watched.isImportant) {
-                onWatcherImportantMessage?.invoke(title, text, watched)
+        // 3. WhatsApp + All-App Important Watcher & UI callbacks
+        if (com.example.viewmodel.JarvisCommandBus.isUiActive) {
+            if (pkg.contains("whatsapp", ignoreCase = true)) {
+                onNewWhatsAppMessage?.invoke(title, text)
+            } else {
+                onNewNotificationCaptured?.invoke(appLabel, title, text, isEmail)
+            }
+            if (watchedPreview.isImportant) {
+                onWatcherImportantMessage?.invoke("$appLabel ($title)", text, watchedPreview)
             }
         } else {
-            // 4. General newest notifications & Emails (Gmail, Outlook, Yahoo, SMS, Telegram, etc.)
-            onNewNotificationCaptured?.invoke(appLabel, title, text, isEmail)
-            val watched = JarvisWatcherClassifier.classify("$appLabel • $title", text)
-            if (watched.isImportant) {
-                onWatcherImportantMessage?.invoke("$appLabel ($title)", text, watched)
+            // App UI is closed/cleaned: persist important watched items & auto-captured schedules directly
+            if (watchedPreview.isImportant) {
+                vault?.logTimeline(
+                    topic = "Watcher: ${watchedPreview.category}",
+                    category = "Watcher",
+                    summary = "${watchedPreview.title} • ${watchedPreview.twoHourReminderText ?: text.take(120)}"
+                )
+                val parsedSchedules = com.example.intelligence.ScheduleAndCalendarEngine.parseScreenCapturedSchedules(
+                    rawText = "$title $text",
+                    userId = vault?.loadLastUserId().orEmpty()
+                )
+                if (parsedSchedules.isNotEmpty()) {
+                    vault?.upsertLocalTimetableEntries(parsedSchedules)
+                }
+            }
+
+            // Route EVERY priority-approved notification to JarvisBackgroundService for voice + Siri HUD announcement!
+            if (classification.shouldSpeakAloud || classification.tier == com.example.intelligence.NotificationPriorityTier.CRITICAL ||
+                classification.tier == com.example.intelligence.NotificationPriorityTier.HIGH
+            ) {
+                val bgIntent = android.content.Intent(this, JarvisBackgroundService::class.java).apply {
+                    action = JarvisBackgroundService.ACTION_ANNOUNCE_NOTIFICATION
+                    putExtra(JarvisBackgroundService.EXTRA_NOTIF_ANNOUNCEMENT, classification.naturalAnnouncement)
+                    putExtra(JarvisBackgroundService.EXTRA_NOTIF_SHOULD_SPEAK, classification.shouldSpeakAloud)
+                    putExtra(JarvisBackgroundService.EXTRA_NOTIF_TIER, classification.tier.name)
+                    putExtra(JarvisBackgroundService.EXTRA_NOTIF_APP, appLabel)
+                    putExtra(JarvisBackgroundService.EXTRA_NOTIF_TITLE, title)
+                }
+                runCatching {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        androidx.core.content.ContextCompat.startForegroundService(this, bgIntent)
+                    } else {
+                        startService(bgIntent)
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Background notification announce skipped: ${err.message}")
+                }
             }
         }
     }
@@ -319,7 +491,9 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         pkg.contains("instagram") -> "Instagram"
         pkg.contains("telegram") -> "Telegram"
         pkg.contains("vending") -> "Play Store"
-        pkg.contains("messaging") || pkg.contains("mms") -> "Messages"
+        pkg.contains("dialer") || pkg.contains("telecom") || pkg.contains("incallui") -> "Phone"
+        pkg.contains("messaging") || pkg.contains("mms") || pkg.contains("sms") -> "Messages"
+        pkg.contains("calendar") -> "Calendar"
         else -> pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
     }
 

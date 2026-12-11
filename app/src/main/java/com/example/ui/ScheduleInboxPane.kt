@@ -622,6 +622,32 @@ private fun InboxSection(
         }
     }
 
+    if (notifications.isEmpty()) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = HudSurfaceElevated),
+            border = BorderStroke(1.dp, HudSurfaceBorder),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("inbox_clean_state_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Live Notification Voice Control Active",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ArcCyan,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Phone notifications are announced live and kept out of your inbox clutter. You can tell Jarvis anywhere to 'open it', 'delete it', 'reply the new message and say...', or 'ignore it'.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+
     notifications.forEach { notif ->
         Card(
             colors = CardDefaults.cardColors(
