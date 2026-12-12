@@ -40,6 +40,8 @@ object JarvisScreenShareManager {
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
 
+    private val frameLock = Any()
+
     @Volatile
     private var latestBitmap: Bitmap? = null
 
@@ -114,7 +116,7 @@ object JarvisScreenShareManager {
             val height = (rawH * scale).toInt().coerceAtLeast(640)
             val density = metrics.densityDpi.coerceAtLeast(160)
 
-            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
             reader.setOnImageAvailableListener({ ir ->
                 var image: Image? = null
                 try {
@@ -125,8 +127,10 @@ object JarvisScreenShareManager {
                     }
                     val converted = convertImageToBitmap(image, width, height)
                     if (converted != null) {
-                        latestBitmap = converted
-                        lastFrameTimestampMs = now
+                        synchronized(frameLock) {
+                            latestBitmap = converted
+                            lastFrameTimestampMs = now
+                        }
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Frame capture warning", e)
@@ -165,30 +169,13 @@ object JarvisScreenShareManager {
 
     fun captureScreenBitmap(): Bitmap? {
         if (!_isSharing.value) return null
-        // Try pulling freshest frame directly if cached frame is stale or null
-        try {
-            val ir = imageReader
-            if (ir != null) {
-                val image = ir.acquireLatestImage()
-                if (image != null) {
-                    try {
-                        val fresh = convertImageToBitmap(image, ir.width, ir.height)
-                        if (fresh != null) {
-                            latestBitmap = fresh
-                            lastFrameTimestampMs = System.currentTimeMillis()
-                        }
-                    } finally {
-                        image.close()
-                    }
-                }
+        return synchronized(frameLock) {
+            val bmp = latestBitmap ?: return@synchronized null
+            try {
+                if (bmp.isRecycled) null else bmp.copy(Bitmap.Config.ARGB_8888, false)
+            } catch (_: Exception) {
+                null
             }
-        } catch (_: Exception) {}
-
-        val bmp = latestBitmap ?: return null
-        return try {
-            if (bmp.isRecycled) null else bmp.copy(Bitmap.Config.ARGB_8888, false)
-        } catch (_: Exception) {
-            null
         }
     }
 
@@ -210,7 +197,9 @@ object JarvisScreenShareManager {
 
     private fun tearDownProjectionOnly() {
         _isSharing.value = false
-        latestBitmap = null
+        synchronized(frameLock) {
+            latestBitmap = null
+        }
         try {
             virtualDisplay?.release()
         } catch (_: Exception) {}

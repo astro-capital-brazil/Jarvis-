@@ -176,6 +176,16 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 }
                 android.app.RemoteInput.addResultsToIntent(remoteInputs.toTypedArray(), fillIntent, bundle)
                 replyIntent.send(context.applicationContext, 0, fillIntent)
+                com.example.intelligence.NotificationPriorityEngine.recordUserAcknowledged(
+                    packageName = target.appPackage,
+                    senderOrTitle = target.senderOrTitle,
+                    notificationKey = target.notificationKey
+                )
+                runCatching {
+                    com.example.intelligence.BusyAndScheduleIntelligenceEngine
+                        .getInstance(context.applicationContext)
+                        .markNotificationSeenOrRemoved(key = target.notificationKey, senderOrTitle = target.senderOrTitle)
+                }
                 com.example.intelligence.ActionExecutionResult(
                     success = true,
                     toolName = "notification_inline_reply",
@@ -223,9 +233,21 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 } else {
                     intent.send()
                 }
+                com.example.intelligence.NotificationPriorityEngine.recordUserAcknowledged(
+                    packageName = candidate.appPackage,
+                    senderOrTitle = candidate.senderOrTitle,
+                    notificationKey = candidate.notificationKey
+                )
                 candidate
             }.getOrElse {
-                runCatching { intent.send() }.map { candidate }.getOrNull()
+                runCatching { intent.send() }.map {
+                    com.example.intelligence.NotificationPriorityEngine.recordUserAcknowledged(
+                        packageName = candidate.appPackage,
+                        senderOrTitle = candidate.senderOrTitle,
+                        notificationKey = candidate.notificationKey
+                    )
+                    candidate
+                }.getOrNull()
             }
         }
 
@@ -244,6 +266,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
             if (candidate != null) {
                 recentBuffer.remove(candidate)
+                com.example.intelligence.NotificationPriorityEngine.recordUserAcknowledged(
+                    packageName = candidate.appPackage,
+                    senderOrTitle = candidate.senderOrTitle,
+                    notificationKey = candidate.notificationKey
+                )
                 runCatching {
                     activeInstance?.cancelNotification(candidate.notificationKey)
                 }
@@ -292,7 +319,13 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         super.onNotificationRemoved(sbn)
         if (sbn == null) return
         val key = sbn.key.orEmpty()
+        val pkg = sbn.packageName.orEmpty()
         val title = sbn.notification?.extras?.getCharSequence("android.title")?.toString()?.trim()
+        com.example.intelligence.NotificationPriorityEngine.recordUserAcknowledged(
+            packageName = pkg,
+            senderOrTitle = title.orEmpty(),
+            notificationKey = key
+        )
         runCatching {
             com.example.intelligence.BusyAndScheduleIntelligenceEngine
                 .getInstance(applicationContext)
@@ -349,7 +382,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             isEmail = isEmail,
             isUrgentWatcher = watchedPreview.isImportant,
             isScam = scamResult.isSuspicious,
-            settings = settings
+            settings = settings,
+            notificationKey = sbn.key.orEmpty()
         )
 
         if (!classification.shouldNotifyUser) {
@@ -359,6 +393,14 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         val replyAction = sbn.notification.actions?.firstOrNull { act ->
             act.actionIntent != null && !act.remoteInputs.isNullOrEmpty()
+        }
+
+        if (replyAction != null) {
+            runCatching {
+                com.example.intelligence.AndroidAppCapabilityRegistry
+                    .getInstance(applicationContext)
+                    .markInlineReplyObserved(pkg)
+            }
         }
 
         recordNotification(
@@ -399,7 +441,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
 
         // 1. Upgrade 13: Jarvis Guard Scam & Phishing Detector
         if (scamResult.isSuspicious) {
-            if (onScamDetected != null && com.example.viewmodel.JarvisCommandBus.isUiActive) {
+            if (onScamDetected != null && com.example.viewmodel.JarvisCommandBus.isAppForeground) {
                 onScamDetected?.invoke(appLabel, title, text, scamResult.reason)
             } else {
                 vault?.addScamAlert(appLabel, title, text, scamResult.reason)
@@ -415,7 +457,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         if (isFinanceApp) {
             val expense = JarvisMoneyParser.parseTransaction("$title: $text", sourceLabel = appLabel)
             if (expense != null) {
-                if (onMoneyTransactionDetected != null && com.example.viewmodel.JarvisCommandBus.isUiActive) {
+                if (onMoneyTransactionDetected != null && com.example.viewmodel.JarvisCommandBus.isAppForeground) {
                     onMoneyTransactionDetected?.invoke(expense)
                 } else {
                     vault?.addExpenseItem(expense)
@@ -424,8 +466,8 @@ class JarvisNotificationListenerService : NotificationListenerService() {
             }
         }
 
-        // 3. WhatsApp + All-App Important Watcher & UI callbacks
-        if (com.example.viewmodel.JarvisCommandBus.isUiActive) {
+        // 3. WhatsApp + All-App Strict Academic Watcher & Live Announcements (NEVER saved to Inbox)
+        if (com.example.viewmodel.JarvisCommandBus.isAppForeground) {
             if (pkg.contains("whatsapp", ignoreCase = true)) {
                 onNewWhatsAppMessage?.invoke(title, text)
             } else {
@@ -435,26 +477,16 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                 onWatcherImportantMessage?.invoke("$appLabel ($title)", text, watchedPreview)
             }
         } else {
-            // App UI is closed/cleaned: persist important watched items & auto-captured schedules directly
-            if (watchedPreview.isImportant) {
-                vault?.logTimeline(
-                    topic = "Watcher: ${watchedPreview.category}",
-                    category = "Watcher",
-                    summary = "${watchedPreview.title} • ${watchedPreview.twoHourReminderText ?: text.take(120)}"
-                )
-                val parsedSchedules = com.example.intelligence.ScheduleAndCalendarEngine.parseScreenCapturedSchedules(
-                    rawText = "$title $text",
-                    userId = vault?.loadLastUserId().orEmpty()
-                )
-                if (parsedSchedules.isNotEmpty()) {
-                    vault?.upsertLocalTimetableEntries(parsedSchedules)
-                }
+            val academicEngine = runCatching {
+                com.example.intelligence.AcademicAndScheduleIntelligenceEngine.getInstance(applicationContext)
+            }.getOrNull()
+            val strictEvent = academicEngine?.detectAcademicOrScheduleEvent(text, "$appLabel • $title")
+            if (strictEvent != null) {
+                academicEngine.saveAcademicScheduleEvent(strictEvent)
             }
 
             // Route EVERY priority-approved notification to JarvisBackgroundService for voice + Siri HUD announcement!
-            if (classification.shouldSpeakAloud || classification.tier == com.example.intelligence.NotificationPriorityTier.CRITICAL ||
-                classification.tier == com.example.intelligence.NotificationPriorityTier.HIGH
-            ) {
+            if (classification.shouldSpeakAloud) {
                 val bgIntent = android.content.Intent(this, JarvisBackgroundService::class.java).apply {
                     action = JarvisBackgroundService.ACTION_ANNOUNCE_NOTIFICATION
                     putExtra(JarvisBackgroundService.EXTRA_NOTIF_ANNOUNCEMENT, classification.naturalAnnouncement)
@@ -462,6 +494,7 @@ class JarvisNotificationListenerService : NotificationListenerService() {
                     putExtra(JarvisBackgroundService.EXTRA_NOTIF_TIER, classification.tier.name)
                     putExtra(JarvisBackgroundService.EXTRA_NOTIF_APP, appLabel)
                     putExtra(JarvisBackgroundService.EXTRA_NOTIF_TITLE, title)
+                    putExtra(JarvisBackgroundService.EXTRA_NOTIF_IS_MISSED_CALL, combinedProbe.contains("missed call"))
                 }
                 runCatching {
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -517,6 +550,28 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         } catch (e: Exception) {
             Log.w(TAG, "Unable to read active media session", e)
             null
+        }
+    }
+
+    fun controlActiveMediaSession(action: String): Boolean {
+        return try {
+            val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return false
+            val cn = ComponentName(this, JarvisNotificationListenerService::class.java)
+            val controllers = msm.getActiveSessions(cn)
+            val controller = controllers.firstOrNull() ?: return false
+            val controls = controller.transportControls
+            when (action.lowercase()) {
+                "next" -> controls.skipToNext()
+                "previous", "prev" -> controls.skipToPrevious()
+                "pause" -> controls.pause()
+                "play" -> controls.play()
+                "stop" -> controls.stop()
+                else -> return false
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Active MediaSession transport control failed", e)
+            false
         }
     }
 

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,6 +87,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.intelligence.CodeExecutionResult
 import com.example.intelligence.CodeLanguage
 import com.example.intelligence.PrototypeKind
@@ -604,7 +608,7 @@ fun CodeBaseWorkspacePane(
                                     )
                                 }
                             }
-                            nextChips.take(2).forEach { snippet ->
+                            nextChips.take(4).forEach { snippet ->
                                 Surface(
                                     color = ArcCyan.copy(alpha = 0.14f),
                                     border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.5f)),
@@ -619,15 +623,18 @@ fun CodeBaseWorkspacePane(
                                     Text("↳ $snippet", style = MaterialTheme.typography.labelSmall, color = ArcCyan, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
                                 }
                             }
-                            autoChips.take(4).forEach { comp ->
+                            autoChips.take(10).forEach { comp ->
                                 Surface(
                                     color = HudSurfaceElevated,
                                     border = BorderStroke(1.dp, HudSurfaceBorder),
                                     shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.clickable {
-                                        val pos = editorValue.selection.start.coerceIn(0, editorValue.text.length)
-                                        val inserted = StringBuilder(editorValue.text).insert(pos, comp).toString()
-                                        pushEdit(TextFieldValue(inserted, TextRange(pos + comp.length)))
+                                        pushEdit(
+                                            SmartCodeEditorController.applyAutocompleteSuggestion(
+                                                current = editorValue,
+                                                completion = comp
+                                            )
+                                        )
                                     }
                                 ) {
                                     Text(comp, style = MaterialTheme.typography.labelSmall, color = StarkGold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
@@ -951,149 +958,141 @@ fun CodeBaseWorkspacePane(
             }
 
             CodeBaseTopTab.PREVIEW -> {
-                // FULL-SCREEN INTERACTIVE PREVIEW SCREEN
-                BackHandler { onSelectSubTab(CodeBaseTopTab.CODE_EDITOR) }
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(ObsidianBlack)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                // GENUINE EDGE-TO-EDGE FULL-SCREEN INTERACTIVE PREVIEW (no workspace top bar or FAB overlay)
+                Dialog(
+                    onDismissRequest = { onSelectSubTab(CodeBaseTopTab.CODE_EDITOR) },
+                    properties = DialogProperties(
+                        usePlatformDefaultWidth = false,
+                        decorFitsSystemWindows = false
+                    )
                 ) {
-                    // Preview Top Bar
+                    BackHandler { onSelectSubTab(CodeBaseTopTab.CODE_EDITOR) }
                     Surface(
-                        color = HudSurface,
-                        border = BorderStroke(1.dp, HudSurfaceBorder),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                IconButton(
-                                    onClick = { onSelectSubTab(CodeBaseTopTab.CODE_EDITOR) },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("preview_back_to_editor_btn")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Code Editor", tint = TextPrimary)
-                                }
-                                Column {
-                                    Text("Full-Screen Live Preview", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                    Text("$fileNameInput • ${selectedLang.displayName}", style = MaterialTheme.typography.labelSmall, color = langAccent)
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(onClick = { onSelectSubTab(CodeBaseTopTab.CODE_EDITOR) }) {
-                                    Text("Editor")
-                                }
-                                Button(
-                                    onClick = { viewModel.executeInventoryCode(selectedLang, fileNameInput, editorValue.text) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = Color.Black)
-                                ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Refresh")
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    // Full-height interactive WebView or Runtime Monospace Console
-                    val htmlPayload = codeExecutionResult?.htmlPreviewPayload
-                        ?: if (selectedLang == CodeLanguage.HTML) editorValue.text else null
-
-                    Surface(
-                        color = HudSurfaceElevated,
-                        border = BorderStroke(1.5.dp, langAccent.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(14.dp),
+                        color = ObsidianBlack,
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .testTag("codebase_fullscreen_preview_dialog")
                     ) {
-                        if (htmlPayload != null) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    WebView(ctx).apply {
-                                        this.settings.javaScriptEnabled = true
-                                        this.settings.allowFileAccess = false
-                                        this.settings.allowContentAccess = false
-                                        this.settings.domStorageEnabled = true
-                                        loadDataWithBaseURL(null, htmlPayload, "text/html", "utf-8", null)
-                                    }
-                                },
-                                update = { wv ->
-                                    wv.loadDataWithBaseURL(null, htmlPayload, "text/html", "utf-8", null)
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(14.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(ObsidianBlack)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            // Preview Top Bar
+                            Surface(
+                                color = HudSurface,
+                                border = BorderStroke(1.dp, HudSurfaceBorder),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Surface(
-                                    color = ObsidianBlack,
-                                    border = BorderStroke(1.dp, HudSurfaceBorder),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        IconButton(
+                                            onClick = { onSelectSubTab(CodeBaseTopTab.CODE_EDITOR) },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("preview_back_to_editor_btn")
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Code Editor", tint = TextPrimary)
+                                        }
+                                        Column {
+                                            Text("Full-Screen Live Preview", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                            Text("$fileNameInput • ${selectedLang.displayName}", style = MaterialTheme.typography.labelSmall, color = langAccent)
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(onClick = { onSelectSubTab(CodeBaseTopTab.CODE_EDITOR) }) {
+                                            Text("Back")
+                                        }
+                                        Button(
+                                            onClick = { viewModel.executeInventoryCode(selectedLang, fileNameInput, editorValue.text) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = ArcCyan, contentColor = Color.Black)
+                                        ) {
+                                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Refresh")
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // Full-height interactive WebView or Runtime Monospace Console
+                            val htmlPayload = codeExecutionResult?.htmlPreviewPayload
+                                ?: if (selectedLang == CodeLanguage.HTML) editorValue.text else null
+
+                            Surface(
+                                color = HudSurfaceElevated,
+                                border = BorderStroke(1.5.dp, langAccent.copy(alpha = 0.5f)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            ) {
+                                if (htmlPayload != null) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            WebView(ctx).apply {
+                                                this.settings.javaScriptEnabled = true
+                                                this.settings.allowFileAccess = false
+                                                this.settings.allowContentAccess = false
+                                                this.settings.domStorageEnabled = true
+                                                loadDataWithBaseURL(null, htmlPayload, "text/html", "utf-8", null)
+                                            }
+                                        },
+                                        update = { wv ->
+                                            wv.loadDataWithBaseURL(null, htmlPayload, "text/html", "utf-8", null)
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(14.dp)
+                                            .verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
+                                        Surface(
+                                            color = ObsidianBlack,
+                                            border = BorderStroke(1.dp, HudSurfaceBorder),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = if (codeExecutionResult?.syntaxValid != false) "● Execution Output" else "● Syntax / Diagnostic Notice",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (codeExecutionResult?.syntaxValid != false) EmeraldOnline else AlertCrimson,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "${codeExecutionResult?.executionTimeMs ?: 16} ms",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextMuted
+                                                )
+                                            }
+                                        }
                                         Text(
-                                            text = if (codeExecutionResult?.syntaxValid != false) "● Execution Output" else "● Syntax / Diagnostic Notice",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (codeExecutionResult?.syntaxValid != false) EmeraldOnline else AlertCrimson,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "${codeExecutionResult?.executionTimeMs ?: 16} ms",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextMuted
+                                            text = codeExecutionResult?.outputText ?: "Tap 'Refresh' or 'Run' to execute $fileNameInput.",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                            color = TextPrimary
                                         )
                                     }
                                 }
-                                Text(
-                                    text = codeExecutionResult?.outputText ?: "Tap 'Refresh' or 'Run' to execute $fileNameInput.",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                    color = TextPrimary
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    Surface(
-                        color = HudSurface,
-                        border = BorderStroke(1.dp, HudSurfaceBorder),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Preview Mode Active",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldOnline
-                            )
-                            TextButton(onClick = { onSelectSubTab(CodeBaseTopTab.CODE_EDITOR) }) {
-                                Text("Back to Live Editor", color = ArcCyan)
                             }
                         }
                     }

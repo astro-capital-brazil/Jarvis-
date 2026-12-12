@@ -125,11 +125,18 @@ class NavigationLocationEngine(private val context: Context) {
         }
         if (fused != null) return fused
 
+        return getLastKnownLocationSync()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun getLastKnownLocationSync(): DeviceCoordinates? {
+        if (!hasForegroundLocationPermission()) return null
         return runCatching {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
             val gps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
             val net = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            val pick = listOfNotNull(gps, net).maxByOrNull { it.time } ?: return null
+            val passive = lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+            val pick = listOfNotNull(gps, net, passive).maxByOrNull { it.time } ?: return null
             DeviceCoordinates(
                 latitude = pick.latitude,
                 longitude = pick.longitude,
@@ -358,17 +365,29 @@ class NavigationLocationEngine(private val context: Context) {
                 context.startActivity(mapsIntent)
                 true
             } else {
-                val webUrl = "https://www.google.com/maps/search/?api=1&query=${Uri.encode("$cleanService near me")}"
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
+                val genericGeoIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-                true
+                }
+                if (genericGeoIntent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(genericGeoIntent)
+                    true
+                } else {
+                    val webUrl = if (currentCoords != null) {
+                        "https://www.google.com/maps/search/${Uri.encode(cleanService)}/@${currentCoords.latitude},${currentCoords.longitude},15z"
+                    } else {
+                        "https://www.google.com/maps/search/?api=1&query=${Uri.encode("$cleanService near me")}"
+                    }
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                    true
+                }
             }
         }.getOrDefault(false)
 
         val coordNote = if (currentCoords != null) {
             " near (${String.format("%.4f", currentCoords.latitude)}, ${String.format("%.4f", currentCoords.longitude)})"
-        } else ""
+        } else " using your device's location"
 
         return ActionExecutionResult(
             success = launched,
@@ -376,7 +395,7 @@ class NavigationLocationEngine(private val context: Context) {
             target = cleanService,
             methodUsed = "maps_geo_search",
             userMessage = if (launched) {
-                "Searching Maps for nearby $cleanService$coordNote."
+                "Opening Maps to find the nearest $cleanService$coordNote."
             } else {
                 "Could not open Maps to search nearby $cleanService."
             },

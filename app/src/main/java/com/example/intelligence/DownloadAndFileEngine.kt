@@ -2,10 +2,14 @@ package com.example.intelligence
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import java.io.File
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -63,7 +67,173 @@ data class StorageHealthSummary(
 
 class DownloadAndFileEngine(private val context: Context) {
 
+    private val safPrefs by lazy {
+        context.getSharedPreferences("jarvis_saf_tree_uris", Context.MODE_PRIVATE)
+    }
+
     private var lastScanIds: Set<String> = emptySet()
+
+    fun getPersistedSafTreeUris(): List<Uri> {
+        val stored = safPrefs.getStringSet(KEY_SAF_TREES, emptySet()).orEmpty()
+        return stored.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+    }
+
+    fun persistSafTreeUri(treeUri: Uri): Boolean {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(treeUri, flags)
+        }
+        val current = safPrefs.getStringSet(KEY_SAF_TREES, emptySet()).orEmpty().toMutableSet()
+        current.add(treeUri.toString())
+        safPrefs.edit().putStringSet(KEY_SAF_TREES, current).apply()
+        return true
+    }
+
+    fun removeSafTreeUri(treeUri: Uri) {
+        val current = safPrefs.getStringSet(KEY_SAF_TREES, emptySet()).orEmpty().toMutableSet()
+        current.remove(treeUri.toString())
+        safPrefs.edit().putStringSet(KEY_SAF_TREES, current).apply()
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+    }
+
+    fun listSafDirectory(treeUri: Uri): List<IndexedFileRecord> {
+        val out = mutableListOf<IndexedFileRecord>()
+        runCatching {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            val proj = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            )
+            context.contentResolver.query(childrenUri, proj, null, null, null)?.use { c ->
+                val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                while (c.moveToNext() && out.size < 120) {
+                    val childId = if (idIdx >= 0) c.getString(idIdx).orEmpty() else continue
+                    val name = if (nameIdx >= 0) c.getString(nameIdx).orEmpty().ifBlank { childId } else childId
+                    val mime = if (mimeIdx >= 0) c.getString(mimeIdx).orEmpty().ifBlank { inferMimeType(name) } else inferMimeType(name)
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                    val size = if (sizeIdx >= 0) c.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                    val mod = if (modIdx >= 0) c.getLong(modIdx).coerceAtLeast(0L) else 0L
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                    out.add(
+                        IndexedFileRecord(
+                            id = "saf:$docUri",
+                            name = name,
+                            pathOrUri = docUri.toString(),
+                            sourceScope = "SAF_AUTHORIZED_TREE",
+                            mimeType = mime,
+                            sizeBytes = size,
+                            lastModifiedMillis = mod,
+                            suggestedFolder = categorizeFileName(name)
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    fun readSafDocumentText(documentUri: Uri, maxChars: Int = 8000): String? {
+        return runCatching {
+            context.contentResolver.openInputStream(documentUri)?.bufferedReader()?.use { reader ->
+                val text = reader.readText()
+                if (text.length > maxChars) text.take(maxChars) else text
+            }
+        }.getOrNull()
+    }
+
+    fun createSafDocument(
+        treeUri: Uri,
+        mimeType: String,
+        displayName: String,
+        textContent: String? = null
+    ): Uri? {
+        return runCatching {
+            val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+            val createdUri = DocumentsContract.createDocument(context.contentResolver, parentDocUri, mimeType, displayName)
+                ?: return null
+            if (!textContent.isNullOrEmpty()) {
+                context.contentResolver.openOutputStream(createdUri)?.use { out ->
+                    out.write(textContent.toByteArray(Charsets.UTF_8))
+                }
+            }
+            createdUri
+        }.getOrNull()
+    }
+
+    fun copyDocumentToSafTree(
+        sourceUri: Uri,
+        targetTreeUri: Uri,
+        displayName: String,
+        mimeType: String = inferMimeType(displayName)
+    ): Uri? {
+        val created = createSafDocument(targetTreeUri, mimeType, displayName, null) ?: return null
+        val copied = runCatching {
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                context.contentResolver.openOutputStream(created)?.use { output ->
+                    input.copyTo(output)
+                }
+            }
+            true
+        }.getOrDefault(false)
+        return if (copied) created else null
+    }
+
+    fun renameSafDocument(
+        documentUri: Uri,
+        newDisplayName: String,
+        approvedByUser: Boolean
+    ): Pair<Boolean, Uri?> {
+        if (!approvedByUser || newDisplayName.isBlank()) return false to null
+        return runCatching {
+            val renamed = DocumentsContract.renameDocument(context.contentResolver, documentUri, newDisplayName.trim())
+            (renamed != null) to renamed
+        }.getOrDefault(false to null)
+    }
+
+    fun deleteSafDocument(documentUri: Uri, approvedByUser: Boolean): Boolean {
+        if (!approvedByUser) return false
+        return runCatching {
+            DocumentsContract.deleteDocument(context.contentResolver, documentUri)
+        }.getOrDefault(false)
+    }
+
+    fun getShareableFileUri(pathOrUri: String): Uri? {
+        if (pathOrUri.startsWith("content://", ignoreCase = true)) {
+            return runCatching { Uri.parse(pathOrUri) }.getOrNull()
+        }
+        val file = File(pathOrUri)
+        if (!file.exists()) return null
+        val authority = "${context.packageName}.fileprovider"
+        return try {
+            FileProvider.getUriForFile(context, authority, file)
+        } catch (_: IllegalArgumentException) {
+            // In multi-suite Robolectric runs, FileProvider's static sCache can retain a previous Application's filesDir.
+            runCatching {
+                val field = FileProvider::class.java.getDeclaredField("sCache")
+                field.isAccessible = true
+                @Suppress("UNCHECKED_CAST")
+                val cache = field.get(null) as? MutableMap<String, *>
+                cache?.remove(authority)
+                FileProvider.getUriForFile(context, authority, file)
+            }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     fun scanAllPermittedFiles(): List<IndexedFileRecord> {
         val records = mutableListOf<IndexedFileRecord>()
@@ -71,6 +241,9 @@ class DownloadAndFileEngine(private val context: Context) {
         scanLocalDirectory(File(context.filesDir, "jarvis_creations"), "VAULT_CREATION", records)
         scanLocalDirectory(File(context.filesDir, "jarvis_exports"), "EXPORT", records)
         scanLocalDirectory(File(context.filesDir, "jarvis_sandbox"), "SANDBOX", records)
+        getPersistedSafTreeUris().forEach { treeUri ->
+            records.addAll(listSafDirectory(treeUri))
+        }
         scanMediaStoreDownloads(records)
         scanDownloadManagerEntries(records)
         return records.sortedByDescending { it.lastModifiedMillis }
@@ -407,5 +580,7 @@ class DownloadAndFileEngine(private val context: Context) {
                 else -> "$bytes B"
             }
         }
+
+        private const val KEY_SAF_TREES = "persisted_tree_uris"
     }
 }

@@ -20,6 +20,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.UUID
 import java.util.zip.InflaterInputStream
 
@@ -482,83 +483,211 @@ class JarvisPdfManager(private val context: Context) {
             .trim()
             .ifBlank { "No content available." }
 
-        val fullLayout = StaticLayout.Builder
-            .obtain(cleanBody, 0, cleanBody.length, bodyPaint, contentWidth)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setLineSpacing(4f, 1.15f)
-            .build()
+        val nativeResult = runCatching {
+            val document = PdfDocument()
+            var pageNumber = 1
 
-        var currentLine = 0
-        val totalLines = fullLayout.lineCount
-
-        while (currentLine < totalLines) {
-            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
-            val page = document.startPage(pageInfo)
-            val canvas = page.canvas
-            canvas.drawColor(Color.WHITE)
-
-            var yCursor = margin
-            if (pageNumber == 1) {
-                val titleLayout = StaticLayout.Builder
-                    .obtain(title, 0, title.length, titlePaint, contentWidth)
-                    .build()
-                canvas.save()
-                canvas.translate(margin, yCursor)
-                titleLayout.draw(canvas)
-                canvas.restore()
-                yCursor += titleLayout.height + 6f
-
-                val subLayout = StaticLayout.Builder
-                    .obtain(subtitle, 0, subtitle.length, subtitlePaint, contentWidth)
-                    .build()
-                canvas.save()
-                canvas.translate(margin, yCursor)
-                subLayout.draw(canvas)
-                canvas.restore()
-                yCursor += subLayout.height + 8f
-
-                canvas.drawLine(margin, yCursor, pageWidth - margin, yCursor, dividerPaint)
-                yCursor += 14f
+            val titlePaint = TextPaint().apply {
+                color = Color.parseColor("#0B2545")
+                textSize = 18f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val subtitlePaint = TextPaint().apply {
+                color = Color.parseColor("#475569")
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
+                isAntiAlias = true
+            }
+            val bodyPaint = TextPaint().apply {
+                color = Color.parseColor("#111827")
+                textSize = 11.5f
+                isAntiAlias = true
+            }
+            val dividerPaint = Paint().apply {
+                color = Color.parseColor("#CBD5E1")
+                strokeWidth = 1f
+            }
+            val footerPaint = TextPaint().apply {
+                color = Color.parseColor("#64748B")
+                textSize = 9f
+                isAntiAlias = true
             }
 
-            val bottomLimit = pageHeight - margin - 24f
+            val fullLayout = StaticLayout.Builder
+                .obtain(cleanBody, 0, cleanBody.length, bodyPaint, contentWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(4f, 1.15f)
+                .build()
+
+            var currentLine = 0
+            val totalLines = fullLayout.lineCount
+
             while (currentLine < totalLines) {
-                val lineTop = fullLayout.getLineTop(currentLine)
-                val lineBottom = fullLayout.getLineBottom(currentLine)
-                val lineHeight = lineBottom - lineTop
-                if (yCursor + lineHeight > bottomLimit) {
-                    break
+                val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
+                val page = document.startPage(pageInfo)
+                val canvas = page.canvas
+                canvas.drawColor(Color.WHITE)
+
+                var yCursor = margin
+                if (pageNumber == 1) {
+                    val titleLayout = StaticLayout.Builder
+                        .obtain(title, 0, title.length, titlePaint, contentWidth)
+                        .build()
+                    canvas.save()
+                    canvas.translate(margin, yCursor)
+                    titleLayout.draw(canvas)
+                    canvas.restore()
+                    yCursor += titleLayout.height + 6f
+
+                    val subLayout = StaticLayout.Builder
+                        .obtain(subtitle, 0, subtitle.length, subtitlePaint, contentWidth)
+                        .build()
+                    canvas.save()
+                    canvas.translate(margin, yCursor)
+                    subLayout.draw(canvas)
+                    canvas.restore()
+                    yCursor += subLayout.height + 8f
+
+                    canvas.drawLine(margin, yCursor, pageWidth - margin, yCursor, dividerPaint)
+                    yCursor += 14f
                 }
-                val start = fullLayout.getLineStart(currentLine)
-                val end = fullLayout.getLineEnd(currentLine)
-                val lineStr = cleanBody.substring(start, end).trimEnd('\n', '\r')
-                val baseline = yCursor - fullLayout.getLineAscent(currentLine)
-                canvas.drawText(lineStr, margin, baseline, bodyPaint)
-                yCursor += lineHeight + 2f
-                currentLine++
+
+                val bottomLimit = pageHeight - margin - 24f
+                var drewOnPage = false
+                while (currentLine < totalLines) {
+                    val lineTop = fullLayout.getLineTop(currentLine)
+                    val lineBottom = fullLayout.getLineBottom(currentLine)
+                    val lineHeight = (lineBottom - lineTop).coerceAtLeast(14)
+                    if (drewOnPage && yCursor + lineHeight > bottomLimit) {
+                        break
+                    }
+                    val start = fullLayout.getLineStart(currentLine)
+                    val end = fullLayout.getLineEnd(currentLine)
+                    val lineStr = cleanBody.substring(start, end).trimEnd('\n', '\r')
+                    val baseline = yCursor - fullLayout.getLineAscent(currentLine)
+                    canvas.drawText(lineStr, margin, baseline, bodyPaint)
+                    yCursor += lineHeight + 2f
+                    currentLine++
+                    drewOnPage = true
+                }
+
+                canvas.drawText(
+                    "Generated by J.A.R.V.I.S. • Page $pageNumber",
+                    margin,
+                    pageHeight - 20f,
+                    footerPaint
+                )
+                document.finishPage(page)
+                pageNumber++
             }
 
-            canvas.drawText(
-                "Generated by J.A.R.V.I.S. • Page $pageNumber",
-                margin,
-                pageHeight - 20f,
-                footerPaint
-            )
-            document.finishPage(page)
-            pageNumber++
-        }
+            FileOutputStream(outFile).use { fos ->
+                document.writeTo(fos)
+            }
+            document.close()
+            if (outFile.exists() && outFile.length() > 150L) {
+                (pageNumber - 1).coerceAtLeast(1)
+            } else {
+                0
+            }
+        }.getOrDefault(0)
 
-        FileOutputStream(outFile).use { fos ->
-            document.writeTo(fos)
+        val finalPages = if (nativeResult > 0) {
+            nativeResult
+        } else {
+            writeFallbackPdfDocument(outFile, title, subtitle, cleanBody)
         }
-        document.close()
 
         return ImportedPdfResult(
             id = id,
             title = title.take(90),
             filePath = outFile.absolutePath,
-            pageCount = (pageNumber - 1).coerceAtLeast(1)
+            pageCount = finalPages.coerceAtLeast(1)
         )
+    }
+
+    private fun writeFallbackPdfDocument(
+        outFile: File,
+        title: String,
+        subtitle: String,
+        bodyText: String
+    ): Int {
+        fun escPdf(s: String): String = buildString {
+            s.forEach { ch ->
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '(' -> append("\\(")
+                    ')' -> append("\\)")
+                    in ' '..'~' -> append(ch)
+                    else -> append(' ')
+                }
+            }
+        }
+
+        val allLines = mutableListOf<String>()
+        allLines.add(title.take(80))
+        if (subtitle.isNotBlank()) allLines.add(subtitle.take(88))
+        allLines.add("-".repeat(48))
+        bodyText.lines().forEach { rawLine ->
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) {
+                allLines.add(" ")
+            } else {
+                var remaining = trimmed
+                while (remaining.length > 82) {
+                    val splitAt = remaining.lastIndexOf(' ', 82).let { if (it > 20) it else 82 }
+                    allLines.add(remaining.substring(0, splitAt).trim())
+                    remaining = remaining.substring(splitAt).trimStart()
+                }
+                if (remaining.isNotEmpty()) allLines.add(remaining)
+            }
+        }
+
+        val linesPerPage = 42
+        val pageChunks = allLines.chunked(linesPerPage).ifEmpty { listOf(listOf(title)) }
+        val streamContents = pageChunks.mapIndexed { pageIdx, lines ->
+            buildString {
+                append("BT\n/F1 11 Tf\n48 790 Td\n16 TL\n")
+                lines.forEach { ln ->
+                    append("(${escPdf(ln)}) Tj T*\n")
+                }
+                append("(Generated by J.A.R.V.I.S. Page ${pageIdx + 1}) Tj\nET\n")
+            }
+        }
+
+        val pageCount = streamContents.size
+        // Object numbers: 1=Catalog, 2=Pages, 3=Font, then pairs (PageObj, ContentObj)
+        val objects = mutableListOf<String>()
+        val pageObjIds = (0 until pageCount).map { 4 + it * 2 }
+        objects.add("<< /Type /Catalog /Pages 2 0 R >>")
+        objects.add("<< /Type /Pages /Kids [${pageObjIds.joinToString(" ") { "$it 0 R" }}] /Count $pageCount >>")
+        objects.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+        streamContents.forEachIndexed { idx, stream ->
+            val contentObjId = 4 + idx * 2 + 1
+            objects.add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents $contentObjId 0 R >>")
+            val streamBytes = stream.toByteArray(StandardCharsets.ISO_8859_1)
+            objects.add("<< /Length ${streamBytes.size} >>\nstream\n$stream\nendstream")
+        }
+
+        val out = ByteArrayOutputStream()
+        out.write("%PDF-1.4\n".toByteArray(StandardCharsets.ISO_8859_1))
+        val offsets = mutableListOf<Int>()
+        objects.forEachIndexed { idx, objBody ->
+            offsets.add(out.size())
+            out.write("${idx + 1} 0 obj\n$objBody\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        }
+        val xrefStart = out.size()
+        val xrefHeader = "xref\n0 ${objects.size + 1}\n0000000000 65535 f \n"
+        out.write(xrefHeader.toByteArray(StandardCharsets.ISO_8859_1))
+        offsets.forEach { off ->
+            out.write(String.format(Locale.US, "%010d 00000 n \n", off).toByteArray(StandardCharsets.ISO_8859_1))
+        }
+        val trailer = "trailer\n<< /Size ${objects.size + 1} /Root 1 0 R >>\nstartxref\n$xrefStart\n%%EOF\n"
+        out.write(trailer.toByteArray(StandardCharsets.ISO_8859_1))
+        outFile.parentFile?.mkdirs()
+        outFile.writeBytes(out.toByteArray())
+        return pageCount
     }
 
     private val creationsDir: File by lazy {

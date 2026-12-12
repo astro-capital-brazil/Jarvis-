@@ -70,165 +70,363 @@ object LanguageIntelligenceRegistry {
     private val profiles: Map<CodeLanguage, LanguageProfile> = mapOf(
         CodeLanguage.HTML to LanguageProfile(
             language = CodeLanguage.HTML,
-            keywords = setOf("DOCTYPE", "html", "head", "body", "header", "main", "section", "footer", "nav", "div", "span", "h1", "h2", "h3", "p", "a", "button", "input", "form", "ul", "li", "table", "script", "style"),
-            typesOrBuiltins = setOf("class", "id", "href", "src", "type", "placeholder", "style", "lang", "charset", "name", "content", "onclick"),
+            keywords = setOf("DOCTYPE", "html", "head", "body", "header", "main", "section", "article", "aside", "footer", "nav", "div", "span", "h1", "h2", "h3", "h4", "p", "a", "button", "input", "label", "textarea", "select", "option", "form", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "img", "video", "audio", "canvas", "svg", "script", "style", "link", "meta", "title"),
+            typesOrBuiltins = setOf("class", "id", "href", "src", "alt", "type", "value", "placeholder", "style", "lang", "charset", "name", "content", "onclick", "onchange", "onsubmit", "disabled", "required", "aria-label", "data-id"),
             lineComment = "<!--",
             usesCurlyBlocks = false,
             usesTagClosing = true,
             usesColonIndent = false,
-            completions = listOf("<!DOCTYPE html>", "<div></div>", "<h1></h1>", "<h2></h2>", "<p></p>", "<button></button>", "<input type=\"text\" />", "<section></section>", "class=\"\"", "id=\"\"", "href=\"\"", "<script></script>", "<style></style>")
+            completions = listOf(
+                "<!DOCTYPE html>",
+                "<html lang=\"en\"></html>",
+                "<head></head>",
+                "<body></body>",
+                "<meta charset=\"UTF-8\" />",
+                "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />",
+                "<div class=\"\"></div>",
+                "<header></header>",
+                "<main></main>",
+                "<section></section>",
+                "<nav></nav>",
+                "<footer></footer>",
+                "<h1></h1>",
+                "<h2></h2>",
+                "<p></p>",
+                "<a href=\"\"></a>",
+                "<button type=\"button\" onclick=\"\"></button>",
+                "<input type=\"text\" placeholder=\"\" />",
+                "<form onsubmit=\"return false;\"></form>",
+                "<img src=\"\" alt=\"\" />",
+                "<ul>\n    <li></li>\n</ul>",
+                "<script></script>",
+                "<style></style>",
+                "class=\"\"",
+                "id=\"\""
+            )
         ),
         CodeLanguage.CSS to LanguageProfile(
             language = CodeLanguage.CSS,
-            keywords = setOf("@media", "@keyframes", "@import", ":root", ":hover", ":focus", "!important"),
-            typesOrBuiltins = setOf("display", "flex-direction", "justify-content", "align-items", "grid-template-columns", "background", "color", "padding", "margin", "border", "border-radius", "font-size", "width", "height", "gap"),
+            keywords = setOf("@media", "@keyframes", "@import", "@supports", ":root", ":hover", ":focus", ":active", "::before", "::after", "!important", "from", "to"),
+            typesOrBuiltins = setOf("display", "flex", "grid", "flex-direction", "flex-wrap", "justify-content", "align-items", "grid-template-columns", "background", "background-color", "color", "padding", "margin", "border", "border-radius", "box-shadow", "font-family", "font-size", "font-weight", "line-height", "width", "max-width", "height", "min-height", "position", "top", "left", "right", "bottom", "z-index", "gap", "transition", "transform", "opacity", "cursor"),
             lineComment = "/*",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("display: flex;", "display: grid;", "justify-content: center;", "align-items: center;", "background: #141519;", "color: #f3f4f6;", "border-radius: 12px;", "padding: 16px;", "margin: 0 auto;", "gap: 12px;")
+            completions = listOf(
+                "display: flex;",
+                "display: grid;",
+                "flex-direction: column;",
+                "justify-content: center;",
+                "align-items: center;",
+                "grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));",
+                "background: #141519;",
+                "color: #f3f4f6;",
+                "border-radius: 12px;",
+                "border: 1px solid #2b2e38;",
+                "padding: 16px;",
+                "margin: 0 auto;",
+                "gap: 12px;",
+                "box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);",
+                "transition: all 0.2s ease;",
+                "@media (max-width: 768px) {\n    \n}"
+            )
         ),
         CodeLanguage.JAVASCRIPT to LanguageProfile(
             language = CodeLanguage.JAVASCRIPT,
-            keywords = setOf("const", "let", "var", "function", "return", "if", "else", "for", "while", "async", "await", "try", "catch", "import", "export", "class", "new", "true", "false", "null", "undefined"),
-            typesOrBuiltins = setOf("console", "document", "window", "Math", "JSON", "Promise", "Array", "Object", "fetch", "setTimeout", "querySelector"),
+            keywords = setOf("const", "let", "var", "function", "return", "if", "else", "switch", "case", "default", "break", "continue", "for", "of", "in", "while", "do", "async", "await", "try", "catch", "finally", "throw", "import", "export", "from", "class", "extends", "constructor", "new", "this", "typeof", "true", "false", "null", "undefined"),
+            typesOrBuiltins = setOf("console", "document", "window", "Math", "JSON", "Promise", "Array", "Object", "String", "Number", "Boolean", "Map", "Set", "Date", "fetch", "setTimeout", "setInterval", "clearTimeout", "querySelector", "querySelectorAll", "getElementById", "addEventListener", "createElement", "localStorage"),
             lineComment = "//",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("const ", "let ", "function name() {}", "async function fetchData() {}", "console.log()", "document.querySelector(\"\")", "JSON.stringify()", "try { } catch (e) { }", "if () { } else { }")
+            completions = listOf(
+                "const name = ",
+                "let value = ",
+                "function handleAction(arg) {\n    return arg;\n}",
+                "const handleClick = () => {\n    \n};",
+                "async function fetchData(url) {\n    const res = await fetch(url);\n    return await res.json();\n}",
+                "console.log()",
+                "console.error()",
+                "document.querySelector(\"\")",
+                "document.getElementById(\"\")",
+                "document.createElement(\"div\")",
+                "addEventListener(\"click\", () => {\n    \n});",
+                "JSON.stringify(data, null, 2)",
+                "JSON.parse(raw)",
+                "for (const item of items) {\n    \n}",
+                "try {\n    \n} catch (error) {\n    console.error(error);\n}",
+                "if (condition) {\n    \n} else {\n    \n}",
+                "items.map((item) => item)",
+                "items.filter((item) => Boolean(item))"
+            )
         ),
         CodeLanguage.TYPESCRIPT to LanguageProfile(
             language = CodeLanguage.TYPESCRIPT,
-            keywords = setOf("interface", "type", "const", "let", "function", "return", "if", "else", "for", "async", "await", "export", "import", "implements", "extends", "readonly", "public", "private"),
-            typesOrBuiltins = setOf("string", "number", "boolean", "void", "unknown", "never", "Record", "Promise", "Partial", "console"),
+            keywords = setOf("interface", "type", "enum", "const", "let", "function", "return", "if", "else", "switch", "case", "for", "of", "while", "async", "await", "export", "import", "from", "implements", "extends", "readonly", "public", "private", "protected", "as", "keyof", "typeof", "true", "false", "null"),
+            typesOrBuiltins = setOf("string", "number", "boolean", "void", "unknown", "never", "any", "Record", "Promise", "Partial", "Required", "Readonly", "Array", "Map", "Set", "console", "fetch", "JSON", "Math"),
             lineComment = "//",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("interface Name {}", "type Alias = ", "const value: string = \"\"", "function run(): void {}", "async function load(): Promise<void> {}", "console.log()")
+            completions = listOf(
+                "interface ItemModel {\n    id: string;\n    title: string;\n}",
+                "type StatusKind = \"idle\" | \"loading\" | \"ready\";",
+                "const value: string = \"\";",
+                "function runTask(input: string): string {\n    return input;\n}",
+                "async function fetchJson<T>(url: string): Promise<T> {\n    const res = await fetch(url);\n    return (await res.json()) as T;\n}",
+                "console.log()",
+                "Record<string, unknown>",
+                "try {\n    \n} catch (err: unknown) {\n    console.error(err);\n}"
+            )
         ),
         CodeLanguage.PYTHON to LanguageProfile(
             language = CodeLanguage.PYTHON,
-            keywords = setOf("def", "class", "return", "if", "elif", "else", "for", "while", "in", "import", "from", "as", "try", "except", "finally", "with", "async", "await", "True", "False", "None", "and", "or", "not", "pass", "lambda"),
-            typesOrBuiltins = setOf("print", "len", "range", "int", "float", "str", "list", "dict", "set", "tuple", "enumerate", "zip", "sum", "min", "max", "open"),
+            keywords = setOf("def", "class", "return", "yield", "if", "elif", "else", "for", "while", "break", "continue", "in", "is", "import", "from", "as", "try", "except", "finally", "raise", "with", "async", "await", "True", "False", "None", "and", "or", "not", "pass", "lambda", "global", "nonlocal", "match", "case"),
+            typesOrBuiltins = setOf("print", "input", "len", "range", "int", "float", "str", "bool", "list", "dict", "set", "tuple", "enumerate", "zip", "sorted", "reversed", "any", "all", "sum", "min", "max", "abs", "round", "isinstance", "open", "json", "math", "datetime"),
             lineComment = "#",
             usesCurlyBlocks = false,
             usesTagClosing = false,
             usesColonIndent = true,
-            completions = listOf("def function_name(param):", "class ClassName:", "if __name__ == \"__main__\":", "for item in items:", "try:\n    pass\nexcept Exception as e:", "print()", "return ")
+            completions = listOf(
+                "def function_name(param):",
+                "async def fetch_async(target):",
+                "class ServiceModule:",
+                "if __name__ == \"__main__\":",
+                "for idx, item in enumerate(items):",
+                "for i in range(10):",
+                "while condition:",
+                "with open(path, \"r\", encoding=\"utf-8\") as f:",
+                "try:\n    pass\nexcept Exception as err:\n    print(err)",
+                "print(f\"{value}\")",
+                "return ",
+                "import json",
+                "from dataclasses import dataclass"
+            )
         ),
         CodeLanguage.C to LanguageProfile(
             language = CodeLanguage.C,
-            keywords = setOf("#include", "#define", "int", "float", "double", "char", "void", "return", "if", "else", "for", "while", "struct", "typedef", "const", "sizeof", "static"),
-            typesOrBuiltins = setOf("printf", "scanf", "malloc", "free", "strlen", "memcpy", "size_t", "FILE", "NULL"),
+            keywords = setOf("#include", "#define", "#ifdef", "#endif", "int", "long", "float", "double", "char", "void", "bool", "return", "if", "else", "switch", "case", "break", "continue", "for", "while", "do", "struct", "enum", "typedef", "const", "sizeof", "static", "extern", "unsigned"),
+            typesOrBuiltins = setOf("printf", "fprintf", "snprintf", "scanf", "fgets", "malloc", "calloc", "realloc", "free", "strlen", "strcmp", "strcpy", "memcpy", "memset", "size_t", "FILE", "NULL", "true", "false"),
             lineComment = "//",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("#include <stdio.h>", "int main(void) {\n    return 0;\n}", "printf(\"\\n\");", "struct Item {};", "for (int i = 0; i < n; i++) {}")
+            completions = listOf(
+                "#include <stdio.h>",
+                "#include <stdlib.h>",
+                "#include <string.h>",
+                "int main(void) {\n    printf(\"Ready\\n\");\n    return 0;\n}",
+                "printf(\"%s\\n\", value);",
+                "typedef struct {\n    int id;\n    char name[64];\n} Item;",
+                "for (int i = 0; i < count; i++) {\n    \n}",
+                "if (ptr == NULL) {\n    return -1;\n}"
+            )
         ),
         CodeLanguage.CPP to LanguageProfile(
             language = CodeLanguage.CPP,
-            keywords = setOf("#include", "using", "namespace", "int", "double", "bool", "auto", "const", "class", "struct", "public", "private", "return", "if", "else", "for", "while", "template", "typename", "virtual", "override"),
-            typesOrBuiltins = setOf("std", "cout", "cin", "endl", "string", "vector", "map", "unique_ptr", "shared_ptr"),
+            keywords = setOf("#include", "#pragma", "using", "namespace", "int", "long", "double", "float", "bool", "char", "void", "auto", "const", "constexpr", "class", "struct", "public", "private", "protected", "return", "if", "else", "switch", "case", "for", "while", "try", "catch", "template", "typename", "virtual", "override", "nullptr", "true", "false"),
+            typesOrBuiltins = setOf("std", "cout", "cerr", "cin", "endl", "string", "string_view", "vector", "map", "unordered_map", "set", "optional", "pair", "unique_ptr", "shared_ptr", "make_unique", "make_shared", "sort", "size_t"),
             lineComment = "//",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("#include <iostream>", "std::cout <<  << std::endl;", "std::vector<int> items;", "class Module {\npublic:\n};", "for (const auto& item : list) {}")
+            completions = listOf(
+                "#include <iostream>",
+                "#include <vector>",
+                "#include <string>",
+                "int main() {\n    std::cout << \"Ready\" << std::endl;\n    return 0;\n}",
+                "std::cout << value << std::endl;",
+                "std::vector<int> items;",
+                "std::string label = \"\";",
+                "std::unique_ptr<Type> ptr;",
+                "class Module {\npublic:\n    void run() {}\n};",
+                "for (const auto& item : items) {\n    \n}"
+            )
         ),
         CodeLanguage.JAVA to LanguageProfile(
             language = CodeLanguage.JAVA,
-            keywords = setOf("public", "private", "protected", "class", "interface", "extends", "implements", "static", "final", "void", "int", "double", "boolean", "return", "if", "else", "for", "while", "try", "catch", "new", "import", "package"),
-            typesOrBuiltins = setOf("String", "System", "out", "List", "Map", "ArrayList", "HashMap", "Optional", "Override"),
+            keywords = setOf("public", "private", "protected", "class", "interface", "record", "enum", "extends", "implements", "static", "final", "abstract", "void", "int", "long", "double", "boolean", "return", "if", "else", "switch", "case", "for", "while", "try", "catch", "finally", "throw", "new", "import", "package", "this", "super", "null", "true", "false"),
+            typesOrBuiltins = setOf("String", "Integer", "Double", "Boolean", "System", "out", "List", "Map", "Set", "ArrayList", "HashMap", "Optional", "Stream", "Collectors", "Override", "StringBuilder"),
             lineComment = "//",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("public class Name {}", "public static void main(String[] args) {}", "System.out.println();", "private final ", "List<String> items = new ArrayList<>();")
+            completions = listOf(
+                "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Ready\");\n    }\n}",
+                "public static void main(String[] args) {\n    \n}",
+                "System.out.println();",
+                "private final ",
+                "List<String> items = new ArrayList<>();",
+                "Map<String, String> cache = new HashMap<>();",
+                "for (String item : items) {\n    \n}",
+                "try {\n    \n} catch (Exception e) {\n    e.printStackTrace();\n}"
+            )
         ),
         CodeLanguage.KOTLIN to LanguageProfile(
             language = CodeLanguage.KOTLIN,
-            keywords = setOf("package", "import", "fun", "val", "var", "class", "data", "sealed", "enum", "object", "interface", "override", "private", "internal", "suspend", "return", "if", "else", "when", "for", "while", "try", "catch", "null", "true", "false"),
-            typesOrBuiltins = setOf("String", "Int", "Double", "Boolean", "List", "Map", "StateFlow", "MutableStateFlow", "println", "runCatching"),
+            keywords = setOf("package", "import", "fun", "val", "var", "class", "data", "sealed", "enum", "object", "companion", "interface", "override", "open", "private", "internal", "protected", "suspend", "inline", "return", "if", "else", "when", "is", "in", "for", "while", "try", "catch", "finally", "null", "true", "false", "this", "super", "it"),
+            typesOrBuiltins = setOf("String", "Int", "Long", "Float", "Double", "Boolean", "Unit", "Any", "List", "MutableList", "Map", "MutableMap", "Set", "Pair", "Result", "StateFlow", "MutableStateFlow", "Flow", "println", "print", "runCatching", "let", "also", "apply", "buildString", "listOf", "mutableListOf", "mapOf", "emptyList", "require", "check"),
             lineComment = "//",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("fun name() {}", "data class Model(val id: String)", "val items = listOf<String>()", "when (value) {\n    else -> Unit\n}", "println()", "suspend fun load() {}")
+            completions = listOf(
+                "fun runTask(input: String): String {\n    return input\n}",
+                "fun main() {\n    println(\"Ready\")\n}",
+                "data class ItemModel(val id: String, val label: String)",
+                "sealed interface UiState {\n    data object Loading : UiState\n    data class Ready(val text: String) : UiState\n}",
+                "val items = mutableListOf<String>()",
+                "when (value) {\n    else -> Unit\n}",
+                "println()",
+                "suspend fun loadAsync() = runCatching {\n    \n}",
+                "buildString {\n    appendLine()\n}",
+                "for (item in items) {\n    \n}"
+            )
         ),
         CodeLanguage.SQL to LanguageProfile(
             language = CodeLanguage.SQL,
-            keywords = setOf("SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "IF", "NOT", "EXISTS", "ALTER", "JOIN", "LEFT", "INNER", "ON", "GROUP", "BY", "ORDER", "DESC", "ASC", "LIMIT", "AS", "AND", "OR", "NULL"),
-            typesOrBuiltins = setOf("INTEGER", "TEXT", "REAL", "BLOB", "PRIMARY", "KEY", "COUNT", "AVG", "SUM", "MIN", "MAX", "ROUND"),
+            keywords = setOf("SELECT", "DISTINCT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "IF", "NOT", "EXISTS", "ALTER", "ADD", "JOIN", "LEFT", "INNER", "RIGHT", "ON", "GROUP", "HAVING", "BY", "ORDER", "DESC", "ASC", "LIMIT", "OFFSET", "AS", "AND", "OR", "IN", "LIKE", "IS", "NULL", "AUTOINCREMENT", "DEFAULT"),
+            typesOrBuiltins = setOf("INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC", "BOOLEAN", "PRIMARY", "KEY", "UNIQUE", "FOREIGN", "REFERENCES", "COUNT", "AVG", "SUM", "MIN", "MAX", "COALESCE", "ROUND", "LOWER", "UPPER"),
             lineComment = "--",
             usesCurlyBlocks = false,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("SELECT * FROM table_name WHERE ;", "CREATE TABLE IF NOT EXISTS name (id INTEGER PRIMARY KEY, label TEXT);", "INSERT INTO name VALUES ();", "ORDER BY col DESC;", "GROUP BY col;")
+            completions = listOf(
+                "SELECT * FROM table_name WHERE ;",
+                "SELECT id, label FROM table_name ORDER BY id DESC LIMIT 20;",
+                "CREATE TABLE IF NOT EXISTS items (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    title TEXT NOT NULL,\n    created_at INTEGER NOT NULL\n);",
+                "INSERT INTO items (title, created_at) VALUES ('', 0);",
+                "UPDATE items SET title = '' WHERE id = 1;",
+                "DELETE FROM items WHERE id = 1;",
+                "INNER JOIN other_table ON items.id = other_table.item_id",
+                "GROUP BY column_name",
+                "ORDER BY column_name DESC;"
+            )
         ),
         CodeLanguage.XML to LanguageProfile(
             language = CodeLanguage.XML,
-            keywords = setOf("manifest", "application", "service", "activity", "provider", "receiver", "intent-filter", "uses-permission", "resources", "string"),
-            typesOrBuiltins = setOf("android:name", "android:exported", "android:enabled", "android:label", "xmlns:android", "version", "encoding"),
+            keywords = setOf("manifest", "application", "service", "activity", "provider", "receiver", "intent-filter", "action", "category", "uses-permission", "queries", "package", "resources", "string", "color", "style"),
+            typesOrBuiltins = setOf("android:name", "android:exported", "android:enabled", "android:label", "android:icon", "android:theme", "xmlns:android", "version", "encoding"),
             lineComment = "<!--",
             usesCurlyBlocks = false,
             usesTagClosing = true,
             usesColonIndent = false,
-            completions = listOf("<uses-permission android:name=\"\" />", "<service android:name=\"\" android:exported=\"false\" />", "<string name=\"\"></string>")
+            completions = listOf(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+                "<uses-permission android:name=\"\" />",
+                "<service android:name=\"\" android:exported=\"false\" />",
+                "<activity android:name=\"\" android:exported=\"false\" />",
+                "<string name=\"\"></string>",
+                "<resources>\n    \n</resources>"
+            )
         ),
         CodeLanguage.JSON to LanguageProfile(
             language = CodeLanguage.JSON,
             keywords = setOf("true", "false", "null"),
-            typesOrBuiltins = emptySet(),
+            typesOrBuiltins = setOf("name", "version", "status", "items", "enabled", "config", "id", "title"),
             lineComment = "",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("\"key\": \"value\"", "\"items\": []", "\"enabled\": true")
+            completions = listOf(
+                "\"key\": \"value\"",
+                "\"items\": []",
+                "\"enabled\": true",
+                "\"config\": {\n    \"timeoutMs\": 3000\n}",
+                "{\n    \"id\": \"1\",\n    \"name\": \"sample\"\n}"
+            )
         ),
         CodeLanguage.PHP to LanguageProfile(
             language = CodeLanguage.PHP,
-            keywords = setOf("<?php", "function", "class", "public", "private", "return", "if", "else", "foreach", "as", "echo", "require_once", "try", "catch", "true", "false", "null"),
-            typesOrBuiltins = setOf("string", "int", "array", "bool", "htmlspecialchars", "json_encode", "strlen"),
+            keywords = setOf("<?php", "function", "class", "public", "private", "protected", "return", "if", "elseif", "else", "foreach", "for", "while", "as", "echo", "print", "require_once", "include", "namespace", "use", "try", "catch", "throw", "new", "true", "false", "null"),
+            typesOrBuiltins = setOf("string", "int", "float", "array", "bool", "void", "htmlspecialchars", "json_encode", "json_decode", "strlen", "trim", "explode", "implode", "PDO"),
             lineComment = "//",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("<?php\n", "function name(): string {\n    return \"\";\n}", "htmlspecialchars(\$val, ENT_QUOTES, 'UTF-8')", "echo json_encode([]);")
+            completions = listOf(
+                "<?php\ndeclare(strict_types=1);\n",
+                "function formatLabel(string \$input): string {\n    return htmlspecialchars(trim(\$input), ENT_QUOTES, 'UTF-8');\n}",
+                "foreach (\$items as \$item) {\n    \n}",
+                "echo json_encode([\"ok\" => true], JSON_PRETTY_PRINT);",
+                "try {\n    \n} catch (Throwable \$e) {\n    error_log(\$e->getMessage());\n}"
+            )
         ),
         CodeLanguage.MARKDOWN to LanguageProfile(
             language = CodeLanguage.MARKDOWN,
-            keywords = setOf("#", "##", "###", "```", "- [ ]", "- [x]", ">"),
-            typesOrBuiltins = emptySet(),
+            keywords = setOf("#", "##", "###", "```", "- [ ]", "- [x]", ">", "---"),
+            typesOrBuiltins = setOf("kotlin", "python", "html", "javascript", "sql", "bash"),
             lineComment = "",
             usesCurlyBlocks = false,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("# Heading", "## Section", "```kotlin\n```", "- [ ] Task item")
+            completions = listOf(
+                "# Title",
+                "## Section Overview",
+                "### Key Points",
+                "- [ ] Action item",
+                "- [x] Completed item",
+                "```kotlin\n\n```",
+                "| Column A | Column B |\n| :--- | :--- |\n| Value 1 | Value 2 |"
+            )
         ),
         CodeLanguage.YAML to LanguageProfile(
             language = CodeLanguage.YAML,
-            keywords = setOf("true", "false", "null", "version", "services", "env", "enabled", "allowlist"),
-            typesOrBuiltins = emptySet(),
+            keywords = setOf("true", "false", "null", "version", "services", "env", "enabled", "allowlist", "name", "steps", "runs-on"),
+            typesOrBuiltins = setOf("timeout_ms", "retries", "host", "port"),
             lineComment = "#",
             usesCurlyBlocks = false,
             usesTagClosing = false,
             usesColonIndent = true,
-            completions = listOf("enabled: false", "timeout_ms: 3500", "items:\n  - entry")
+            completions = listOf(
+                "version: 1",
+                "enabled: true",
+                "timeout_ms: 3500",
+                "items:\n  - name: default\n    enabled: true",
+                "env:\n  APP_MODE: production"
+            )
         ),
         CodeLanguage.BASH to LanguageProfile(
             language = CodeLanguage.BASH,
-            keywords = setOf("if", "then", "else", "fi", "for", "do", "done", "case", "esac", "function", "echo", "export", "set", "local", "return", "exit"),
-            typesOrBuiltins = setOf("grep", "awk", "sed", "curl", "jq", "chmod", "mkdir"),
+            keywords = setOf("if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "case", "esac", "function", "echo", "printf", "export", "set", "local", "return", "exit"),
+            typesOrBuiltins = setOf("grep", "awk", "sed", "curl", "jq", "chmod", "mkdir", "cat", "find", "sort", "uniq", "head", "tail"),
             lineComment = "#",
             usesCurlyBlocks = true,
             usesTagClosing = false,
             usesColonIndent = false,
-            completions = listOf("#!/usr/bin/env bash", "set -euo pipefail", "echo \"\"", "if [ -f \"\$file\" ]; then\nfi")
+            completions = listOf(
+                "#!/usr/bin/env bash",
+                "set -euo pipefail",
+                "echo \"Status: OK\"",
+                "if [ -f \"\$file\" ]; then\n    echo \"Found\"\nfi",
+                "for f in *.txt; do\n    echo \"\$f\"\ndone"
+            )
         )
     )
+
+    private val dotMembersByReceiver: Map<String, List<String>> = mapOf(
+        "console" to listOf("log()", "error()", "warn()", "table()"),
+        "document" to listOf("querySelector(\"\")", "querySelectorAll(\"\")", "getElementById(\"\")", "createElement(\"div\")", "addEventListener(\"DOMContentLoaded\", () => {})"),
+        "window" to listOf("addEventListener(\"resize\", () => {})", "localStorage.getItem(\"\")", "fetch(\"\")", "setTimeout(() => {}, 300)"),
+        "json" to listOf("stringify(obj, null, 2)", "parse(raw)", "dumps(obj, indent=2)", "loads(raw)"),
+        "math" to listOf("max()", "min()", "round()", "floor()", "ceil()", "sqrt()", "random()"),
+        "std" to listOf("cout <<  << std::endl;", "vector<int>", "string", "map<std::string, int>", "unique_ptr<>"),
+        "system" to listOf("out.println()", "currentTimeMillis()"),
+        "items" to listOf("map { }", "filter { }", "forEach { }", "size", "isEmpty()", "sorted()"),
+        "list" to listOf("map { }", "filter { }", "forEach { }", "append()", "size", "joinToString(\", \")")
+    )
+
+    fun dotMembersFor(receiver: String, language: CodeLanguage): List<String> {
+        val key = receiver.lowercase(Locale.ROOT)
+        dotMembersByReceiver[key]?.let { return it }
+        return when (language) {
+            CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT -> listOf("length", "map((x) => x)", "filter((x) => Boolean(x))", "forEach((x) => {})", "trim()", "toString()")
+            CodeLanguage.KOTLIN -> listOf("let { }", "also { }", "apply { }", "map { }", "filter { }", "isNotBlank()", "trim()")
+            CodeLanguage.PYTHON -> listOf("append()", "strip()", "split()", "lower()", "items()", "get()")
+            CodeLanguage.JAVA -> listOf("length()", "trim()", "isEmpty()", "stream()", "equals()")
+            else -> emptyList()
+        }
+    }
 
     fun profileFor(language: CodeLanguage): LanguageProfile =
         profiles[language] ?: profiles.getValue(CodeLanguage.HTML)
@@ -432,38 +630,46 @@ object SmartCodeEditorController {
 
         return when (language) {
             CodeLanguage.HTML -> when {
-                lower.contains("<h1>") -> listOf("<h2></h2>", "<p></p>", "<section></section>")
-                lower.contains("<h2>") || lower.contains("<p>") -> listOf("<p></p>", "<button></button>", "<div></div>")
-                lower.contains("<ul>") || lower.contains("<li>") -> listOf("<li></li>", "</ul>")
-                lower.contains("<head>") -> listOf("<meta charset=\"utf-8\" />", "<title>App</title>", "<style></style>")
-                else -> listOf("<div></div>", "<p></p>", "<button></button>")
+                lower.contains("<h1>") -> listOf("<h2></h2>", "<p></p>", "<section></section>", "<button type=\"button\"></button>")
+                lower.contains("<h2>") || lower.contains("<p>") -> listOf("<p></p>", "<button type=\"button\"></button>", "<div class=\"\"></div>", "<a href=\"\"></a>")
+                lower.contains("<ul>") || lower.contains("<ol>") || lower.contains("<li>") -> listOf("<li></li>", "</ul>", "<ol></ol>")
+                lower.contains("<form") -> listOf("<input type=\"text\" placeholder=\"\" />", "<button type=\"submit\">Submit</button>", "</form>")
+                lower.contains("<head>") -> listOf("<meta charset=\"UTF-8\" />", "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />", "<title>App</title>", "<style></style>")
+                else -> listOf("<div class=\"\"></div>", "<p></p>", "<button type=\"button\"></button>", "<section></section>")
             }
-            CodeLanguage.CSS -> listOf("display: flex;", "padding: 16px;", "border-radius: 12px;")
+            CodeLanguage.CSS -> listOf("display: flex;", "justify-content: center;", "align-items: center;", "padding: 16px;", "border-radius: 12px;")
             CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT -> when {
-                lower.startsWith("const ") || lower.startsWith("let ") -> listOf("console.log();", "return ;", "if () {}")
-                lower.startsWith("function ") || lower.startsWith("async ") -> listOf("try { } catch (e) { }", "return ;")
-                else -> listOf("const result = ", "console.log();")
+                lower.startsWith("const ") || lower.startsWith("let ") -> listOf("console.log();", "return ;", "if () {}", "items.map((x) => x)")
+                lower.startsWith("function ") || lower.startsWith("async ") -> listOf("try { } catch (err) { }", "const res = await fetch(\"\");", "return ;")
+                else -> listOf("const result = ", "console.log();", "document.querySelector(\"\")")
             }
             CodeLanguage.PYTHON -> when {
-                lower.startsWith("def ") -> listOf("return ", "print()", "if :")
-                lower.startsWith("for ") -> listOf("print()", "continue", "break")
-                else -> listOf("def solve():", "print()")
+                lower.startsWith("def ") -> listOf("return ", "print()", "if :", "for item in items:")
+                lower.startsWith("for ") || lower.startsWith("while ") -> listOf("print()", "continue", "break")
+                lower.startsWith("class ") -> listOf("def __init__(self):", "def run(self):")
+                else -> listOf("def solve():", "print()", "if __name__ == \"__main__\":")
             }
             CodeLanguage.KOTLIN -> when {
-                lower.startsWith("fun ") -> listOf("val result = ", "println()", "return ")
-                else -> listOf("val state = ", "fun helper() {}", "println()")
+                lower.startsWith("fun ") -> listOf("val result = ", "println()", "when (value) {}", "return ")
+                lower.startsWith("data class") || lower.startsWith("class ") -> listOf("fun process() {}", "companion object {}")
+                else -> listOf("val state = ", "fun helper() {}", "println()", "buildString {}")
             }
+            CodeLanguage.JAVA -> listOf("System.out.println();", "private final ", "if () {}", "return ;")
+            CodeLanguage.C -> listOf("printf(\"\\n\");", "for (int i = 0; i < n; i++) {}", "return 0;")
+            CodeLanguage.CPP -> listOf("std::cout <<  << std::endl;", "std::vector<int> items;", "return 0;")
             CodeLanguage.SQL -> when {
-                lower.startsWith("create table") -> listOf("INSERT INTO table VALUES ();", "SELECT * FROM table;")
-                lower.startsWith("select ") -> listOf("FROM table_name", "WHERE condition", "ORDER BY col DESC;")
-                else -> listOf("SELECT * FROM ", "WHERE ", "ORDER BY ")
+                lower.startsWith("create table") -> listOf("INSERT INTO table_name VALUES ();", "SELECT * FROM table_name;")
+                lower.startsWith("select ") -> listOf("FROM table_name", "WHERE ", "ORDER BY id DESC;", "LIMIT 20;")
+                else -> listOf("SELECT * FROM ", "WHERE ", "ORDER BY ", "INSERT INTO ")
             }
-            else -> LanguageIntelligenceRegistry.profileFor(language).completions.take(3)
+            CodeLanguage.PHP -> listOf("echo json_encode([]);", "function handle(): void {}", "foreach (\$items as \$item) {}")
+            CodeLanguage.BASH -> listOf("echo \"\"", "if [ -f \"\$file\" ]; then", "set -euo pipefail")
+            else -> LanguageIntelligenceRegistry.profileFor(language).completions.take(4)
         }
     }
 
     /**
-     * Context-aware prefix autocomplete suggestions (plus SQL schema columns if SQL file).
+     * Context-aware prefix & dot-member autocomplete suggestions ranked with prefix matches first.
      */
     fun getAutocompleteSuggestions(
         text: String,
@@ -472,19 +678,81 @@ object SmartCodeEditorController {
     ): List<String> {
         val safeCursor = cursorPos.coerceIn(0, text.length)
         val before = text.substring(0, safeCursor)
-        val token = before.takeLastWhile { it.isLetterOrDigit() || it in setOf('_', '-', '<', '@', '.') }
+        val token = before.takeLastWhile { it.isLetterOrDigit() || it in setOf('_', '-', '<', '@', '.', '#') }
         val profile = LanguageIntelligenceRegistry.profileFor(language)
+
+        // Dot-member suggestions when typing e.g. `console.l` or `document.`
+        val dotIdx = token.lastIndexOf('.')
+        if (dotIdx > 0) {
+            val receiver = token.substring(0, dotIdx)
+            val memberPrefix = token.substring(dotIdx + 1)
+            val members = LanguageIntelligenceRegistry.dotMembersFor(receiver, language)
+            val matchedMembers = if (memberPrefix.isBlank()) {
+                members.map { "$receiver.$it" }
+            } else {
+                members.filter { it.startsWith(memberPrefix, ignoreCase = true) || it.contains(memberPrefix, ignoreCase = true) }
+                    .sortedByDescending { it.startsWith(memberPrefix, ignoreCase = true) }
+                    .map { "$receiver.$it" }
+            }
+            if (matchedMembers.isNotEmpty()) return matchedMembers.take(10)
+        }
+
         val dynamicSymbols = mutableListOf<String>()
         if (language == CodeLanguage.SQL) {
             Regex("\\bCREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z_][A-Za-z0-9_]*)", RegexOption.IGNORE_CASE)
                 .findAll(text).forEach { dynamicSymbols.add(it.groupValues[1]) }
+            Regex("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s+(?:INTEGER|TEXT|REAL|BLOB)\\b", RegexOption.IGNORE_CASE)
+                .findAll(text).forEach { dynamicSymbols.add(it.groupValues[1]) }
         } else {
-            Regex("\\b(?:fun|def|function|class|interface|const|val|let)\\s+([A-Za-z_][A-Za-z0-9_]*)")
+            Regex("\\b(?:fun|def|function|class|interface|struct|type|const|val|let|var)\\s+([A-Za-z_][A-Za-z0-9_]*)")
                 .findAll(text).forEach { dynamicSymbols.add(it.groupValues[1]) }
         }
         val pool = (dynamicSymbols + profile.completions + profile.keywords + profile.typesOrBuiltins).distinct()
-        if (token.isBlank()) return profile.completions.take(6)
-        return pool.filter { it.contains(token, ignoreCase = true) && !it.equals(token, ignoreCase = false) }.take(8)
+        if (token.isBlank()) return profile.completions.take(10)
+
+        val cleanedToken = token.trimStart('.')
+        val prefixMatches = pool.filter {
+            it.startsWith(cleanedToken, ignoreCase = true) && !it.equals(cleanedToken, ignoreCase = false)
+        }
+        val containsMatches = pool.filter {
+            !it.startsWith(cleanedToken, ignoreCase = true) &&
+                it.contains(cleanedToken, ignoreCase = true) &&
+                !it.equals(cleanedToken, ignoreCase = false)
+        }
+        return (prefixMatches + containsMatches).distinct().take(12)
+    }
+
+    /**
+     * Replaces the active partial identifier/prefix right before the cursor with the chosen completion,
+     * placing the cursor inside empty pairs like `()`, `""`, `{}`, or `><` when helpful.
+     */
+    fun applyAutocompleteSuggestion(
+        current: TextFieldValue,
+        completion: String
+    ): TextFieldValue {
+        val text = current.text
+        val selStart = current.selection.min.coerceIn(0, text.length)
+        val selEnd = current.selection.max.coerceIn(0, text.length)
+        val replaceStart = if (selStart == selEnd) {
+            val before = text.substring(0, selStart)
+            val activeToken = before.takeLastWhile { it.isLetterOrDigit() || it in setOf('_', '-', '<', '@', '.', '#') }
+            (selStart - activeToken.length).coerceAtLeast(0)
+        } else {
+            selStart
+        }
+        val updated = StringBuilder(text).replace(replaceStart, selEnd, completion).toString()
+        val smartOffset = when {
+            completion.contains("\"\"") -> completion.indexOf("\"\"") + 1
+            completion.contains("()") -> completion.indexOf("()") + 1
+            completion.contains("><") -> completion.indexOf("><") + 1
+            completion.contains("{\n    \n}") -> completion.indexOf("{\n    \n}") + 6
+            completion.contains("{ }") -> completion.indexOf("{ }") + 2
+            else -> completion.length
+        }
+        return TextFieldValue(
+            text = updated,
+            selection = TextRange((replaceStart + smartOffset).coerceIn(0, updated.length))
+        )
     }
 }
 

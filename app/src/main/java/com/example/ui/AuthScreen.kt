@@ -92,8 +92,7 @@ import com.example.ui.theme.TextSecondary
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
     lastCrashReport: String? = null,
-    onDismissCrashReport: () -> Unit = {},
-    onContinueOffline: () -> Unit = {}
+    onDismissCrashReport: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -407,23 +406,6 @@ fun AuthScreen(
                                 maxLines = 1
                             )
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = onContinueOffline,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("continue_offline_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, StarkGold.copy(alpha = 0.65f))
-                    ) {
-                        Text(
-                            text = "Continue in Offline Mode",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = StarkGold,
-                            maxLines = 1
-                        )
                     }
                 }
             }

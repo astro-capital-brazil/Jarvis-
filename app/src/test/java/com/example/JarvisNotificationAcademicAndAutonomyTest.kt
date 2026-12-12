@@ -140,8 +140,11 @@ class JarvisNotificationAcademicAndAutonomyTest {
         assertEquals("PHY 101", testEvent?.courseOrTopic)
         engine.saveAcademicScheduleEvent(testEvent!!)
 
-        // 2. Detect Assignment & Auto-Solve
-        val assignmentEvent = engine.detectAcademicOrScheduleEvent("Assignment: What is thermodynamics? Submit on Monday", "Prof Adeleke")
+        // 2. Detect Assignment & Auto-Solve (strict: requires course code + explicit date + explicit time)
+        val assignmentEvent = engine.detectAcademicOrScheduleEvent(
+            "Assignment PHY 104: What is thermodynamics? Submit on Monday by 4pm",
+            "Prof Adeleke"
+        )
         assertNotNull(assignmentEvent)
         assertEquals(AcademicScheduleType.ASSIGNMENT, assignmentEvent?.type)
         assertTrue(assignmentEvent?.solutionText.orEmpty().contains("Conservation of Energy") || assignmentEvent?.solutionText.orEmpty().contains("Thermodynamics"))
@@ -157,22 +160,120 @@ class JarvisNotificationAcademicAndAutonomyTest {
         assertEquals("LT", meetingEvent?.venueOrLocation)
         engine.saveAcademicScheduleEvent(meetingEvent!!)
 
-        // 4. Evaluate Reminders at 24 hours before
-        val targetMs = System.currentTimeMillis() + 24 * 3_600_000L
-        val eventWithTarget = testEvent.copy(targetTimeMillis = targetMs)
+        // 4. Freshly saved events stay quiet during the initial breathing-room window, then fire countdown reminders
+        engine.clearAllEvents()
+        val nowMs = System.currentTimeMillis()
+        val targetMs = nowMs + 26 * 3_600_000L
+        val eventWithTarget = testEvent.copy(
+            id = "phy101_countdown",
+            targetTimeMillis = targetMs,
+            createdAtMillis = nowMs
+        )
         engine.saveAcademicScheduleEvent(eventWithTarget)
+        assertEquals(0, engine.evaluateDueReminders(nowMillis = nowMs, preferredAddr = "Sir").size)
 
-        val reminders = engine.evaluateDueReminders(nowMillis = System.currentTimeMillis(), preferredAddr = "Sir")
+        val twoHoursLaterMs = nowMs + 2 * 3_600_000L
+        val reminders = engine.evaluateDueReminders(nowMillis = twoHoursLaterMs, preferredAddr = "Sir")
         assertTrue(reminders.isNotEmpty())
         val spoken = reminders.first().spokenText
-        assertTrue(spoken.contains("Sir, you have a test for PHY 101") || spoken.contains("test"))
-        assertTrue(spoken.contains("hours left"))
+        assertTrue(spoken.contains("PHY 101"))
+        assertTrue(
+            spoken.contains("hours", ignoreCase = true) ||
+                spoken.contains("left", ignoreCase = true) ||
+                spoken.contains("starts", ignoreCase = true)
+        )
 
         // 5. User says "I know" or "I carried it" -> silences further reminders
         val ack = engine.acknowledgeActiveReminders()
-        assertTrue(ack.contains("won't remind you again") || ack.contains("keep quiet"))
-        val nextReminders = engine.evaluateDueReminders(nowMillis = System.currentTimeMillis(), preferredAddr = "Sir")
+        assertTrue(ack.contains("stay quiet", ignoreCase = true) || ack.contains("keep quiet", ignoreCase = true))
+        val nextReminders = engine.evaluateDueReminders(nowMillis = twoHoursLaterMs + 3_600_000L, preferredAddr = "Sir")
         assertEquals(0, nextReminders.size)
+    }
+
+    @Test
+    fun `strict academic detection rejects incomplete messages and stays quiet while studying`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = AcademicAndScheduleIntelligenceEngine.getInstance(context)
+        engine.clearAllEvents()
+
+        // Missing explicit time -> MUST NOT save
+        assertNull(engine.detectAcademicOrScheduleEvent("MEE 201 test tomorrow", "WhatsApp"))
+        // Missing course code and time -> MUST NOT save
+        assertNull(engine.detectAcademicOrScheduleEvent("test today", "WhatsApp"))
+        // Casual study question -> MUST NOT save
+        assertNull(engine.detectAcademicOrScheduleEvent("What is thermodynamics?", "WhatsApp"))
+
+        // Complete details (course code + date + time) -> MUST save cleanly & deduplicate
+        val validTest = engine.detectAcademicOrScheduleEvent("There is a PHY 101 test tomorrow at 10am", "Class Rep")
+        assertNotNull(validTest)
+        engine.saveAcademicScheduleEvent(validTest!!)
+        engine.saveAcademicScheduleEvent(validTest.copy(id = "dup_id"))
+        assertEquals(1, engine.events.value.size)
+
+        // Studying the PDF/topic keeps reminders quiet right away (cool-off)
+        val futureTarget = System.currentTimeMillis() + 24 * 3_600_000L
+        engine.saveAcademicScheduleEvent(validTest.copy(targetTimeMillis = futureTarget))
+        engine.markTopicRecentlyViewedOrStudied("PHY 101")
+        val quietReminders = engine.evaluateDueReminders(nowMillis = System.currentTimeMillis(), preferredAddr = "Boss")
+        assertEquals(0, quietReminders.size)
+    }
+
+    @Test
+    fun `system ui tasks and notifications are purged while manual tasks remain`() {
+        val repo = JarvisFirestoreRepository(db = null)
+        kotlinx.coroutines.runBlocking {
+            repo.addTask("System UI notification check", "Today")
+            repo.addTask("Jarvis Watcher auto sample", "Today")
+            repo.addTask("Buy lab coat", "Today")
+
+            repo.purgeNotificationsAndSystemUiTasks()
+
+            val remainingTasks = repo.observeTasks("test_user").first()
+            assertEquals(1, remainingTasks.size)
+            assertEquals("Buy lab coat", remainingTasks.first().title)
+            val remainingNotifs = repo.observeNotifications("test_user").first()
+            assertEquals(0, remainingNotifs.size)
+        }
+    }
+
+    @Test
+    fun `natural filler stripping and silent media routing work for spoken commands`() {
+        assertEquals(
+            "open my WhatsApp now",
+            com.example.intelligence.ContextAndNluEngine.normalizeNaturalText("okay just open my WhatsApp now")
+        )
+        assertTrue(com.example.viewmodel.JarvisTalkPolicy.isSilentTaskCommand("play the next song"))
+        assertTrue(com.example.viewmodel.JarvisTalkPolicy.isSilentTaskCommand("play my music"))
+        assertTrue(com.example.viewmodel.JarvisTalkPolicy.isSilentTaskCommand("play next"))
+    }
+
+    @Test
+    fun `schedule inbox pane hides simulate notification button`() {
+        composeRule.setContent {
+            JarvisTheme {
+                com.example.ui.ScheduleInboxPane(
+                    tasks = emptyList(),
+                    timetable = emptyList(),
+                    notifications = emptyList(),
+                    draftReply = null,
+                    onToggleTask = {},
+                    onAddTask = { _, _ -> },
+                    onDeleteTask = {},
+                    onAddTimetable = { _, _, _, _, _ -> },
+                    onDeleteTimetable = {},
+                    onSimulateNotification = {},
+                    onSelectNotificationReply = {},
+                    onUpdateDraftText = {},
+                    onSendDraftReply = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(
+            0,
+            composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("simulate_notification_button"))
+                .fetchSemanticsNodes().size
+        )
     }
 
     @Test

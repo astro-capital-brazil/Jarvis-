@@ -263,31 +263,24 @@ fun JarvisHomeScreen(
                         }
                     }
 
-                    Surface(
+                    Jarvis3DButton(
                         onClick = onVoiceButtonClick,
-                        shape = RoundedCornerShape(16.dp),
                         color = if (isListening) StarkGold else ArcCyan,
-                        contentColor = ObsidianBlack,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
                             .testTag("hey_jarvis_mic_button")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                                contentDescription = if (isListening) "Stop listening" else "Start voice command"
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isListening) "Listening... Tap to Stop" else "Hey Jarvis",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
+                        Icon(
+                            imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                            contentDescription = if (isListening) "Stop listening" else "Start voice command",
+                            tint = ObsidianBlack
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isListening) "Listening... Tap to Stop" else "Hey Jarvis",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ObsidianBlack
+                        )
                     }
                 }
             }

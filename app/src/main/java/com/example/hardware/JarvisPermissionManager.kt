@@ -21,6 +21,9 @@ data class PermissionAuditEntry(
 
 class JarvisPermissionManager(private val context: Context) {
 
+    val appContext: Context
+        get() = context.applicationContext ?: context
+
     private val prefs = context.getSharedPreferences("jarvis_permissions_once", Context.MODE_PRIVATE)
 
     companion object {
@@ -127,6 +130,31 @@ class JarvisPermissionManager(private val context: Context) {
     fun isWriteSystemSettingsGranted(): Boolean =
         runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
 
+    fun isWriteContactsGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED
+
+    fun isDndAccessGranted(): Boolean {
+        return runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            nm?.isNotificationPolicyAccessGranted == true
+        }.getOrDefault(false)
+    }
+
+    fun isUsageStatsGranted(): Boolean {
+        return runCatching {
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? android.app.AppOpsManager
+                ?: return false
+            val uid = android.os.Process.myUid()
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, uid, context.packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, uid, context.packageName)
+            }
+            mode == android.app.AppOpsManager.MODE_ALLOWED
+        }.getOrDefault(false)
+    }
+
     fun isWifiScanPermitted(): Boolean {
         val hasWifiState = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_WIFI_STATE) == PackageManager.PERMISSION_GRANTED
         val hasLocation = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -199,7 +227,10 @@ class JarvisPermissionManager(private val context: Context) {
             Triple("write_settings", "Modify System Settings", isWriteSystemSettingsGranted()) to "System-wide screen brightness adjustment",
             Triple("notification_listener", "Notification Access", isNotificationListenerEnabled()) to "Smart WhatsApp/Gmail/SMS priority announcements",
             Triple("accessibility", "Accessibility Control", isAccessibilityServiceEnabled()) to "Assisted cross-app navigation & screen reading",
-            Triple("device_admin", "Device Administrator", isDeviceAdminGranted()) to "Instant lock screen, camera privacy lock & failed unlock security alerts"
+            Triple("device_admin", "Device Administrator", isDeviceAdminGranted()) to "Instant lock screen, camera privacy lock & failed unlock security alerts",
+            Triple("usage_access", "Usage Access", isUsageStatsGranted()) to "App usage / screen-time summaries & foreground app fallback",
+            Triple("dnd_access", "Do Not Disturb Policy Access", isDndAccessGranted()) to "Automatic study/focus Do Not Disturb switching",
+            Triple("write_contacts", "Write Contacts", isWriteContactsGranted()) to "Saving new spoken contacts directly to Android Contacts"
         )
 
         val editor = prefs.edit()
@@ -252,6 +283,9 @@ class JarvisPermissionManager(private val context: Context) {
         }
         if (!isContactsGranted()) {
             list.add(Manifest.permission.READ_CONTACTS)
+        }
+        if (!isWriteContactsGranted()) {
+            list.add(Manifest.permission.WRITE_CONTACTS)
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             list.add(Manifest.permission.CALL_PHONE)
@@ -312,6 +346,17 @@ class JarvisPermissionManager(private val context: Context) {
             "notification_listener" -> android.content.Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             "accessibility" -> android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             "device_admin" -> buildDeviceAdminActivationIntent()
+            "usage_access" -> android.content.Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            "dnd_access" -> android.content.Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            "autostart" -> {
+                val oemIntent = getOemAutostartIntents().firstOrNull {
+                    it.resolveActivity(context.packageManager) != null
+                }
+                oemIntent ?: android.content.Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", context.packageName, null)
+                )
+            }
             else -> android.content.Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 android.net.Uri.fromParts("package", context.packageName, null)
@@ -320,6 +365,61 @@ class JarvisPermissionManager(private val context: Context) {
             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }.onFailure { openAppPermissionSettings(context) }
+    }
+
+    fun getOemAutostartIntents(): List<android.content.Intent> {
+        val candidates = listOf(
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
+            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+            ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"),
+            ComponentName("com.transsion.phonemaster", "com.cyin.himgr.applicationmanager.view.AutoStartActivity"),
+            ComponentName("com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity")
+        )
+        return candidates.map { cn ->
+            android.content.Intent().apply {
+                component = cn
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    }
+
+    fun getOemBackgroundGuidance(): String {
+        val brand = Build.MANUFACTURER.orEmpty().lowercase()
+        return when {
+            brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") ->
+                "MIUI/HyperOS: Enable Autostart and set Battery Saver to 'No restrictions' for JARVIS."
+            brand.contains("samsung") ->
+                "Samsung One UI: Set JARVIS Battery usage to 'Unrestricted' and exclude from Sleeping apps."
+            brand.contains("oppo") || brand.contains("realme") || brand.contains("oneplus") ->
+                "ColorOS/OxygenOS: Enable 'Allow background activity' and 'Auto-launch' in App Management."
+            brand.contains("vivo") || brand.contains("iqoo") ->
+                "Funtouch/OriginOS: Allow 'Background power consumption' and 'Autostart' in iManager."
+            brand.contains("tecno") || brand.contains("infinix") || brand.contains("itel") ->
+                "HiOS/XOS: Enable JARVIS under Phone Master -> Auto-start management & Battery optimization exclusion."
+            brand.contains("huawei") || brand.contains("honor") ->
+                "EMUI/MagicOS: Set App Launch to Manage Manually (Auto-launch + Secondary + Run in background)."
+            else ->
+                "Keep Battery Optimization set to 'Unrestricted' so JARVIS maintains background readiness."
+        }
+    }
+
+    fun buildAndroidVersionCapabilityAudit(): String {
+        return buildString {
+            append("Android API ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE ?: "Unknown"}) • ${Build.MANUFACTURER} ${Build.MODEL}\n")
+            append("• Usage Access: ${if (isUsageStatsGranted()) "GRANTED" else "NOT GRANTED"}\n")
+            append("• DND Policy Access: ${if (isDndAccessGranted()) "GRANTED" else "NOT GRANTED"}\n")
+            append("• Battery Unrestricted: ${if (isBatteryOptimizationIgnored()) "GRANTED" else "RESTRICTED"}\n")
+            append("• Notification Listener: ${if (isNotificationListenerEnabled()) "ENABLED" else "OFF"}\n")
+            append("• Accessibility Service: ${if (isAccessibilityServiceEnabled()) "ENABLED" else "OFF"}\n")
+            append("• Device Admin: ${if (isDeviceAdminGranted()) "ACTIVE" else "INACTIVE"}\n")
+            append("• Background Launch Rule: ${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) "Android 14+ strict BAL limits apply (notifications/user tap handoff used when restricted)." else "Standard background restrictions apply."}\n")
+            append("• OEM Tip: ${getOemBackgroundGuidance()}")
+        }
     }
 
     /**

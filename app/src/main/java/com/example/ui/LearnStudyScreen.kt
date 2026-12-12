@@ -596,7 +596,7 @@ fun LearnStudyScreen(
                         },
                         placeholder = {
                             Text(
-                                text = if (activePersona == StudyPersona.JARVIS_2_1 && session?.awaitingUnderstandConfirm == true) {
+                                text = if ((activePersona == StudyPersona.JARVIS_2_1 || activePersona == StudyPersona.JARVIS_3_0) && session?.awaitingUnderstandConfirm == true) {
                                     "Say 'Yes' to advance, or ask..."
                                 } else "Ask anything...",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -1063,7 +1063,11 @@ fun LearnStudyScreen(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = if (activePersona == StudyPersona.JARVIS_1_0) "1.0" else "2.0",
+                                        text = when (activePersona) {
+                                            StudyPersona.JARVIS_1_0 -> "1.0"
+                                            StudyPersona.JARVIS_2_1 -> "2.0"
+                                            StudyPersona.JARVIS_3_0 -> "3.0"
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = ChatGptSendBlue
@@ -1136,6 +1140,33 @@ fun LearnStudyScreen(
                                             Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ChatGptSendBlue, modifier = Modifier.size(18.dp))
                                         }
                                     }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (activePersona == StudyPersona.JARVIS_3_0) ChatGptSendBlue.copy(alpha = 0.22f) else ChatGptPopupSurface)
+                                            .border(
+                                                1.dp,
+                                                if (activePersona == StudyPersona.JARVIS_3_0) ChatGptSendBlue else HudSurfaceBorder,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable {
+                                                onSwitchPersona(StudyPersona.JARVIS_3_0)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("learn_study_v3_btn"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text("3.0 (Interactive Master)", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                            Text("Bite-sized micro-steps & 5W1H tutor", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        if (activePersona == StudyPersona.JARVIS_3_0) {
+                                            Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ChatGptSendBlue, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1202,7 +1233,7 @@ fun LearnStudyScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = "${item.messages.size} messages • ${if (item.persona == StudyPersona.JARVIS_1_0) "1.0" else "2.0"}",
+                                            text = "${item.messages.size} messages • ${when (item.persona) { StudyPersona.JARVIS_1_0 -> "1.0"; StudyPersona.JARVIS_2_1 -> "2.0"; StudyPersona.JARVIS_3_0 -> "3.0" }}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary
                                         )

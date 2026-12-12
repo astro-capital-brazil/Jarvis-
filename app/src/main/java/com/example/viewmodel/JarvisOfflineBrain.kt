@@ -301,7 +301,7 @@ object JarvisOfflineBrain {
 
     internal fun isImperativeDeviceCommand(lower: String): Boolean {
         return Regex(
-            "^(?:please\\s+|abeg\\s+|jarvis[,\\s]*)?(?:turn\\s+on|turn\\s+off|switch\\s+on|switch\\s+off|" +
+            "^(?:please\\s+|abeg\\s+|jarvis[,\\s]*)?(?:turn\\s+on|turn\\s+off|switch\\s+on|switch\\s+off|on\\s+|off\\s+|" +
                 "enable|disable|set\\s+(?:volume|brightness|alarm|timer|screen\\s+timeout)|" +
                 "increase|reduce|mute|unmute|open|launch|call|dial|answer|pick|reject|end|play|pause|resume|next|previous|" +
                 "lock\\s+screen|take\\s+a\\s+screenshot|screenshot\\b|connect\\s+bluetooth|connect\\s+to|sync\\s+|remind\\s+me|" +
@@ -324,14 +324,23 @@ object JarvisOfflineBrain {
             lower.contains("morning") -> "Good morning"
             lower.contains("afternoon") -> "Good afternoon"
             lower.contains("evening") -> "Good evening"
-            lower.contains("how far") || lower.contains("waxup") -> "How far"
+            lower.contains("how far") || lower.contains("waxup") || lower.contains("wassup") -> "How far"
             else -> "Hey"
         }
-        return if (isCasualMix) {
-            "$timeGreeting $userName! Offline Mode dey active ($batteryPercent% battery, $pdfCount PDFs ready). You wan study, solve question, run phone task, or make we gist?"
+        val pool = if (lower.contains("waxup") || lower.contains("how far") || isCasualMix) {
+            listOf(
+                "How far $userName! Everything locked in and running smooth. What's on your mind today? ⚡",
+                "Hey $userName! Right here and ready. What are we getting into? 🚀",
+                "Oya $userName, talk to me! How's your day moving? 😄"
+            )
         } else {
-            "$timeGreeting $userName! Offline Mode is active ($batteryPercent% battery, $pdfCount PDFs loaded). Want to ask a question, review a PDF, handle a task, or just gist?"
+            listOf(
+                "Hey $userName! All systems active and locked in. What are we tackling today? ⚡",
+                "Good to have you here, $userName. What's on your mind? 🚀",
+                "Hey there, $userName! Standing by and ready for whatever's next. What's up? 😄"
+            )
         }
+        return pool[kotlin.math.abs(raw.hashCode()) % pool.size]
     }
 
     private fun buildGistReply(

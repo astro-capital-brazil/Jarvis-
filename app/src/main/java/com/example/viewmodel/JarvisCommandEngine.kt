@@ -12,18 +12,34 @@ import java.util.Locale
  * In-process command bus connecting JarvisBackgroundService & JarvisFloatingService
  * directly to JarvisViewModel when the app process is alive.
  */
+sealed class SilentSyncAction {
+    data class VoiceGenderChanged(val gender: com.example.model.VoiceGender) : SilentSyncAction()
+    data class AddTaskSilently(val title: String, val dueLabel: String) : SilentSyncAction()
+    data class CompleteTaskSilently(val titleQuery: String) : SilentSyncAction()
+}
+
 object JarvisCommandBus {
     private val _incomingCommands = MutableSharedFlow<String>(extraBufferCapacity = 32)
     val incomingCommands = _incomingCommands.asSharedFlow()
 
+    private val _silentSyncActions = MutableSharedFlow<SilentSyncAction>(extraBufferCapacity = 32)
+    val silentSyncActions = _silentSyncActions.asSharedFlow()
+
     @Volatile
     var isUiActive: Boolean = false
+
+    @Volatile
+    var isAppForeground: Boolean = false
 
     fun dispatchCommand(command: String) {
         val clean = command.trim()
         if (clean.isNotEmpty()) {
             _incomingCommands.tryEmit(clean)
         }
+    }
+
+    fun emitSilentSync(action: SilentSyncAction) {
+        _silentSyncActions.tryEmit(action)
     }
 }
 
@@ -43,9 +59,12 @@ object JarvisTalkPolicy {
     fun isSilentTaskCommand(lower: String): Boolean {
         val exactOrPrefix = listOf(
             "next song", "next track", "next video", "next picture", "next photo", "next slide",
+            "play next", "play the next", "skip song", "skip track", "skip this song",
             "previous song", "previous track", "previous video", "previous picture", "return previous",
+            "play previous", "play the previous",
             "pause music", "pause song", "pause video", "pause",
-            "play music", "play video", "resume music", "resume video",
+            "play music", "play my music", "play song", "play the song", "play current song", "play this song",
+            "play video", "resume music", "resume playback", "resume video",
             "volume up", "volume down", "increase volume", "reduce volume"
         )
         return exactOrPrefix.any { lower == it || lower.startsWith("$it ") }
@@ -444,6 +463,25 @@ object JarvisMultiTaskParser {
     }
 }
 
+enum class JarvisActionKind {
+    APP_LAUNCH,
+    FLASHLIGHT,
+    BRIGHTNESS,
+    VOLUME,
+    CONNECTIVITY,
+    MEDIA_PLAYBACK,
+    NOTIFICATION_ACTION,
+    PHONE_CALL,
+    MESSAGING,
+    SYSTEM_NAV,
+    DEVICE_SETTING,
+    SYSTEM_MODE,
+    TASK_MANAGEMENT,
+    SCREEN_SHARE,
+    DIAGNOSTICS,
+    GENERIC_ACTION
+}
+
 /**
  * Emotional Human Interjection + Ghee Zero-Anger Provocation Engine.
  */
@@ -523,6 +561,272 @@ object JarvisPersonalityEngine {
                 lower.contains("calculate") || lower.contains("explain") || lower.contains("advise") ->
                 "Let me take a look — "
             else -> ""
+        }
+    }
+
+    /**
+     * Unified natural response formatter transforming execution results into sharp, witty,
+     * human feedback using Jarvis's authentic voice — eliminating robotic customer-service templates.
+     */
+    fun formatActionOutcome(
+        kind: JarvisActionKind,
+        target: String = "",
+        success: Boolean = true,
+        detail: String? = null,
+        preferredAddress: String = "Sir",
+        turnCount: Int = 0
+    ): String {
+        val addr = preferredAddress.trim().ifBlank { "Sir" }
+        val seed = kotlin.math.abs((target.hashCode() xor kind.hashCode()) + turnCount)
+
+        if (!success) {
+            val failureDetail = detail?.takeIf { it.isNotBlank() }
+            return when (kind) {
+                JarvisActionKind.APP_LAUNCH -> failureDetail ?: "I looked for $target, but it doesn't appear to be installed on this device."
+                JarvisActionKind.FLASHLIGHT -> failureDetail ?: "Torch hardware is unavailable right now — camera may be active or battery is too low."
+                JarvisActionKind.BRIGHTNESS -> failureDetail ?: "System settings permission is required to adjust screen brightness. Check Settings > Permissions."
+                JarvisActionKind.VOLUME -> failureDetail ?: "Could not adjust audio volume on this stream."
+                JarvisActionKind.CONNECTIVITY -> failureDetail ?: "Android blocked direct toggle for $target. Opening network settings instead."
+                JarvisActionKind.MEDIA_PLAYBACK -> failureDetail ?: "No active media playback detected."
+                JarvisActionKind.NOTIFICATION_ACTION -> failureDetail ?: "No active notification found to handle."
+                JarvisActionKind.PHONE_CALL -> failureDetail ?: "Couldn't place the call to $target — please verify Contacts permissions or the phone number."
+                JarvisActionKind.MESSAGING -> failureDetail ?: "Could not prepare the message for $target."
+                JarvisActionKind.SYSTEM_NAV -> failureDetail ?: "Accessibility Deep Control required to perform screen navigation. Check Settings."
+                JarvisActionKind.DEVICE_SETTING -> failureDetail ?: "Unable to update device setting. Please verify permissions."
+                JarvisActionKind.SYSTEM_MODE -> failureDetail ?: "System mode update could not be applied."
+                JarvisActionKind.TASK_MANAGEMENT -> failureDetail ?: "Could not update task."
+                JarvisActionKind.SCREEN_SHARE -> failureDetail ?: "Screen share operation failed."
+                JarvisActionKind.DIAGNOSTICS -> failureDetail ?: "Diagnostic check could not complete."
+                JarvisActionKind.GENERIC_ACTION -> failureDetail ?: "Could not complete $target."
+            }
+        }
+
+        fun pick(vararg options: String): String = options[seed % options.size]
+
+        return when (kind) {
+            JarvisActionKind.APP_LAUNCH -> {
+                val lowerTarget = target.lowercase()
+                when {
+                    lowerTarget.contains("whatsapp") -> pick(
+                        "WhatsApp's up and ready.",
+                        "Pulling up WhatsApp for you, $addr.",
+                        "Launching WhatsApp now."
+                    )
+                    lowerTarget.contains("gallery") || lowerTarget.contains("photos") -> pick(
+                        "Opening your Gallery.",
+                        "Gallery's up — here are your photos.",
+                        "Photos opened, $addr."
+                    )
+                    lowerTarget.contains("camera") -> pick(
+                        "Camera's ready. Make it a good shot.",
+                        "Opening the camera right now.",
+                        "Camera engaged, $addr."
+                    )
+                    lowerTarget.contains("chrome") || lowerTarget.contains("browser") -> pick(
+                        "Opening Chrome for you.",
+                        "Browser launched.",
+                        "Chrome's up and ready, $addr."
+                    )
+                    lowerTarget.contains("settings") -> pick(
+                        "Opening Android Settings.",
+                        "Settings pulled up, $addr."
+                    )
+                    lowerTarget.contains("music") || lowerTarget.contains("spotify") -> pick(
+                        "Opening your music player.",
+                        "Music player launched, $addr."
+                    )
+                    lowerTarget.contains("files") || lowerTarget.contains("docs") -> pick(
+                        "Opening your file manager.",
+                        "Files app opened, $addr."
+                    )
+                    else -> pick(
+                        "Opening $target right away.",
+                        "$target is up and running.",
+                        "Launching $target for you, $addr.",
+                        "Pulling up $target now."
+                    )
+                }
+            }
+
+            JarvisActionKind.FLASHLIGHT -> {
+                val isOn = detail?.equals("on", ignoreCase = true) == true || target.equals("on", ignoreCase = true)
+                if (isOn) {
+                    pick(
+                        "Let there be light. Torch active.",
+                        "Torch is on. Visibility restored.",
+                        "Flashlight engaged, $addr.",
+                        "Lights are on."
+                    )
+                } else {
+                    pick(
+                        "Lights out. Torch switched off.",
+                        "Back to the shadows. Torch is off.",
+                        "Flashlight turned off, $addr.",
+                        "Torch powered down and switched off."
+                    )
+                }
+            }
+
+            JarvisActionKind.BRIGHTNESS -> {
+                val pct = detail ?: target
+                val num = pct.replace("%", "").trim().toIntOrNull() ?: 50
+                when {
+                    num >= 80 -> pick(
+                        "Cranked brightness to $pct — crystal clear.",
+                        "Display pushed to $pct, $addr.",
+                        "Brightness set to $pct. Full clarity."
+                    )
+                    num <= 25 -> pick(
+                        "Dimmed display down to $pct — much easier on the eyes.",
+                        "Brightness lowered to $pct, $addr.",
+                        "Display dialed down to $pct."
+                    )
+                    else -> pick(
+                        "Brightness set to $pct.",
+                        "Display brightness adjusted to $pct, $addr.",
+                        "Adjusted display brightness to $pct."
+                    )
+                }
+            }
+
+            JarvisActionKind.VOLUME -> {
+                val vol = detail ?: target
+                val num = vol.replace("%", "").trim().toIntOrNull() ?: 50
+                when {
+                    num == 0 || vol.contains("mute", ignoreCase = true) -> pick(
+                        "Muted ($vol). Silence is golden.",
+                        "Sound muted to $vol — complete quiet, $addr.",
+                        "Volume set to zero ($vol)."
+                    )
+                    num >= 85 -> pick(
+                        "Turned up to $vol. Careful with the speakers!",
+                        "Volume boosted to $vol, $addr.",
+                        "Cranked to $vol — nice and loud."
+                    )
+                    else -> pick(
+                        "Volume dialed to $vol.",
+                        "Volume adjusted to $vol, $addr.",
+                        "Volume is at $vol."
+                    )
+                }
+            }
+
+            JarvisActionKind.CONNECTIVITY -> {
+                val lowerT = target.lowercase()
+                val isOn = detail?.equals("on", ignoreCase = true) != false
+                when {
+                    lowerT.contains("wifi") || lowerT.contains("wi-fi") -> if (isOn) "Wi-Fi powered on. Scanning for networks." else "Wi-Fi turned off."
+                    lowerT.contains("data") -> if (isOn) "Mobile Data active. Connected to the network, $addr." else "Mobile Data switched off."
+                    lowerT.contains("bluetooth") -> if (isOn) "Bluetooth is online and ready to pair." else "Bluetooth turned off."
+                    lowerT.contains("hotspot") -> if (isOn) "Personal hotspot enabled." else "Hotspot disabled."
+                    lowerT.contains("airplane") -> if (isOn) "Airplane mode enabled — all radios down." else "Airplane mode disabled."
+                    else -> detail ?: "Updated connectivity for $target."
+                }
+            }
+
+            JarvisActionKind.MEDIA_PLAYBACK -> {
+                when {
+                    target.equals("next", ignoreCase = true) -> "Skipping to the next track."
+                    target.equals("previous", ignoreCase = true) -> "Returning to the previous track."
+                    target.equals("pause", ignoreCase = true) -> "Playback paused, $addr."
+                    target.equals("play", ignoreCase = true) || target.equals("resume", ignoreCase = true) -> "Resuming playback."
+                    target.equals("favourite", ignoreCase = true) -> "Added \"$detail\" to your Favorites, $addr."
+                    else -> detail ?: "Playing $target."
+                }
+            }
+
+            JarvisActionKind.NOTIFICATION_ACTION -> {
+                when {
+                    target.equals("dismiss", ignoreCase = true) -> "Cleared that notification out of the way."
+                    target.equals("open", ignoreCase = true) -> "Opening notification from $detail."
+                    target.equals("ignore", ignoreCase = true) -> "Ignored. Consider it dismissed."
+                    target.equals("reply", ignoreCase = true) -> "Sent your reply to $detail."
+                    else -> detail ?: "Notification processed."
+                }
+            }
+
+            JarvisActionKind.PHONE_CALL -> {
+                when {
+                    target.equals("answer", ignoreCase = true) -> "Call connected."
+                    target.equals("reject", ignoreCase = true) -> "Call rejected."
+                    else -> pick(
+                        "Connecting you with $target now.",
+                        "Dialing $target, $addr.",
+                        "Calling $target right away."
+                    )
+                }
+            }
+
+            JarvisActionKind.MESSAGING -> {
+                detail ?: "Message prepared for $target."
+            }
+
+            JarvisActionKind.SYSTEM_NAV -> {
+                when {
+                    target.equals("back", ignoreCase = true) -> "Stepped back."
+                    target.equals("home", ignoreCase = true) -> "Back to Home screen."
+                    target.equals("recents", ignoreCase = true) -> "Pulling up recent apps."
+                    target.startsWith("tap", ignoreCase = true) -> "Tapped on \"$detail\"."
+                    target.startsWith("type", ignoreCase = true) -> "Typed in: \"$detail\"."
+                    target.startsWith("scroll", ignoreCase = true) -> "Scrolled $detail."
+                    else -> detail ?: "Navigation command executed."
+                }
+            }
+
+            JarvisActionKind.DEVICE_SETTING -> {
+                when {
+                    target.equals("silent", ignoreCase = true) -> "Ringer switched to Silent."
+                    target.equals("vibrate", ignoreCase = true) -> "Switched to Vibrate."
+                    target.equals("normal", ignoreCase = true) -> "Ringer restored to Normal mode."
+                    target.equals("dark_mode", ignoreCase = true) -> "Dark mode ${if (detail == "on") "engaged" else "disabled"}."
+                    target.equals("dnd", ignoreCase = true) -> "Do Not Disturb ${if (detail == "on") "activated" else "disabled"}."
+                    target.equals("battery_saver", ignoreCase = true) -> "Battery Saver ${if (detail == "on") "enabled" else "turned off"}."
+                    else -> detail ?: "Setting updated."
+                }
+            }
+
+            JarvisActionKind.SYSTEM_MODE -> {
+                when {
+                    target.equals("offline_on", ignoreCase = true) ->
+                        "Offline Mode locked in, $addr. Background internet disconnected — local calculations, study notes, timetable, and quizzes are ready."
+                    target.equals("offline_off", ignoreCase = true) ->
+                        "Online Mode restored, $addr. Full cloud research, sync, and network features re-engaged."
+                    target.equals("autopilot_on", ignoreCase = true) ->
+                        "24/7 Autopilot engaged, $addr. Keeping your schedule, battery, and background awareness synchronized."
+                    target.equals("autopilot_off", ignoreCase = true) ->
+                        "Autopilot paused, $addr. Standing by for your direct instructions."
+                    target.equals("sync", ignoreCase = true) ->
+                        "Syncing your memory, chats, PDFs, and timeline with the cloud right away, $addr."
+                    else -> detail ?: "System mode updated."
+                }
+            }
+
+            JarvisActionKind.TASK_MANAGEMENT -> {
+                when {
+                    target.equals("add", ignoreCase = true) -> "Task locked in: \"$detail\"."
+                    target.equals("complete", ignoreCase = true) -> "Marked \"$detail\" as done. One less item on your radar."
+                    target.equals("delete", ignoreCase = true) -> "Removed task: \"$detail\"."
+                    else -> detail ?: "Task updated."
+                }
+            }
+
+            JarvisActionKind.SCREEN_SHARE -> {
+                when {
+                    target.equals("stop", ignoreCase = true) -> "Screen share stopped, $addr. Your screen is private now."
+                    target.equals("already_off", ignoreCase = true) -> "Screen share is already off."
+                    target.equals("pause", ignoreCase = true) -> "Live screen perception paused."
+                    target.equals("resume", ignoreCase = true) -> "Live screen perception resumed."
+                    else -> detail ?: "Screen share state updated."
+                }
+            }
+
+            JarvisActionKind.DIAGNOSTICS -> {
+                detail ?: "Diagnostic check complete. All core systems and local engines are fully operational, $addr."
+            }
+
+            JarvisActionKind.GENERIC_ACTION -> {
+                detail ?: "Executed $target cleanly, $addr."
+            }
         }
     }
 }

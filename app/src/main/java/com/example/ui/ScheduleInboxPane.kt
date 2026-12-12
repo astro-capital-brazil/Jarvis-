@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sync
@@ -562,26 +561,6 @@ private fun InboxSection(
     onUpdateDraftText: (String) -> Unit,
     onSendDraftReply: () -> Unit
 ) {
-    Button(
-        onClick = onSimulateNotification,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .testTag("simulate_notification_button"),
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = StarkGold.copy(alpha = 0.2f),
-            contentColor = StarkGold
-        )
-    ) {
-        Icon(
-            imageVector = Icons.Filled.NotificationsActive,
-            contentDescription = null,
-            modifier = Modifier.padding(end = 8.dp)
-        )
-        Text("Simulate Incoming WhatsApp Alert")
-    }
-
     if (draftReply != null) {
         Card(
             colors = CardDefaults.cardColors(containerColor = ArcCyan.copy(alpha = 0.12f)),

@@ -329,6 +329,10 @@ class LearnV2Coordinator(
     }
 
     fun selectVaultPdfForAssessment(pdf: PdfVaultItem) {
+        runCatching {
+            com.example.intelligence.AcademicAndScheduleIntelligenceEngine.getInstance(appContext)
+                .markTopicRecentlyViewedOrStudied("${pdf.title} ${pdf.subject}")
+        }
         _assessmentState.update {
             it.copy(
                 selectedPdf = pdf,
@@ -459,12 +463,21 @@ class LearnV2Coordinator(
                 rawInput = cleanInput,
                 activeForegroundApp = phoneControlManager.getActiveForegroundLabel()
             )
+            val pluginMatchesHighConfidence = intelligenceOrchestrator?.resolvedPluginManager
+                ?.selectCandidatePlugins(
+                    com.example.intelligence.PluginRequest(
+                        rawInput = cleanInput,
+                        normalizedText = analysis.normalizedText
+                    ),
+                    minScore = 84
+                )?.isNotEmpty() == true
             val shouldInterceptDirect = intelligenceOrchestrator != null && effectiveBitmap == null && (
                 analysis.selectedTools.contains(ToolCategory.DEVICE_APP_LAUNCH) ||
                     dispatchPlan.isBrainInventoryQuery ||
                     dispatchPlan.isToolsInventoryQuery ||
                     dispatchPlan.isSystemDiagnosticsQuery ||
-                    dispatchPlan.isRememberProjectRequest
+                    dispatchPlan.isRememberProjectRequest ||
+                    pluginMatchesHighConfidence
                 )
             if (shouldInterceptDirect && intelligenceOrchestrator != null) {
                 _studyOrchestratorStatus.value = dispatchPlan.statusBannerText
@@ -1290,6 +1303,10 @@ class LearnV2Coordinator(
     }
 
     private fun attachPdfToStudySession(pdf: PdfVaultItem) {
+        runCatching {
+            com.example.intelligence.AcademicAndScheduleIntelligenceEngine.getInstance(appContext)
+                .markTopicRecentlyViewedOrStudied("${pdf.title} ${pdf.subject}")
+        }
         _pendingStudyImage.value = null
         _replyingToStudyMessage.value = null
         val existing = activeStudySession.value

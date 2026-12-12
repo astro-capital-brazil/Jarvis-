@@ -354,6 +354,17 @@ class JarvisViewModel(
     val ambientAwarenessEngine = AmbientAwarenessEngine(appContext)
     val mediaEngine = com.example.intelligence.MediaIntelligenceEngine(appContext, phoneControlManager, phoneControlManager)
     val fileEngine = com.example.intelligence.DownloadAndFileEngine(appContext)
+    val appRegistry = com.example.intelligence.AndroidAppCapabilityRegistry.getInstance(appContext)
+    val googleServicesBridge = com.example.intelligence.GoogleServicesBridge(appContext, permissionManager, appRegistry)
+    val universalInteractionEngine = com.example.intelligence.UniversalAppInteractionEngine(
+        context = appContext,
+        appRegistry = appRegistry,
+        devicePort = phoneControlManager,
+        permissionManager = permissionManager,
+        securityAgent = securityAgent,
+        fileEngine = fileEngine,
+        googleServicesBridge = googleServicesBridge
+    )
     val creativeStudioEngine = com.example.intelligence.CreativeStudioEngine(appContext)
     val visionMultimodalEngine = com.example.intelligence.VisionMultimodalEngine(memoryManager)
     val researchKnowledgeEngine = com.example.intelligence.ResearchAndKnowledgeEngine(appContext)
@@ -576,8 +587,14 @@ class JarvisViewModel(
         opportunityEngine = opportunityEngine,
         learningLabEngine = learningLabEngine,
         interactionEngine = interactionEngine,
-        internalBrainManager = com.example.intelligence.JarvisInternalBrainManager.getInstance(appContext)
+        internalBrainManager = com.example.intelligence.JarvisInternalBrainManager.getInstance(appContext),
+        appRegistry = appRegistry,
+        universalInteractionEngine = universalInteractionEngine,
+        googleServicesBridge = googleServicesBridge
     )
+
+    fun persistAuthorizedSafFolder(treeUri: android.net.Uri): Boolean =
+        fileEngine.persistSafTreeUri(treeUri)
 
     private val _pendingConfirmation = MutableStateFlow<PendingActionConfirmation?>(null)
     val pendingConfirmation: StateFlow<PendingActionConfirmation?> = _pendingConfirmation.asStateFlow()
@@ -812,13 +829,32 @@ class JarvisViewModel(
             }
         }
 
-        // Collect voice / background-service commands routed through CommandBus
+        // Collect voice / background-service commands routed through CommandBus (legacy fallback only)
         viewModelScope.launch {
             JarvisCommandBus.incomingCommands.collect { commandText ->
                 if (_isStudyModeActive.value || learnCoordinator.learnRoute.value == com.example.model.LearnRoute.STUDY) {
                     learnCoordinator.sendStudyMessage(commandText)
                 } else {
                     sendUserMessage(commandText)
+                }
+            }
+        }
+
+        // Collect silent background state syncs (never creates chat bubbles)
+        viewModelScope.launch {
+            JarvisCommandBus.silentSyncActions.collect { action ->
+                when (action) {
+                    is SilentSyncAction.VoiceGenderChanged -> setVoiceGender(action.gender, announce = false)
+                    is SilentSyncAction.AddTaskSilently -> addTask(action.title, action.dueLabel)
+                    is SilentSyncAction.CompleteTaskSilently -> {
+                        val currentTasks = (tasksState.value as? UiState.Success)?.data.orEmpty()
+                        val match = currentTasks.firstOrNull {
+                            it.title.contains(action.titleQuery, ignoreCase = true)
+                        }
+                        if (match != null) {
+                            deleteTask(match.id)
+                        }
+                    }
                 }
             }
         }
@@ -950,14 +986,13 @@ class JarvisViewModel(
                         generatedDraftAnswer = event.solutionText
                     )
                 }
-                _pimmmmBanner.value = "Saved ${event.type.label}: ${event.title}"
             } else {
                 handleWatcherCapture(sender, text, detection)
             }
         }
         JarvisAccessibilityService.onScreenTextChanged = { pkg, visibleText ->
             val appLabel = pkg.substringAfterLast('.')
-            // User mandate: only extract assignments, tests, exams, and schedules from shared screen
+            // User mandate: strictly save assignments, tests, exams, and schedules only when all required details exist
             val event = academicScheduleEngine.detectAcademicOrScheduleEvent(visibleText, appLabel)
             if (event != null) {
                 academicScheduleEngine.saveAcademicScheduleEvent(event)
@@ -968,7 +1003,6 @@ class JarvisViewModel(
                         generatedDraftAnswer = event.solutionText
                     )
                 }
-                _pimmmmBanner.value = "Saved ${event.type.label}: ${event.title}"
             }
         }
 
@@ -998,9 +1032,14 @@ class JarvisViewModel(
             vaultRepository.logTimeline("Call Butler: $caller (#$count)", "Call Butler", note)
         }
 
-        // Purge system UI example tasks & missions on startup
+        // Purge system UI example tasks, legacy inbox notifications, and non-strict schedules on startup
         repository.clearAllSampleTasksAndProjects()
         missionControlEngine.clearAllExampleMissions()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.purgeNotificationsAndSystemUiTasks() }
+            runCatching { vaultRepository.purgeSpuriousCachedTimetableEntries() }
+            runCatching { academicScheduleEngine.pruneNonStrictLegacyEvents() }
+        }
 
         // Background 30s Autonomous Monitor: Night Review, PDFs, Class Watcher, Autopilot Class Silent, Low Battery & Mood Check
         viewModelScope.launch {
@@ -1042,23 +1081,9 @@ class JarvisViewModel(
     private fun handleWatcherCapture(sender: String, rawText: String, detection: WatcherDetection) {
         val profile = (profileState.value as? UiState.Success)?.data
         proactiveAcademicEngine.detectAndPrepare(rawText, sender, profile)
+        // Never auto-create Management Tasks or spam Inbox banners from passive notifications.
         val sig = "${detection.category}:${detection.title.take(40)}:${detection.extractedHour24 ?: -1}"
-        if (!capturedWatcherSignatures.add(sig)) return
-        viewModelScope.launch {
-            val dueStr = detection.twoHourReminderText ?: "Captured automatically by Jarvis Watcher"
-            repository.addTask(detection.title, dueStr)
-            vaultRepository.logTimeline(
-                topic = "Watcher: ${detection.category}",
-                category = "Watcher",
-                summary = "${detection.title} • ${detection.twoHourReminderText ?: ""}"
-            )
-            val alert = if (detection.twoHourReminderText != null) {
-                "Saved ${detection.category} from $sender! ${detection.twoHourReminderText}"
-            } else {
-                "Jarvis Watcher saved ${detection.category} from $sender to Tasks."
-            }
-            _pimmmmBanner.value = alert
-        }
+        capturedWatcherSignatures.add(sig)
     }
 
     private fun runAutopilotConsciousnessCycle(hour24: Int) {
@@ -2120,8 +2145,12 @@ class JarvisViewModel(
     private fun startAutomaticScreenPerceptionLoop() {
         automaticScreenPerceptionJob?.cancel()
         automaticScreenPerceptionJob = viewModelScope.launch(Dispatchers.IO) {
-            // Brief settling delay so MediaProjection & foreground switching stabilize
-            delay(3500L)
+            // Wait up to ~5s for MediaProjection service startup before polling
+            var waitCount = 0
+            while (!isScreenSharing.value && waitCount < 10) {
+                delay(500L)
+                waitCount++
+            }
             while (isScreenSharing.value) {
                 val paused = liveScreenEngine.status.value.state == PerceptionSessionState.PAUSED
                 if (!paused) {
@@ -2148,22 +2177,28 @@ class JarvisViewModel(
     ): com.example.intelligence.ScreenCapturedAssignmentRecord? = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val trimmedText = visibleText.trim()
         val hasMeaningfulText = managementScreenEngine.isMeaningfulCapture(trimmedText, sourceLabel)
-        if (!hasMeaningfulText && screenBitmap == null) return@withContext null
+        if (trimmedText.isBlank() && screenBitmap == null) return@withContext null
 
-        // Suppress duplicate processing when screen content hasn't meaningfully changed
         val fingerprintSeed = trimmedText.ifBlank { "bitmap_${screenBitmap?.width}x${screenBitmap?.height}_${sourceLabel}" }
         if (managementScreenEngine.isDuplicateCapture(fingerprintSeed)) return@withContext null
 
-        // Ignore noise when no academic/question text & user isn't sharing outside Jarvis
-        if (!hasMeaningfulText && sourceLabel.contains("Jarvis", ignoreCase = true)) {
-            return@withContext null
-        }
-
+        // Always keep live screen observation updated across external apps so Screen Q&A works anywhere
         liveScreenEngine.recordObservation(
             foregroundApp = sourceLabel,
             visibleText = trimmedText.ifBlank { "[Captured screen frame from $sourceLabel]" },
             hasPermittedCapture = true
         )
+
+        val strictEvent = if (trimmedText.isNotBlank()) {
+            academicScheduleEngine.detectAcademicOrScheduleEvent(trimmedText, sourceLabel)
+        } else null
+        if (strictEvent != null) {
+            academicScheduleEngine.saveAcademicScheduleEvent(strictEvent)
+        }
+
+        // Only solve & save as Assignment when strict academic assignment or explicit problem text is visible
+        val isAssignmentCapture = strictEvent?.type == com.example.intelligence.AcademicScheduleType.ASSIGNMENT || hasMeaningfulText
+        if (!isAssignmentCapture) return@withContext null
 
         var savedShotPath = ""
         if (screenBitmap != null) {
@@ -2177,7 +2212,6 @@ class JarvisViewModel(
             }
         }
 
-        // Solve / summarize captured content in background without interrupting active chat stream
         val profile = (profileState.value as? UiState.Success)?.data
         val isOnline = phoneControlManager.isNetworkConnected() && !settingsState.value.offlineModeForced
         val solvedDraft = buildString {
@@ -2190,7 +2224,7 @@ class JarvisViewModel(
                 runCatching {
                     aiRepository.streamVisionAnalysis(
                         bitmap = screenBitmap,
-                        userPrompt = "Extract any questions, assignment prompt, schedule/deadline, or study topic visible on screen cleanly, then provide a complete clear solution/summary.",
+                        userPrompt = "Extract any assignment questions visible on screen cleanly and provide a complete clear solution.",
                         mode = JarvisMode.STUDY,
                         memory = profile,
                         voiceStyle = settingsState.value.voiceStyle
@@ -2200,7 +2234,7 @@ class JarvisViewModel(
             } else if (trimmedText.isNotBlank()) {
                 append(
                     JarvisOfflineBrain.buildReply(
-                        userText = "Summarize and solve the captured screen items:\n$trimmedText",
+                        userText = "Solve and explain the captured assignment cleanly:\n$trimmedText",
                         mode = JarvisMode.STUDY,
                         memory = profile,
                         weatherSummary = _gombeYolaWeather.value,
@@ -2211,19 +2245,6 @@ class JarvisViewModel(
                 )
             }
         }.trim()
-
-        if (trimmedText.isNotBlank()) {
-            val capturedSchedules = com.example.intelligence.ScheduleAndCalendarEngine.parseScreenCapturedSchedules(
-                rawText = trimmedText,
-                userId = currentUserId
-            )
-            if (capturedSchedules.isNotEmpty()) {
-                val added = vaultRepository.upsertLocalTimetableEntries(capturedSchedules)
-                if (added.isNotEmpty()) {
-                    _pimmmmBanner.value = "Saved schedule \"${added.first().courseCode}\" (${added.first().timeLabel}) — 60/30/15/10/5m reminders armed."
-                }
-            }
-        }
 
         if (trimmedText.isBlank() && solvedDraft.isBlank()) return@withContext null
 
@@ -2256,9 +2277,6 @@ class JarvisViewModel(
             }
         }
 
-        val readyBanner = "Screen Capture Solved & Saved: \"${latestRecord.title.take(40)}\" inside Management."
-        _pimmmmBanner.value = readyBanner
-        postManagementNotification("JARVIS Solved Screen Work", readyBanner)
         internalBrainManager.recordPipelineOutcome(
             command = "Auto Screen Perception ($sourceLabel)",
             stage = com.example.intelligence.AutonomousExecutionStage.SAVE,
@@ -3156,7 +3174,6 @@ class JarvisViewModel(
         phoneControlManager.pulsePimmmmNotification()
         _pimmmmBanner.value = "New $appName message from $senderName"
         viewModelScope.launch {
-            repository.addNotification(appName, senderName, body).onFailure { _errorBanner.value = it.localizedMessage }
             speakIfUnmuted("${vaultRepository.getPreferredAddress()}, you have a new $appName message from $senderName.")
         }
     }
@@ -3416,6 +3433,9 @@ class JarvisViewModel(
     // --- DIAGNOSTICS, PORTAL VAULT, CREATOR STUDIO, MONEY, GUARD, VOICE READER ---
     fun runDiagnostics() {
         refreshSpecialPermissions()
+        if (!speechManager.isTtsReady()) {
+            speechManager.retryInitIfNeeded(preferGoogleTts = true)
+        }
         val base = diagnosticsEngine.runFullCheck(supabaseConfig.value)
         val intelChecks = SelfDiagnosticEngine.buildIntelligenceChecks(
             devicePort = phoneControlManager,
@@ -3439,13 +3459,24 @@ class JarvisViewModel(
                 supabaseConfig = supabaseConfig.value,
                 liveAppCheckResult = probe
             )
+            val refreshedIntelChecks = SelfDiagnosticEngine.buildIntelligenceChecks(
+                devicePort = phoneControlManager,
+                executionMonitor = executionMonitor,
+                learningEngine = adaptiveLearningEngine,
+                memoryManager = memoryManager,
+                speechManager = speechManager,
+                permissionManager = permissionManager,
+                autonomyLevel = settingsState.value.autonomyLevel,
+                autopilotEnabled = settingsState.value.autopilotEnabled,
+                isOnline = !settingsState.value.offlineModeForced && phoneControlManager.isNetworkConnected()
+            )
             val multiBrainChecks = SelfDiagnosticEngine.buildMultiBrainDiagnosticChecks(
                 brainStatuses = brainStatuses,
                 securityAgent = securityAgent,
                 taskManager = taskManager,
                 edgeDiagnostic = aiRepository.attachedSupabaseAiClient?.lastDiagnosticResult?.value
             )
-            val finalReport = updatedBase.copy(checks = updatedBase.checks + intelChecks + multiBrainChecks)
+            val finalReport = updatedBase.copy(checks = updatedBase.checks + refreshedIntelChecks + multiBrainChecks)
             _diagnosticReport.value = finalReport
             val missingIssuesCount = finalReport.checks.count { !it.passed }
             if (missingIssuesCount > 0) {
@@ -3495,6 +3526,7 @@ class JarvisViewModel(
     }
 
     fun readPdfAloud(pdf: PdfVaultItem) {
+        academicScheduleEngine.markTopicRecentlyViewedOrStudied("${pdf.title} ${pdf.subject}")
         val text = pdf.extractedContent.ifBlank { pdf.summaryText }
         readTextPodcast("${pdf.title}. $text", "PDF: ${pdf.title}")
     }
@@ -4492,7 +4524,8 @@ class JarvisViewModel(
                 }
             }
 
-            val lower = text.lowercase(Locale.ROOT).trim()
+            val normalizedPipelineText = ContextAndNluEngine.normalizeNaturalText(text)
+            val lower = normalizedPipelineText.lowercase(Locale.ROOT).trim()
 
             // Reminder Acknowledgment ("I know", "I carried it")
             if (lower in setOf("i know", "i already know", "i carried it", "noted", "got it")) {
@@ -4552,11 +4585,16 @@ class JarvisViewModel(
             if (lower.startsWith("set a task for ") || lower.startsWith("set a task ") ||
                 lower.startsWith("set task for ") || lower.startsWith("set task ") ||
                 lower.contains("put this in our task") || lower.contains("put this in out task") ||
-                lower.contains("put this in my task") || lower.startsWith("add task ")) {
-                val taskTitle = text.replace(Regex("^(?:jarvis[,\\s]*)?(?:set\\s+(?:a\\s+)?task(?:\\s+for)?|put\\s+this\\s+in\\s+(?:our|out|my)\\s+task(?:s)?(?:\\s+to\\s+be\\s+done\\s+later)?|add\\s+task)\\s*", RegexOption.IGNORE_CASE), "").trim()
+                lower.contains("put this in my task") || lower.startsWith("add task ") ||
+                lower.matches(Regex("^(?:add|put|save|create)\\s+.+?\\s+to\\s+(?:our|out|my|the)?\\s*tasks?$"))
+            ) {
+                val taskTitle = text
+                    .replace(Regex("^(?:jarvis[,\\s]*)?(?:set\\s+(?:a\\s+)?task(?:\\s+for)?|put\\s+this\\s+in\\s+(?:our|out|my)\\s+task(?:s)?(?:\\s+to\\s+be\\s+done\\s+later)?|add\\s+task|(?:add|put|save|create))\\s*", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\s+to\\s+(?:our|out|my|the)?\\s*tasks?$", RegexOption.IGNORE_CASE), "")
+                    .trim()
                     .ifBlank { "Task to be done later" }
                 addTask(taskTitle, "Today")
-                val reply = "Set a task for \"$taskTitle\" in Management, ${vaultRepository.getPreferredAddress()}. I will remind you later and delete it once completed!"
+                val reply = "Added \"$taskTitle\" to your tasks, ${vaultRepository.getPreferredAddress()}. I will remind you later and delete it once completed!"
                 postChatMessage(MessageSender.JARVIS, reply, JarvisMode.TASK)
                 speakIfUnmuted(reply)
                 return
@@ -4586,19 +4624,56 @@ class JarvisViewModel(
             }
 
             // Lock screen / Off phone
-            if (lower.contains("off my phone") || lower.contains("lock my phone") || lower == "lock screen" || lower == "lock phone") {
+            if (lower.contains("off my phone") || lower.contains("lock my phone") || lower == "lock screen" || lower == "lock phone" || lower == "lock the phone" || lower == "lock") {
                 val lockMsg = phoneControlManager.lockDeviceScreen()
                 postChatMessage(MessageSender.JARVIS, lockMsg, JarvisMode.TASK)
                 speakIfUnmuted(lockMsg)
                 return
             }
 
-            // Open Chrome and log into website
-            if (lower.startsWith("open chrome and log into ") || lower.startsWith("open chrome and login to ")) {
-                val portal = text.replace(Regex("^open\\s+chrome\\s+and\\s+log\\s*(?:in|into)\\s+(?:to\\s+)?", RegexOption.IGNORE_CASE), "").trim()
-                val url = if (portal.startsWith("http")) portal else "https://$portal"
+            // Unlock screen
+            if (lower.contains("unlock my phone") || lower.contains("unlock phone") || lower == "unlock" || lower.contains("wake screen") || lower.contains("wake phone")) {
+                val unlockMsg = phoneControlManager.wakeOrUnlockScreen()
+                postChatMessage(MessageSender.JARVIS, unlockMsg, JarvisMode.TASK)
+                speakIfUnmuted(unlockMsg)
+                return
+            }
+
+            // Data usage check
+            if (lower.contains("data") && (lower.contains("spend") || lower.contains("spent") || lower.contains("usage") || lower.contains("how much"))) {
+                val usageMsg = phoneControlManager.getFormattedDataUsage()
+                postChatMessage(MessageSender.JARVIS, usageMsg, JarvisMode.TASK)
+                speakIfUnmuted(usageMsg)
+                return
+            }
+
+            // Bluetooth earbuds connect
+            if (lower.contains("connect") && (lower.contains("earbud") || lower.contains("bud") || lower.contains("headphone") || lower.contains("headset") || lower.contains("airpod") || lower.contains("bluetooth"))) {
+                val targetDev = text.substringAfter("connect to", text.substringAfter("connect", "earbuds")).trim()
+                val connectRes = phoneControlManager.connectBluetoothAudioVerified(targetDev)
+                postChatMessage(MessageSender.JARVIS, connectRes.userMessage, JarvisMode.TASK)
+                speakIfUnmuted(connectRes.userMessage)
+                return
+            }
+
+            // Contact number lookup
+            if ((lower.startsWith("what is ") || lower.startsWith("what's ") || lower.startsWith("find ") || lower.startsWith("search ") || lower.startsWith("get ")) && lower.contains("number")) {
+                val lookupMsg = phoneControlManager.lookupContactPhoneNumber(text)
+                postChatMessage(MessageSender.JARVIS, lookupMsg, JarvisMode.TASK)
+                speakIfUnmuted(lookupMsg)
+                return
+            }
+
+            // Open Chrome and log into website / school portal
+            if (lower.contains("portal") || lower.startsWith("open chrome and log into ") || lower.startsWith("open chrome and login to ") || lower.startsWith("login ") || lower.startsWith("log in ")) {
+                val portal = if (lower.contains("portal")) {
+                    "school portal"
+                } else {
+                    text.replace(Regex("^open\\s+chrome\\s+and\\s+log\\s*(?:in|into)\\s+(?:to\\s+)?", RegexOption.IGNORE_CASE), "").trim()
+                }
+                val url = if (portal.startsWith("http")) portal else "https://portal.myuniversity.edu"
                 phoneControlManager.openUrlInBrowser(url)
-                val reply = "Opened Chrome for $portal. I will assist you with logging in, ${vaultRepository.getPreferredAddress()}!"
+                val reply = "Opened Chrome for $portal. I will assist you with logging in securely, ${vaultRepository.getPreferredAddress()}!"
                 postChatMessage(MessageSender.JARVIS, reply, JarvisMode.TASK)
                 speakIfUnmuted(reply)
                 return
@@ -5657,7 +5732,8 @@ class JarvisViewModel(
         return keywords.any { lower.contains(it) }
     }
 
-    private suspend fun tryHandleLocalCommand(text: String, activity: Activity?): String? {
+    private suspend fun tryHandleLocalCommand(rawText: String, activity: Activity?): String? {
+        val text = ContextAndNluEngine.normalizeNaturalText(rawText)
         val lower = JarvisOfflineBrain.stripWakePrefix(text).lowercase().trim()
         // Never hijack informational/academic questions ("what is wifi", "calculate volume", "how does gps work", "sickle cell")
         // unless the user explicitly issued an imperative hardware/personal-inbox command.
@@ -5698,19 +5774,19 @@ class JarvisViewModel(
         val addr = vaultRepository.getPreferredAddress()
         if (lower == "go offline" || lower == "offline mode" || lower == "enable offline mode" || lower == "switch to offline") {
             toggleOfflineModeForced(true)
-            return "Offline Mode activated, $addr. I turned off background internet dependency — system navigation, controls, calls, music, PDFs & study quizzes are ready offline."
+            return centralBrain.formatActionOutcome(JarvisActionKind.SYSTEM_MODE, "offline_on", true, preferredAddress = addr)
         }
         if (lower == "go online" || lower == "online mode" || lower == "disable offline mode" || lower == "switch to online") {
             toggleOfflineModeForced(false)
-            return "Online Mode activated, $addr. Tell me what to search or research and I'll handle Mobile Data automatically."
+            return centralBrain.formatActionOutcome(JarvisActionKind.SYSTEM_MODE, "offline_off", true, preferredAddress = addr)
         }
         if (lower == "autopilot on" || lower == "enable autopilot") {
             toggleAutopilot(true)
-            return "24/7 Autopilot & System Consciousness is active, $addr."
+            return centralBrain.formatActionOutcome(JarvisActionKind.SYSTEM_MODE, "autopilot_on", true, preferredAddress = addr)
         }
         if (lower == "autopilot off" || lower == "disable autopilot") {
             toggleAutopilot(false)
-            return "24/7 Autopilot paused, $addr."
+            return centralBrain.formatActionOutcome(JarvisActionKind.SYSTEM_MODE, "autopilot_off", true, preferredAddress = addr)
         }
         if (lower.contains("autopilot status") || lower.contains("system consciousness") || lower.contains("phone consciousness")) {
             val sc = _systemConsciousness.value
@@ -5803,8 +5879,8 @@ class JarvisViewModel(
             phoneControlManager.controlMediaPlayback("play")
             return "Resuming playback, $addr."
         }
-        if (lower.startsWith("play ") && !lower.contains("quiz") && !lower.contains("exam")) {
-            val songName = text.substringAfter("play ", "").trim()
+        if ((lower.contains("play ") && (lower.contains("open music") || lower.contains("open my music") || lower.contains("by") || lower.startsWith("play "))) && !lower.contains("quiz") && !lower.contains("exam") && lower != "play music") {
+            val songName = text.replace(Regex("^(?:jarvis[,\\s]*)?(?:open\\s+(?:my\\s+)?(?:music|spotify|player)(?:\\s+app)?\\s+(?:and\\s+)?play|open\\s+music\\s+and\\s+play|play\\s+(?:playlist|song|track)|search\\s+music|play)\\s+", RegexOption.IGNORE_CASE), "").trim()
             if (songName.isNotEmpty()) {
                 vaultRepository.logTimeline("Played Media: $songName", "Music", "Requested track search/play")
                 vaultRepository.logGeneralInteraction("Music", "Played $songName", "Music", songName)
@@ -5888,7 +5964,11 @@ class JarvisViewModel(
             return phoneControlManager.openSmsDraft(phoneNum.ifBlank { target }, msgBody)
         }
 
-        if (lower.startsWith("draft email") || lower.startsWith("compose email") || lower.startsWith("write email") || lower.startsWith("professional email")) {
+        if (lower.startsWith("draft email") || lower.startsWith("draft an email") ||
+            lower.startsWith("compose email") || lower.startsWith("compose an email") ||
+            lower.startsWith("write email") || lower.startsWith("write an email") ||
+            lower.startsWith("professional email")
+        ) {
             val recipient = if (lower.contains("to ")) text.substringAfter("to ", "").substringBefore(" about", "").substringBefore(" saying", "").trim() else ""
             val topic = text.replace(Regex(".*(?:about|saying)\\s+", RegexOption.IGNORE_CASE), "").trim().ifBlank { "Formal Follow-up" }
             val draft = communicationEngine.buildProfessionalEmailDraft(
@@ -6007,7 +6087,7 @@ class JarvisViewModel(
                 else -> 50
             }
             setBrightness(targetPct / 100f, activity)
-            return "Brightness set to $targetPct%, $addr."
+            return centralBrain.formatActionOutcome(JarvisActionKind.BRIGHTNESS, "$targetPct%", true, "$targetPct%", preferredAddress = addr)
         }
         if (lower.contains("volume")) {
             val pctMatch = Regex("(\\d{1,3})\\s*%?").find(lower)
@@ -6020,19 +6100,19 @@ class JarvisViewModel(
                 else -> 70
             }
             setVolume(target)
-            return "Volume is now at $target%, $addr."
+            return centralBrain.formatActionOutcome(JarvisActionKind.VOLUME, "$target%", true, "$target%", preferredAddress = addr)
         }
         if (lower.contains("flashlight") || lower.contains("torch")) {
             val turnOn = !lower.contains("off")
             if (_deviceControls.value.flashlightOn != turnOn) toggleFlashlight()
-            return if (turnOn) "Flashlight is now ON, $addr." else "Flashlight turned OFF."
+            return centralBrain.formatActionOutcome(JarvisActionKind.FLASHLIGHT, if (turnOn) "on" else "off", true, if (turnOn) "on" else "off", preferredAddress = addr)
         }
         if (lower.contains("stop sharing") || lower.contains("stop screen share") || lower.contains("off screen share")) {
             if (isScreenSharing.value) {
                 JarvisScreenShareManager.stopSharing(appContext)
-                return "Screen share stopped immediately, $addr. Your screen is private now."
+                return centralBrain.formatActionOutcome(JarvisActionKind.SCREEN_SHARE, "stop", true, preferredAddress = addr)
             }
-            return "Screen share is already off, $addr."
+            return centralBrain.formatActionOutcome(JarvisActionKind.SCREEN_SHARE, "already_off", true, preferredAddress = addr)
         }
         if (lower.contains("wifi") || lower.contains("wi-fi")) {
             val turnOn = !lower.contains("off")
@@ -6316,7 +6396,8 @@ class JarvisViewModel(
             lower.contains("open spotify") || lower.contains("open tiktok")
         ) {
             val appTarget = text
-                .replace(Regex("^(jarvis[,\\s]*)?open\\s+(my\\s+)?", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(jarvis[,\\s]*)?open\\s+(?:my\\s+|the\\s+)?", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+(?:app|now|please|for me)$", RegexOption.IGNORE_CASE), "")
                 .trim()
                 .ifBlank { "App" }
             vaultRepository.logGeneralInteraction("App", "Opened $appTarget", appTarget, appTarget)
@@ -6401,10 +6482,14 @@ class JarvisViewModel(
         }
 
         // 12. Save Task / Reminder
-        if (lower.contains("remind me to ") || lower.startsWith("add task ") || lower.contains("add task ")) {
+        if (lower.contains("remind me to ") || lower.startsWith("add task ") || lower.contains("add task ") ||
+            lower.matches(Regex("^(?:add|put|save|create)\\s+.+?\\s+to\\s+(?:our|out|my|the)?\\s*tasks?$"))
+        ) {
             val taskText = text
                 .replace(Regex(".*remind me to\\s+", RegexOption.IGNORE_CASE), "")
                 .replace(Regex(".*add task\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(?:add|put|save|create)\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+to\\s+(?:our|out|my|the)?\\s*tasks?$", RegexOption.IGNORE_CASE), "")
                 .trim()
             if (taskText.isNotEmpty()) {
                 repository.addTask(taskText, "Today")
@@ -7776,17 +7861,27 @@ class JarvisViewModel(
             return quickToggles.any { lower == it || lower.startsWith("$it ") }
         }
         if (mode != JarvisMode.TASK) return false
+        val quickToggles = listOf(
+            "on flashlight", "off flashlight", "turn on flashlight", "turn off flashlight",
+            "on torch", "off torch", "on wifi", "off wifi", "wifi on", "wifi off",
+            "bluetooth on", "bluetooth off", "mobile data on", "mobile data off",
+            "silent mode", "normal mode", "vibrate mode", "lock screen", "go offline", "go online"
+        )
+        val lastLower = lastUserCommandForAudit.lowercase().trim()
+        val isLastUserCmd = (JarvisOfflineBrain.isImperativeDeviceCommand(lastLower) &&
+            !JarvisOfflineBrain.isInformationalQuestion(lastLower)) ||
+            quickToggles.any { lastLower == it || lastLower.startsWith("$it ") }
+        if (isLastUserCmd) return true
+
         val deviceAckPrefixes = listOf(
             "flashlight ", "wifi ", "wi-fi ", "mobile data ", "bluetooth ",
-            "brightness set to ", "volume is now ", "ringer mode ", "hotspot ",
+            "brightness", "volume", "ringer mode ", "hotspot ",
             "do not disturb ", "airplane mode ", "location ", "nfc ",
             "battery saver ", "dark mode ", "auto-rotate ", "auto brightness ",
-            "eye protection ", "data saver ", "navigated ", "scrolled ", "tapped "
+            "eye protection ", "data saver ", "navigated ", "scrolled ", "tapped ",
+            "torch", "display", "lights out", "let there be light"
         )
-        return deviceAckPrefixes.any { lower.startsWith(it) } ||
-            lower.contains("flashlight is now") || lower.contains("flashlight turned off") ||
-            (JarvisOfflineBrain.isImperativeDeviceCommand(lastUserCommandForAudit.lowercase()) &&
-                !JarvisOfflineBrain.isInformationalQuestion(lastUserCommandForAudit.lowercase()))
+        return deviceAckPrefixes.any { lower.startsWith(it) || lower.contains(it) }
     }
 
     private fun persistCurrentSessionToVault() {

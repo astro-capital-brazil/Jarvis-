@@ -220,6 +220,17 @@ class MediaIntelligenceEngine(
                 devicePort.controlMediaVerified("next")
             lower.contains("previous song") || lower.contains("previous track") ->
                 devicePort.controlMediaVerified("previous")
+            (lower.contains("play ") && (lower.contains(" by ") || lower.contains("open music") || lower.contains("open my music") || lower.startsWith("play ") || lower.startsWith("play song") || lower.startsWith("play playlist"))) &&
+                !lower.contains("play store") && !lower.contains("resume") && lower != "play music" && lower != "play" -> {
+                val query = rawCommand
+                    .replace(Regex("^(?:jarvis[,\\s]*)?(?:open\\s+(?:my\\s+)?(?:music|spotify|player)(?:\\s+app)?\\s+(?:and\\s+)?play|open\\s+music\\s+and\\s+play|play\\s+(?:playlist|song|track)|search\\s+music|play)\\s+", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                if (query.isBlank()) {
+                    devicePort.openMusicPlayerVerified()
+                } else {
+                    devicePort.playSpecificSongVerified(query)
+                }
+            }
             lower.contains("open spotify") || lower.contains("open youtube music") || lower.contains("open music") ||
                 lower.contains("open audiomack") || lower.contains("open boomplay") -> {
                 val pkgHint = when {
@@ -230,17 +241,6 @@ class MediaIntelligenceEngine(
                     else -> null
                 }
                 if (pkgHint != null) devicePort.openAppVerified(pkgHint) else devicePort.openMusicPlayerVerified()
-            }
-            lower.startsWith("play playlist ") || lower.startsWith("play song ") || lower.startsWith("search music ") ||
-                (lower.startsWith("play ") && lower.length > 6 && !lower.contains("play store")) -> {
-                val query = rawCommand
-                    .replace(Regex("^(?:jarvis[,\\s]*)?(?:play\\s+(?:playlist|song)|search\\s+music|play)\\s+", RegexOption.IGNORE_CASE), "")
-                    .trim()
-                if (query.isBlank()) {
-                    devicePort.openMusicPlayerVerified()
-                } else {
-                    devicePort.playSpecificSongVerified(query)
-                }
             }
             else -> null
         }

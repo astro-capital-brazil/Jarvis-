@@ -211,17 +211,26 @@ object ScheduleAndCalendarEngine {
             entry.copy(expiresAtMillis = computeExpiryTimestampMillis(entry.dayOfWeek, entry.timeLabel, nowMillis))
         }.toMutableList()
 
-        val lines = clean.replace("\r\n", "\n").split("\n").map { it.trim() }.filter { it.length >= 8 }
+        val lines = clean.replace("\r\n", "\n").split("\n").map { it.trim() }.filter { it.length >= 10 }
         val scheduleCue = Regex(
-            "\\b(class|lecture|meeting|seminar|exam|quiz|test|deadline|submit|submission|reminder|appointment|schedule)\\b",
+            "\\b(class|lecture|meeting|seminar|exam|quiz|test|deadline|submit|submission|appointment|timetable)\\b",
             RegexOption.IGNORE_CASE
         )
+        val strictCourseRegex = Regex("\\b[A-Za-z]{2,4}\\s*\\d{3}\\b")
 
         for (line in lines) {
             if (!scheduleCue.containsMatchIn(line)) continue
+            val hasCourseOrMeeting = strictCourseRegex.containsMatchIn(line) ||
+                line.contains("meeting", ignoreCase = true) ||
+                line.contains("appointment", ignoreCase = true)
+            if (!hasCourseOrMeeting) continue
             val timeRange = TIME_RANGE_REGEX.find(line)?.value
             val singleTime = SINGLE_TIME_REGEX.find(line)?.value
             val timeRaw = timeRange ?: singleTime ?: continue
+            val hasExplicitDay = line.contains("tomorrow", ignoreCase = true) ||
+                line.contains("today", ignoreCase = true) ||
+                DAY_REGEX.containsMatchIn(line)
+            if (!hasExplicitDay) continue
 
             val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
             val dayName = when {

@@ -47,6 +47,7 @@ import com.example.model.UserProfileMemory
 import com.example.model.VoiceGender
 import com.example.viewmodel.AutopilotSnapshot
 import com.example.viewmodel.JarvisAutopilotEngine
+import com.example.viewmodel.JarvisActionKind
 import com.example.viewmodel.JarvisCommandBus
 import com.example.viewmodel.JarvisMultiTaskParser
 import com.example.viewmodel.JarvisOfflineBrain
@@ -85,6 +86,7 @@ class JarvisBackgroundService : Service() {
 
     private lateinit var phoneControlManager: PhoneControlManager
     private lateinit var vaultRepository: JarvisVaultRepository
+    private val permissionManager by lazy { JarvisPermissionManager(applicationContext) }
     private val supabaseRepository by lazy { SupabaseRepository(applicationContext) }
     private val supabaseAiClient by lazy { SupabaseAiClient(applicationContext, supabaseRepository) }
     private val aiRepository by lazy { JarvisAiRepository(supabaseAiClient) }
@@ -92,8 +94,64 @@ class JarvisBackgroundService : Service() {
     private val securityAgent by lazy { com.example.intelligence.SecurityAgent(applicationContext) }
     private val missionControlEngine by lazy { com.example.intelligence.MissionControlEngine(applicationContext) }
     private val centralBrain by lazy { com.example.intelligence.CentralJarvisBrain.getInstance(applicationContext) }
+    private val learningEngine by lazy { com.example.intelligence.AdaptiveLearningEngine(applicationContext) }
+    private val executionMonitor by lazy { com.example.intelligence.ExecutionMonitor(applicationContext, learningEngine) }
     private val whatsappCoordinator by lazy { com.example.intelligence.WhatsAppAndMessagingCoordinator(applicationContext) }
+    private val navigationLocationEngine by lazy { com.example.intelligence.NavigationLocationEngine(applicationContext) }
+    private val fileEngine by lazy { com.example.intelligence.DownloadAndFileEngine(applicationContext) }
+    private val creativeStudioEngine by lazy { com.example.intelligence.CreativeStudioEngine(applicationContext) }
+    private val researchKnowledgeEngine by lazy { com.example.intelligence.ResearchAndKnowledgeEngine(applicationContext) }
+    private val appRegistry by lazy { com.example.intelligence.AndroidAppCapabilityRegistry.getInstance(applicationContext) }
+    private val googleServicesBridge by lazy {
+        com.example.intelligence.GoogleServicesBridge(applicationContext, permissionManager, appRegistry)
+    }
+    private val universalInteractionEngine by lazy {
+        com.example.intelligence.UniversalAppInteractionEngine(
+            context = applicationContext,
+            appRegistry = appRegistry,
+            devicePort = phoneControlManager,
+            permissionManager = permissionManager,
+            securityAgent = securityAgent,
+            fileEngine = fileEngine,
+            googleServicesBridge = googleServicesBridge
+        )
+    }
+    private val packageChangeReceiver = PackageChangeReceiver()
+    private val intelligenceOrchestrator by lazy {
+        com.example.intelligence.IntelligenceOrchestrator(
+            devicePort = phoneControlManager,
+            vaultRepository = vaultRepository,
+            memoryManager = centralBrain.memoryManager,
+            learningEngine = learningEngine,
+            executionMonitor = executionMonitor,
+            speechManager = null,
+            permissionManager = permissionManager,
+            taskManager = centralBrain.taskManager,
+            securityAgent = securityAgent,
+            supabaseAiClient = supabaseAiClient,
+            supabaseRepository = supabaseRepository,
+            navigationEngine = navigationLocationEngine,
+            fileEngine = fileEngine,
+            creativeEngine = creativeStudioEngine,
+            researchKnowledgeEngine = researchKnowledgeEngine,
+            softwareDevEngine = centralBrain.softwareDevEngine,
+            internalBrainManager = centralBrain.internalBrainManager,
+            appRegistry = appRegistry,
+            universalInteractionEngine = universalInteractionEngine,
+            googleServicesBridge = googleServicesBridge
+        )
+    }
     private val recentBackgroundTurns = ArrayDeque<com.example.intelligence.SharedConversationTurn>()
+    @Volatile
+    private var triedGoogleTtsFallback = false
+    @Volatile
+    private var pendingBgSpeak: String? = null
+    @Volatile
+    private var lastScreenShareFrameHash: Int = 0
+    @Volatile
+    private var lastScreenShareTextFingerprint: String = ""
+    @Volatile
+    private var lastScreenShareVisionMillis: Long = 0L
     private var activeLocaleTag: String = Locale.getDefault().toLanguageTag().let {
         if (it.isBlank() || it == "und") "en-US" else it
     }
@@ -123,9 +181,15 @@ class JarvisBackgroundService : Service() {
             c.contains("screenshot") || c.contains("timer") || c.contains("alarm") ||
             c.startsWith("google ") || c.startsWith("search google") || c.startsWith("search web") ||
             c.startsWith("generate ") || c.startsWith("draw ") || c.startsWith("create an image") ||
-            c.startsWith("send sms") || c.startsWith("text ") || c.startsWith("send email") || c.startsWith("email ") ||
+            c.startsWith("send sms") || c.startsWith("text ") || c.startsWith("send email") ||
+            c.startsWith("draft email") || c.startsWith("draft an email") || c.startsWith("email ") ||
+            c.contains("nearest ") || c.contains("way home") || c.startsWith("navigate ") ||
+            c.contains("to task") || c.contains("to my task") || c.startsWith("set a task") ||
+            c.startsWith("set task") || c.startsWith("add task") ||
+            c.contains("voice to ") || c.contains("switch voice") || c.contains("change your voice") ||
             c.contains("battery saver") || c.contains("data saver") ||
-            c == "back" || c == "home" || c == "recents"
+            c == "back" || c == "home" || c == "recents" ||
+            c in setOf("open it", "delete it", "dismiss it", "ignore it", "i know", "i carried it")
     }
 
     private val ttsSafetyTimeoutRunnable = Runnable {
@@ -200,6 +264,7 @@ class JarvisBackgroundService : Service() {
         const val EXTRA_NOTIF_TIER = "extra_notif_tier"
         const val EXTRA_NOTIF_APP = "extra_notif_app"
         const val EXTRA_NOTIF_TITLE = "extra_notif_title"
+        const val EXTRA_NOTIF_IS_MISSED_CALL = "extra_notif_is_missed_call"
         const val EXTRA_SPEAK_TEXT = "extra_speak_text"
 
         @Volatile
@@ -301,7 +366,20 @@ class JarvisBackgroundService : Service() {
         ensureForegroundStarted("JARVIS background engine active")
         initTts()
         registerScreenReceiver()
+        registerPackageChangeReceiver()
+        runCatching { appRegistry.refreshRegistry("background_service_start") }
         startBackgroundAutopilotLoop()
+    }
+
+    private fun registerPackageChangeReceiver() {
+        val filter = PackageChangeReceiver.buildIntentFilter()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(packageChangeReceiver, filter, RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(packageChangeReceiver, filter)
+            }
+        }
     }
 
     private fun registerScreenReceiver() {
@@ -502,7 +580,11 @@ class JarvisBackgroundService : Service() {
             return
         }
         mainHandler.post {
-            if (!ttsReady) return@post
+            if (!ttsReady) {
+                pendingBgSpeak = text
+                initTts(preferredEngine = JarvisSpeechManager.GOOGLE_TTS_PACKAGE)
+                return@post
+            }
             val clean = JarvisSpeechManager.sanitizeForSpeech(text).take(1200)
             if (clean.isBlank()) return@post
             lastSpokenNormalized = clean.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
@@ -583,7 +665,7 @@ class JarvisBackgroundService : Service() {
             while (true) {
                 delay(8_000L)
                 tickCounter++
-                if (!JarvisCommandBus.isUiActive) {
+                if (!JarvisCommandBus.isAppForeground) {
                     if (JarvisScreenShareManager.isSharing.value) {
                         runCatching { runBackgroundScreenShareCaptureTick() }.onFailure { err ->
                             Log.w(TAG, "Background screen share capture warning", err)
@@ -614,41 +696,71 @@ class JarvisBackgroundService : Service() {
         }
     }
 
+    private fun computeBitmapFingerprint(bmp: android.graphics.Bitmap): Int {
+        return runCatching {
+            val w = bmp.width.coerceAtLeast(1)
+            val h = bmp.height.coerceAtLeast(1)
+            var hash = 17
+            val stepX = (w / 8).coerceAtLeast(1)
+            val stepY = (h / 8).coerceAtLeast(1)
+            var y = stepY / 2
+            while (y < h) {
+                var x = stepX / 2
+                while (x < w) {
+                    val px = bmp.getPixel(x, y)
+                    // Quantize RGB slightly to avoid anti-aliasing noise triggering unnecessary vision calls
+                    hash = 31 * hash + ((px shr 4) and 0x0F0F0F)
+                    x += stepX
+                }
+                y += stepY
+            }
+            hash
+        }.getOrDefault(0)
+    }
+
     private suspend fun runBackgroundScreenShareCaptureTick() {
         val fgApp = phoneControlManager.getActiveForegroundLabel()
         val visibleText = JarvisAccessibilityService.activeInstance?.readVisibleScreenText().orEmpty()
         val screenBmp = JarvisScreenShareManager.captureScreenBitmap()
         if (visibleText.isBlank() && screenBmp == null) return
 
-        val engine = com.example.intelligence.ManagementScreenIntelligenceEngine.getInstance(applicationContext)
         val trimmedText = visibleText.trim()
-        val userId = vaultRepository.loadLastUserId()
-        val capturedSchedules = com.example.intelligence.ScheduleAndCalendarEngine.parseScreenCapturedSchedules(
-            rawText = trimmedText,
-            userId = userId
-        )
-        val hasAssignment = engine.isMeaningfulCapture(trimmedText, fgApp)
-
-        if (!hasAssignment && capturedSchedules.isEmpty() && screenBmp == null) return
-        val fingerprintSeed = trimmedText.ifBlank { "bitmap_${screenBmp?.width}x${screenBmp?.height}_$fgApp" }
-        if (engine.isDuplicateCapture(fingerprintSeed)) return
-        if (!hasAssignment && capturedSchedules.isEmpty() && fgApp.contains("Jarvis", ignoreCase = true)) return
-
-        // 1. Auto-save detected schedules/reminders (with automatic expiry after completion)
-        if (capturedSchedules.isNotEmpty()) {
-            val saved = vaultRepository.upsertLocalTimetableEntries(capturedSchedules)
-            if (saved.isNotEmpty()) {
-                val label = saved.first().courseCode
-                val msg = "Saved schedule \"$label\" (${saved.first().timeLabel}). I'll remind you 60, 30, 15, 10 & 5 mins before and auto-remove it once finished."
-                vaultRepository.logAutopilotAction("Screen Share auto-saved schedule: $label")
-                postTaskCompletionNotification("Schedule Saved: $label", msg)
-            }
+        val frameHash = screenBmp?.let { computeBitmapFingerprint(it) } ?: 0
+        val nowMs = System.currentTimeMillis()
+        if (trimmedText == lastScreenShareTextFingerprint &&
+            frameHash == lastScreenShareFrameHash &&
+            (nowMs - lastScreenShareVisionMillis) < 30_000L
+        ) {
+            return
         }
 
-        // 2. Silently solve assignments/questions in background without switching away from user's screen
-        if (!hasAssignment && screenBmp == null) return
+        val engine = com.example.intelligence.ManagementScreenIntelligenceEngine.getInstance(applicationContext)
+        val academicEngine = com.example.intelligence.AcademicAndScheduleIntelligenceEngine.getInstance(applicationContext)
+        val strictEvent = if (trimmedText.isNotBlank()) {
+            academicEngine.detectAcademicOrScheduleEvent(trimmedText, fgApp)
+        } else null
+        val isAssignmentCapture = strictEvent?.type == com.example.intelligence.AcademicScheduleType.ASSIGNMENT ||
+            (trimmedText.isNotBlank() && engine.isMeaningfulCapture(trimmedText, fgApp))
+
+        if (strictEvent == null && !isAssignmentCapture) return
+
+        val fingerprintSeed = trimmedText.ifBlank { "bitmap_${screenBmp?.width}x${screenBmp?.height}_${frameHash}_$fgApp" }
+        if (engine.isDuplicateCapture(fingerprintSeed)) return
+
+        lastScreenShareTextFingerprint = trimmedText
+        lastScreenShareFrameHash = frameHash
+
+        // 1. Auto-save only strictly verified academic/schedule events (course code + explicit date + explicit time)
+        if (strictEvent != null) {
+            academicEngine.saveAcademicScheduleEvent(strictEvent)
+            vaultRepository.logAutopilotAction("Screen Share verified ${strictEvent.type.label}: ${strictEvent.title}")
+        }
+
+        // 2. Silently solve real assignments in background without disturbing user's current app
+        if (!isAssignmentCapture) return
         val settings = vaultRepository.settings.value
         val isOnline = phoneControlManager.isNetworkConnected() && !settings.offlineModeForced
+        val isMetered = phoneControlManager.isNetworkMetered()
         var savedShotPath = ""
         if (screenBmp != null) {
             runCatching {
@@ -661,18 +773,22 @@ class JarvisBackgroundService : Service() {
             }
         }
 
+        val allowVisionUploadNow = isOnline && screenBmp != null &&
+            (!isMetered || (nowMs - lastScreenShareVisionMillis) >= 30_000L)
+
         val solvedDraft = kotlinx.coroutines.withContext(Dispatchers.IO) {
             buildString {
                 val mathAns = if (trimmedText.isNotBlank()) com.example.data.JarvisMathEngine.evaluateQuery(trimmedText) else null
                 if (mathAns != null) {
                     appendLine("${mathAns.title}: ${mathAns.outputValue}")
                     mathAns.stepByStepExplanation.forEach { appendLine("- $it") }
-                } else if (isOnline && screenBmp != null) {
+                } else if (allowVisionUploadNow && screenBmp != null) {
+                    lastScreenShareVisionMillis = nowMs
                     var visionOut = ""
                     runCatching {
                         aiRepository.streamVisionAnalysis(
                             bitmap = screenBmp,
-                            userPrompt = "Extract any questions, assignment prompt, schedule/deadline, or study topic visible on screen cleanly, then provide a complete clear solution.",
+                            userPrompt = "Extract the assignment questions cleanly and provide a complete clear solution.",
                             mode = JarvisMode.STUDY,
                             memory = UserProfileMemory(userName = preferredAddr()),
                             voiceStyle = settings.voiceStyle
@@ -706,10 +822,8 @@ class JarvisBackgroundService : Service() {
             generatedDraftAnswer = solvedDraft,
             screenshotPath = savedShotPath
         )
-        val exportRes = engine.exportAssignmentTxtAndPdf(record.id)
-        val readyMsg = "Solved \"${record.title.take(40)}\" silently in background — TXT & PDF ready in Management!"
-        vaultRepository.logAutopilotAction(readyMsg)
-        postTaskCompletionNotification("JARVIS Solved Screen Work", readyMsg)
+        engine.exportAssignmentTxtAndPdf(record.id)
+        vaultRepository.logAutopilotAction("Solved assignment \"${record.title.take(40)}\" silently in background")
     }
 
     private fun runBackgroundAutopilotTick() {
@@ -873,10 +987,13 @@ class JarvisBackgroundService : Service() {
             }
         }
 
-        // Automatic 2-week (biweekly) Supabase backup check in background when connected
+        // Automatic 2-week (biweekly) Supabase backup check in background — prefer unmetered Wi-Fi to save cellular data
         val twoWeeksMs = 14L * 24L * 60L * 60L * 1000L
+        val thirtyDaysMs = 30L * 24L * 60L * 60L * 1000L
         val lastBackup = vaultRepository.getLastBiweeklyBackupTime()
-        if (snapshot.networkConnected && (lastBackup == 0L || (nowMs - lastBackup) >= twoWeeksMs)) {
+        val allowBackupNetwork = snapshot.networkConnected &&
+            (!phoneControlManager.isNetworkMetered() || (lastBackup > 0L && (nowMs - lastBackup) >= thirtyDaysMs))
+        if (allowBackupNetwork && (lastBackup == 0L || (nowMs - lastBackup) >= twoWeeksMs)) {
             val uid = vaultRepository.loadLastUserId()
             if (uid.isNotBlank()) {
                 serviceScope.launch {
@@ -1020,8 +1137,8 @@ class JarvisBackgroundService : Service() {
         }
     }
 
-    private fun initTts() {
-        tts = TextToSpeech(applicationContext) { status ->
+    private fun initTts(preferredEngine: String? = null) {
+        val listener = TextToSpeech.OnInitListener { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.let { engine ->
                     JarvisSpeechManager.applyVoicePersona(
@@ -1077,7 +1194,26 @@ class JarvisBackgroundService : Service() {
                         }
                     }
                 })
+                val queued = pendingBgSpeak
+                pendingBgSpeak = null
+                if (!queued.isNullOrBlank()) {
+                    mainHandler.post { speakNotificationOrBriefing(queued) }
+                }
+            } else if (!triedGoogleTtsFallback && preferredEngine != JarvisSpeechManager.GOOGLE_TTS_PACKAGE) {
+                triedGoogleTtsFallback = true
+                runCatching { tts?.shutdown() }
+                tts = null
+                initTts(preferredEngine = JarvisSpeechManager.GOOGLE_TTS_PACKAGE)
             }
+        }
+        runCatching {
+            tts = if (!preferredEngine.isNullOrBlank()) {
+                TextToSpeech(applicationContext, listener, preferredEngine)
+            } else {
+                TextToSpeech(applicationContext, listener)
+            }
+        }.onFailure {
+            ttsReady = false
         }
     }
 
@@ -1097,6 +1233,8 @@ class JarvisBackgroundService : Service() {
             } catch (_: Exception) {}
 
             if (!ttsReady) {
+                pendingBgSpeak = text
+                initTts(preferredEngine = JarvisSpeechManager.GOOGLE_TTS_PACKAGE)
                 restartListeningDelay(1200L)
                 return@post
             }
@@ -1206,6 +1344,44 @@ class JarvisBackgroundService : Service() {
                 .build()
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify((System.currentTimeMillis() and 0x7FFF).toInt() + 3000, notif)
+        }
+    }
+
+    private fun postBackgroundHandoffNotification(title: String, detail: String, targetIntent: Intent? = null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        runCatching {
+            createNotificationChannel()
+            val launchIntent = targetIntent ?: Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                (System.currentTimeMillis() and 0xFFFF).toInt(),
+                launchIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            val notif = builder
+                .setContentTitle(title.take(60))
+                .setContentText(detail.take(160))
+                .setStyle(Notification.BigTextStyle().bigText(detail.take(500)))
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .build()
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.notify((System.currentTimeMillis() and 0x7FFF).toInt() + 4500, notif)
         }
     }
 
@@ -1542,28 +1718,7 @@ class JarvisBackgroundService : Service() {
             }
         }
 
-        // 1. If in-app UI ViewModel is active, route full command directly through it immediately!
-        if (JarvisCommandBus.isUiActive && !command.contains("stop background")) {
-            dismissSiriWakeHud(delayMs = 1000L)
-            JarvisCommandBus.dispatchCommand(normalizedInput)
-            JarvisPerformanceEngine.recordMetric(
-                PerformanceMetricReport(
-                    operationName = "OneShotVoiceToUI",
-                    timeToFirstTokenMs = 0L,
-                    totalDurationMs = System.currentTimeMillis() - startedAtMs,
-                    success = true,
-                    source = "LOCAL_OFFLINE"
-                )
-            )
-            updateFloatingOrbState(JarvisFloatingService.ORB_STATE_IDLE)
-            if (singleShotImmediate || !vaultRepository.settings.value.alwaysListeningEnabled) {
-                isListeningLoopActive = false
-            } else {
-                restartListeningDelay(2200L)
-            }
-            return
-        }
-
+        // Background & floating J-orb voice commands always execute privately in background (HUD + TTS + internal state sync) and never leak into Chat history.
         // 2. Multi-task execution (2-3 commands spoken together) — execute silently, 1 concise result line
         val subCommands = JarvisMultiTaskParser.splitCompoundCommands(normalizedInput)
         if (subCommands.size > 1) {
@@ -1677,18 +1832,26 @@ class JarvisBackgroundService : Service() {
             return
         }
 
-        // 3c. Autonomous Cross-Surface Actions: Voice self-modification, Device Admin, Contact save, Screen/Audio translate, PDF-to-Study, Sandbox coding, Temporal recall & Worker AI proposals
+        // 3c-pre. Asynchronous Background Code Base / Project Creation (writes to jarvis_sandbox without interrupting foreground app)
+        if (com.example.intelligence.JarvisAutonomousActionRouter.isSandboxCodeRequest(command)) {
+            handleBackgroundCodeCreationAsync(normalizedInput, ::completeBackgroundAction)
+            return
+        }
+
+        // 3c. Autonomous Cross-Surface Actions: Voice self-modification, Device Admin, Contact save, Screen/Audio translate, PDF-to-Study, Temporal recall & Worker AI proposals
         val autoOutcome = com.example.intelligence.JarvisAutonomousActionRouter.tryExecute(
             context = applicationContext,
             rawInput = normalizedInput,
             preferredAddress = preferredAddr(),
             centralBrain = centralBrain,
             phoneControlManager = phoneControlManager,
-            vaultRepository = vaultRepository
+            vaultRepository = vaultRepository,
+            skipSyncCoding = true
         )
         if (autoOutcome.handled) {
             autoOutcome.voiceGenderChangedTo?.let { newGender ->
                 tts?.let { JarvisSpeechManager.applyMcuJarvisVoice(it, newGender) }
+                JarvisCommandBus.emitSilentSync(com.example.viewmodel.SilentSyncAction.VoiceGenderChanged(newGender))
             }
             if (!autoOutcome.postNotificationTitle.isNullOrBlank() && !autoOutcome.postNotificationBody.isNullOrBlank()) {
                 postTaskCompletionNotification(
@@ -1706,6 +1869,33 @@ class JarvisBackgroundService : Service() {
 
         if (isBackgroundImageGenerationRequest(command)) {
             handleBackgroundImageGeneration(normalizedInput, ::completeBackgroundAction)
+            return
+        }
+
+        // Unified Orchestrator verification check for Android-wide single/compound app commands
+        val deferAsyncResearchPlugin = com.example.viewmodel.JarvisAutopilotEngine.requiresInternetConnection(normalizedInput) &&
+            phoneControlManager.isNetworkConnected() &&
+            !vaultRepository.settings.value.offlineModeForced
+        val orchOutcome = if (!deferAsyncResearchPlugin) {
+            intelligenceOrchestrator.tryExecuteVerifiedBackgroundAction(normalizedInput)
+        } else {
+            null
+        }
+        if (orchOutcome is com.example.intelligence.OrchestratorOutcome.ExecutedReply) {
+            showSiriWakeHud("JARVIS", orchOutcome.replyText.take(180), 5_500L)
+            JarvisPerformanceEngine.recordMetric(
+                PerformanceMetricReport("BgUnifiedOrchestrator", 0L, System.currentTimeMillis() - startedAtMs, true, "LOCAL_OFFLINE")
+            )
+            completeBackgroundAction(orchOutcome.replyText, isConversational = false)
+            return
+        }
+        if (orchOutcome is com.example.intelligence.OrchestratorOutcome.NeedsConfirmation) {
+            postBackgroundHandoffNotification(
+                title = orchOutcome.pending.title,
+                detail = orchOutcome.displayMessage
+            )
+            showSiriWakeHud("CONFIRM", orchOutcome.displayMessage.take(180), 6_500L)
+            completeBackgroundAction(orchOutcome.displayMessage, isConversational = true)
             return
         }
 
@@ -1838,11 +2028,55 @@ class JarvisBackgroundService : Service() {
                 completeBackgroundAction(blockedMsg)
                 return@launch
             }
+            val asyncOrchOutcome = intelligenceOrchestrator.tryExecuteVerifiedBackgroundActionSuspend(normalizedInput)
+            if (asyncOrchOutcome is com.example.intelligence.OrchestratorOutcome.ExecutedReply) {
+                showSiriWakeHud("JARVIS", asyncOrchOutcome.replyText.take(180), 6_000L)
+                completeBackgroundAction(asyncOrchOutcome.replyText, isConversational = false)
+                return@launch
+            }
+            if (asyncOrchOutcome is com.example.intelligence.OrchestratorOutcome.NeedsConfirmation) {
+                postBackgroundHandoffNotification(
+                    title = asyncOrchOutcome.pending.title,
+                    detail = asyncOrchOutcome.displayMessage
+                )
+                showSiriWakeHud("CONFIRM", asyncOrchOutcome.displayMessage.take(180), 6_500L)
+                completeBackgroundAction(asyncOrchOutcome.displayMessage, isConversational = true)
+                return@launch
+            }
             val dispatchPlan = com.example.intelligence.HelperAgentsEngine.classifyAndRoute(normalizedInput)
             showSiriWakeHud("THINKING", dispatchPlan.statusBannerText.take(90), 12_000L)
+            val screenQueryActive = JarvisScreenShareManager.isSharing.value
+            val capturedBmp = if (screenQueryActive) JarvisScreenShareManager.captureScreenBitmap() else null
+            val capturedScreenText = if (screenQueryActive) {
+                JarvisAccessibilityService.activeInstance?.readVisibleScreenText().orEmpty()
+            } else ""
+            val asksAboutScreen = screenQueryActive && (
+                command.contains("screen") || command.contains("what is this") || command.contains("what's this") ||
+                    command.contains("explain this") || command.contains("read this") || command.contains("summarize this") ||
+                    command.contains("what am i") || command.contains("help with this") || command.contains("solve this") ||
+                    command.contains("looking at")
+                )
+
             val sb = StringBuilder()
             runCatching {
-                if (needsOnline) {
+                if (asksAboutScreen && capturedBmp != null) {
+                    val fgLabel = phoneControlManager.getActiveForegroundLabel()
+                    val visionQuery = if (capturedScreenText.isNotBlank()) {
+                        "User asks (while viewing $fgLabel): \"$normalizedInput\"\n\nVisible screen text:\n${capturedScreenText.take(1600)}"
+                    } else {
+                        "User asks (while viewing $fgLabel): \"$normalizedInput\""
+                    }
+                    aiRepository.streamVisionAnalysis(
+                        bitmap = capturedBmp,
+                        userPrompt = visionQuery,
+                        mode = JarvisMode.VISION,
+                        memory = unifiedCtx.userProfile,
+                        voiceStyle = settings.voiceStyle
+                    ).collect { latest ->
+                        sb.clear()
+                        sb.append(latest)
+                    }
+                } else if (needsOnline) {
                     val isAcademic = com.example.viewmodel.JarvisResearchClassifier.needsStudyResearch(normalizedInput)
                     val bundle = webAgent.researchTopic(normalizedInput, isAcademicFocus = isAcademic)
                     aiRepository.streamWebGroundedReply(
@@ -1861,16 +2095,20 @@ class JarvisBackgroundService : Service() {
                     }
                 } else {
                     val memSummary = centralBrain.memoryManager.formatMemoriesForPrompt(unifiedCtx.relevantMemories)
+                    val screenAddendum = if (capturedScreenText.isNotBlank()) {
+                        "\nLive screen context (${phoneControlManager.getActiveForegroundLabel()}):\n${capturedScreenText.take(1400)}"
+                    } else ""
                     val combinedAddendum = listOf(
                         unifiedCtx.combinedPromptAddendum,
                         com.example.intelligence.HelperAgentsEngine.buildAgentInstructionsAddendum(
                             dispatchPlan,
                             centralBrain.taskManager.getIncompleteTasks()
-                        )
+                        ),
+                        screenAddendum
                     ).filter { it.isNotBlank() }.joinToString("\n")
                     aiRepository.streamConversationalReply(
                         userMessage = normalizedInput,
-                        mode = unifiedCtx.analysis.suggestedMode,
+                        mode = if (asksAboutScreen) JarvisMode.VISION else unifiedCtx.analysis.suggestedMode,
                         memory = unifiedCtx.userProfile,
                         tasks = unifiedCtx.activeTasks,
                         timetable = unifiedCtx.timetable,
@@ -1912,17 +2150,19 @@ class JarvisBackgroundService : Service() {
             showSiriWakeHud("JARVIS", answer.take(180), 8_000L)
             vaultRepository.logAutopilotAction("Background task done: ${normalizedInput.take(50)} -> ${answer.take(80)}")
             postTaskCompletionNotification("JARVIS Completed: ${normalizedInput.take(40)}", answer)
-            serviceScope.launch(Dispatchers.IO) {
-                val uid = runCatching {
-                    com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
-                }.getOrNull() ?: "offline_boss"
-                supabaseRepository.upsertBackgroundTaskResultSafe(
-                    userId = uid,
-                    id = "bg_${System.currentTimeMillis()}",
-                    taskName = normalizedInput.take(100),
-                    status = "COMPLETED",
-                    summary = answer.take(1000)
-                )
+            if (needsOnline || !phoneControlManager.isNetworkMetered()) {
+                serviceScope.launch(Dispatchers.IO) {
+                    val uid = runCatching {
+                        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                    }.getOrNull() ?: "offline_boss"
+                    supabaseRepository.upsertBackgroundTaskResultSafe(
+                        userId = uid,
+                        id = "bg_${System.currentTimeMillis()}",
+                        taskName = normalizedInput.take(100),
+                        status = "COMPLETED",
+                        summary = answer.take(1000)
+                    )
+                }
             }
             completeBackgroundAction(answer)
 
@@ -1991,6 +2231,87 @@ class JarvisBackgroundService : Service() {
         }
     }
 
+    private fun handleBackgroundCodeCreationAsync(
+        rawCommand: String,
+        onComplete: (String?, Boolean) -> Unit
+    ) {
+        val clean = com.example.intelligence.SharedIntelligenceCore.stripWakePrefix(rawCommand).trim()
+        val lower = clean.lowercase(Locale.ROOT)
+        val addr = preferredAddr()
+        val (lang, defaultRelPath, fallbackCode) =
+            com.example.intelligence.JarvisAutonomousActionRouter.buildOfflineSandboxProject(clean, lower)
+
+        showSiriWakeHud("CODING SANDBOX", "Building ${lang.displayName} in background...", 15_000L)
+        serviceScope.launch {
+            val secEval = securityAgent.evaluateUserInput(clean)
+            if (!secEval.allowed) {
+                val blocked = secEval.blockMessage ?: "Security check paused that code request, $addr."
+                showSiriWakeHud("SECURITY", blocked, 5_000L)
+                onComplete(blocked, false)
+                return@launch
+            }
+
+            val settings = vaultRepository.settings.value
+            val canUseOnlineAi = !settings.offlineModeForced && phoneControlManager.isNetworkConnected()
+            var finalCode = fallbackCode
+            var usedAi = false
+
+            if (canUseOnlineAi) {
+                val aiPrompt = buildString {
+                    appendLine("Generate complete, clean, runnable ${lang.displayName} code for this user request:")
+                    appendLine("\"$clean\"")
+                    appendLine("Return ONLY a single fenced ```${lang.extension} code block (self-contained, responsive if HTML/CSS/JS, zero placeholders).")
+                }
+                val collected = StringBuilder()
+                runCatching {
+                    aiRepository.streamConversationalReply(
+                        userMessage = aiPrompt,
+                        mode = JarvisMode.NORMAL,
+                        memory = com.example.model.UserProfileMemory(userName = addr),
+                        tasks = emptyList(),
+                        timetable = emptyList(),
+                        recentMessages = emptyList(),
+                        shouldDropJoke = false,
+                        selectedJokePrompt = null,
+                        voiceStyle = settings.voiceStyle
+                    ).collect { chunk ->
+                        collected.clear()
+                        collected.append(chunk)
+                    }
+                }
+                val rawAi = collected.toString().trim()
+                val fenced = Regex("```[a-zA-Z0-9_+-]*\\s*\\n([\\s\\S]*?)```")
+                    .find(rawAi)?.groupValues?.getOrNull(1)?.trim()
+                val candidate = (fenced ?: rawAi).trim()
+                if (candidate.length >= 25 && !securityAgent.containsRawSecretPattern(candidate)) {
+                    finalCode = candidate
+                    usedAi = true
+                }
+            }
+
+            val (ok, writeMsg) = centralBrain.softwareDevEngine.writeSandboxFileWithBackup(
+                relativePath = defaultRelPath,
+                newContent = finalCode,
+                isCoreTarget = false,
+                explicitApproval = true
+            )
+            if (ok) {
+                val diags = com.example.intelligence.inventory.CodeAnalysisAndFormattingTools.inspectDiagnostics(lang, finalCode)
+                val diagNote = if (diags.isEmpty()) "0 syntax issues." else "${diags.size} minor lint notice(s)."
+                val modeTag = if (usedAi) "AI + Sandbox" else "Offline Sandbox"
+                val reply = "Done quietly in background ($modeTag), $addr! Saved jarvis_sandbox/$defaultRelPath (${finalCode.lines().size} lines, $diagNote)"
+                vaultRepository.logAutopilotAction("Background Coding: jarvis_sandbox/$defaultRelPath")
+                centralBrain.recordTurnOutcome(clean, reply, surface = com.example.intelligence.IntelligenceSurface.BACKGROUND_VOICE)
+                postTaskCompletionNotification("Code Ready in Sandbox", "Saved $defaultRelPath ($diagNote)")
+                showSiriWakeHud("CODE READY", reply.take(180), 6_500L)
+                onComplete(reply, false)
+            } else {
+                showSiriWakeHud("SANDBOX NOTICE", writeMsg, 5_000L)
+                onComplete(writeMsg, false)
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun executeQuickBackgroundCommand(commandRaw: String): String? {
         val command = commandRaw.lowercase().trim()
@@ -2006,15 +2327,15 @@ class JarvisBackgroundService : Service() {
             command.contains("stop background") || command.contains("stop listening") -> "__STOP_BG__"
             command.contains("go offline") || command.contains("enable offline mode") -> {
                 vaultRepository.updateSettings { it.copy(offlineModeForced = true) }
-                "Offline Mode ON, ${preferredAddr()}. Phone controls, navigation, calls, PDFs & study formulas still work cleanly."
+                centralBrain.formatActionOutcome(JarvisActionKind.SYSTEM_MODE, "offline_on", true, preferredAddress = preferredAddr())
             }
             command.contains("go online") || command.contains("disable offline mode") || command.contains("exit offline mode") -> {
                 vaultRepository.updateSettings { it.copy(offlineModeForced = false) }
-                "Online Auto Mode restored, ${preferredAddr()}!"
+                centralBrain.formatActionOutcome(JarvisActionKind.SYSTEM_MODE, "offline_off", true, preferredAddress = preferredAddr())
             }
             command.contains("diagnose") || command.contains("self check") || command.contains("system diagnostic") -> {
                 val audit = com.example.intelligence.JarvisSelfUnderstandingEngine.runSelfDiagnosticAudit(applicationContext)
-                "System check complete, ${preferredAddr()}: ${audit.scorePercent}% health. ${audit.summaryText.take(180)}"
+                centralBrain.formatActionOutcome(JarvisActionKind.DIAGNOSTICS, "System check", true, "${audit.scorePercent}% health", preferredAddress = preferredAddr())
             }
             command.contains("night review") || command.contains("good night review") -> {
                 triggerBackgroundNightReview()
@@ -2036,13 +2357,19 @@ class JarvisBackgroundService : Service() {
             }
             command.contains("autopilot status") || command.contains("phone status") -> {
                 val netStr = if (phoneControlManager.isNetworkConnected()) "Online" else "Offline"
-                "Autopilot active, ${preferredAddr()}: Battery ${phoneControlManager.getBatteryPercent()}%, Network $netStr, Bluetooth ${if (phoneControlManager.isBluetoothEnabled()) "ON" else "OFF"}."
+                centralBrain.formatActionOutcome(
+                    JarvisActionKind.DEVICE_SETTING,
+                    "phone status",
+                    true,
+                    "Battery ${phoneControlManager.getBatteryPercent()}%, Network $netStr, Bluetooth ${if (phoneControlManager.isBluetoothEnabled()) "ON" else "OFF"}",
+                    preferredAddress = preferredAddr()
+                )
             }
             command.contains("read my email") || command.contains("check email") || command.contains("new email") || command.contains("newest email") -> {
                 val emails = JarvisNotificationListenerService.getLatestEmails(3)
                 if (emails.isEmpty()) {
-                    "No unread Gmail/email notification captured yet, ${preferredAddr()}. Opening Gmail!"
-                        .also { phoneControlManager.openExternalApp("gmail") }
+                    val res = phoneControlManager.openAppVerified("gmail")
+                    centralBrain.formatActionOutcome(JarvisActionKind.APP_LAUNCH, "Gmail", res.success, "No unread email notification yet; opening Gmail", preferredAddress = preferredAddr())
                 } else {
                     emails.joinToString(". ") { "${it.appName} from ${it.senderOrTitle}: ${it.body.take(120)}" }
                 }
@@ -2058,12 +2385,12 @@ class JarvisBackgroundService : Service() {
             command.startsWith("search google for ") || command.startsWith("search google ") || command.startsWith("google ") -> {
                 val q = commandRaw.replace(Regex("^(?:search\\s+)?google(?:\\s+for)?\\s+", RegexOption.IGNORE_CASE), "").trim()
                 if (q.isBlank()) {
-                    phoneControlManager.openUrlInBrowser("https://www.google.com")
-                    "Opened Google in Chrome, ${preferredAddr()}."
+                    val res = phoneControlManager.openBrowserVerified("https://www.google.com")
+                    centralBrain.formatActionOutcome(JarvisActionKind.APP_LAUNCH, "Google", res.success, res.userMessage, preferredAddress = preferredAddr())
                 } else {
                     val encoded = java.net.URLEncoder.encode(q, "UTF-8")
-                    phoneControlManager.openUrlInBrowser("https://www.google.com/search?q=$encoded")
-                    "Searching Google for \"$q\" in your browser, ${preferredAddr()}!"
+                    val res = phoneControlManager.openBrowserVerified("https://www.google.com/search?q=$encoded")
+                    centralBrain.formatActionOutcome(JarvisActionKind.APP_LAUNCH, "Search $q", res.success, res.userMessage, preferredAddress = preferredAddr())
                 }
             }
             command.startsWith("send sms to ") || command.startsWith("text ") -> {
@@ -2114,7 +2441,7 @@ class JarvisBackgroundService : Service() {
                     else -> 0.6f
                 }
                 phoneControlManager.applySystemBrightness(null, lvl)
-                "Brightness adjusted, ${preferredAddr()}."
+                centralBrain.formatActionOutcome(JarvisActionKind.BRIGHTNESS, "${(lvl * 100).toInt()}%", true, "${(lvl * 100).toInt()}%", preferredAddress = preferredAddr())
             }
             command.startsWith("tap ") || command.startsWith("click ") -> {
                 val target = commandRaw.replace(Regex("^(?:tap|click)\\s+", RegexOption.IGNORE_CASE), "").trim()
@@ -2132,7 +2459,7 @@ class JarvisBackgroundService : Service() {
             command.contains("hotspot") || command.contains("tether") -> phoneControlManager.controlHotspot(turnOn)
             command.contains("flashlight") || command.contains("torch") || command.contains("on light") || command.contains("off light") -> {
                 val ok = phoneControlManager.setFlashlight(turnOn)
-                if (ok) "Torch is ${if (turnOn) "ON" else "OFF"}, ${preferredAddr()}." else "Torch unavailable, ${preferredAddr()}."
+                centralBrain.formatActionOutcome(JarvisActionKind.FLASHLIGHT, if (turnOn) "on" else "off", ok, if (turnOn) "on" else "off", preferredAddress = preferredAddr())
             }
             command.contains("remove silent") || command.contains("unmute") || command.contains("sound on") ||
                 command.contains("silent off") || command.contains("normal mode") -> {
@@ -2147,12 +2474,21 @@ class JarvisBackgroundService : Service() {
             command.contains("do not disturb") || command.contains("dnd") -> phoneControlManager.controlDoNotDisturb(turnOn)
             command.contains("airplane") -> phoneControlManager.controlAirplaneMode(turnOn)
             command.contains("location") || command.contains("gps") -> phoneControlManager.controlLocation(turnOn)
+            command.contains("connect") && (command.contains("earbud") || command.contains("bud") || command.contains("headphone") || command.contains("headset") || command.contains("airpod") || command.contains("bluetooth")) ->
+                phoneControlManager.connectBluetoothAudioVerified(commandRaw.substringAfter("connect to", commandRaw.substringAfter("connect", "earbuds")).trim()).userMessage
             command.contains("bluetooth") -> phoneControlManager.setBluetoothEnabled(turnOn)
-            command.startsWith("play ") -> phoneControlManager.playSpecificSong(commandRaw.substringAfter("play ", "").trim())
+            command.contains("data") && (command.contains("spend") || command.contains("spent") || command.contains("usage") || command.contains("how much")) ->
+                phoneControlManager.getFormattedDataUsage()
+            command.contains("unlock my phone") || command.contains("unlock phone") || command == "unlock" || command.contains("wake screen") || command.contains("wake phone") ->
+                phoneControlManager.wakeOrUnlockScreen()
+            (command.contains("play ") && (command.contains("open music") || command.contains("open my music") || command.contains("by") || command.startsWith("play "))) && !command.contains("play store") && command != "play music" ->
+                phoneControlManager.playSpecificSong(commandRaw)
+            (command.startsWith("what is ") || command.startsWith("what's ") || command.startsWith("find ") || command.startsWith("search ") || command.startsWith("get ")) && command.contains("number") ->
+                phoneControlManager.lookupContactPhoneNumber(commandRaw)
             command.contains("pick call") || command.contains("answer call") -> phoneControlManager.answerOrRejectCall(true)
             command.contains("reject call") || command.contains("end call") -> phoneControlManager.answerOrRejectCall(false)
-            command.startsWith("call ") -> {
-                val who = commandRaw.substringAfter("call ", "").trim()
+            command.startsWith("call ") || command.startsWith("dial ") -> {
+                val who = commandRaw.replace(Regex("^(?:call|dial)\\s+", RegexOption.IGNORE_CASE), "").trim()
                 if (who.contains("missed", ignoreCase = true) || who.equals("back", ignoreCase = true)) {
                     val missed = phoneControlManager.getLatestMissedCallSender()
                     if (missed != null) phoneControlManager.callContactByName(missed)
@@ -2161,8 +2497,85 @@ class JarvisBackgroundService : Service() {
                     phoneControlManager.callContactByName(who)
                 }
             }
+            command in setOf("i know", "i already know", "i carried it", "noted", "got it") ->
+                com.example.intelligence.AcademicAndScheduleIntelligenceEngine
+                    .getInstance(applicationContext)
+                    .acknowledgeActiveReminders()
+            command in setOf("open it", "open notification", "open the notification", "open message", "open the message") -> {
+                val opened = JarvisNotificationListenerService.tryOpenLatestNotification()
+                if (opened != null) centralBrain.formatActionOutcome(JarvisActionKind.NOTIFICATION_ACTION, "open", true, opened.senderOrTitle, preferredAddress = preferredAddr())
+                else centralBrain.formatActionOutcome(JarvisActionKind.NOTIFICATION_ACTION, "open", false, "No active notification to open.", preferredAddress = preferredAddr())
+            }
+            command in setOf("delete it", "clear notification", "dismiss it", "dismiss notification", "clear alert") -> {
+                val dismissed = JarvisNotificationListenerService.dismissLatestNotification()
+                if (dismissed) centralBrain.formatActionOutcome(JarvisActionKind.NOTIFICATION_ACTION, "dismiss", true, preferredAddress = preferredAddr())
+                else centralBrain.formatActionOutcome(JarvisActionKind.NOTIFICATION_ACTION, "dismiss", false, "No notification found to dismiss.", preferredAddress = preferredAddr())
+            }
+            command in setOf("ignore it", "ignore notification", "ignore") ->
+                centralBrain.formatActionOutcome(JarvisActionKind.NOTIFICATION_ACTION, "ignore", true, preferredAddress = preferredAddr())
+            command.startsWith("reply the new message") || command.startsWith("reply new message") ||
+                (command.startsWith("reply ") && (command.contains("saying") || command.contains("say") || command.contains("that"))) -> {
+                val replyText = commandRaw.replace(
+                    Regex("^(?:please\\s+)?reply(?:\\s+(?:the|to|a)?\\s*(?:new|latest)?\\s*(?:whatsapp)?\\s*(?:message|notification)?)?\\s+(?:and\\s+say|saying|that|:)?\\s*", RegexOption.IGNORE_CASE),
+                    ""
+                ).trim()
+                if (replyText.isNotBlank()) {
+                    val inlineRes = JarvisNotificationListenerService.replyToLatestNotification(applicationContext, replyText)
+                    if (inlineRes != null && inlineRes.success) {
+                        inlineRes.userMessage
+                    } else {
+                        val opened = JarvisNotificationListenerService.tryOpenLatestNotification()
+                        if (opened != null) {
+                            phoneControlManager.typeIntoFocusedField(replyText)
+                            "Typed and replied \"$replyText\" to ${opened.senderOrTitle}, ${preferredAddr()}!"
+                        } else "Could not reply without an active notification, ${preferredAddr()}."
+                    }
+                } else null
+            }
+            command == "send email" || command == "send an email" || command == "draft email" || command == "draft an email" -> {
+                phoneControlManager.openEmailDraft("", "", "")
+                "Opened your email composer ready for your message, ${preferredAddr()}."
+            }
+            command.startsWith("navigate ") || command.startsWith("directions to ") || command.startsWith("route to ") ||
+                command.startsWith("take me to ") || command == "take me home" || command == "navigate home" ||
+                command == "route home" || command.contains("way home") || command.contains("how do i get home") ||
+                command.contains("directions home") || command.startsWith("what is the way to ") || command.startsWith("way to ") -> {
+                val dest = if (command.contains("home") && !command.contains("way to ")) {
+                    "Home"
+                } else {
+                    commandRaw.replace(
+                        Regex("^(what is the way to|way to|navigate to|directions to|route to|take me to|navigate|route)\\s+", RegexOption.IGNORE_CASE),
+                        ""
+                    ).trim()
+                }
+                navigationLocationEngine.launchNavigation(dest.ifBlank { "Home" }, null).userMessage
+            }
+            command.contains("nearest hospital") || command.contains("find nearby hospital") ||
+                command.contains("nearest school") || command.contains("nearby school") ||
+                command.contains("nearest university") || command.contains("nearest clinic") ||
+                command.contains("nearby clinic") || command.contains("nearby pharmacy") ||
+                command.contains("nearest pharmacy") || command.contains("nearby gas station") ||
+                command.contains("nearest bank") || command.contains("nearest atm") ||
+                command.contains("nearest police") || command.contains("nearest market") -> {
+                val service = when {
+                    command.contains("hospital") || command.contains("clinic") -> "hospital"
+                    command.contains("university") -> "university"
+                    command.contains("school") -> "school"
+                    command.contains("pharmacy") || command.contains("chemist") -> "pharmacy"
+                    command.contains("gas station") || command.contains("fuel") -> "gas station"
+                    command.contains("police") -> "police station"
+                    command.contains("bank") -> "bank"
+                    command.contains("atm") -> "atm"
+                    command.contains("market") -> "market"
+                    else -> "hospital"
+                }
+                navigationLocationEngine.launchNearbyServicesSearch(service, null).userMessage
+            }
             command.startsWith("open ") -> {
-                val target = commandRaw.substringAfter("open ", "").trim()
+                val target = commandRaw.substringAfter("open ", "")
+                    .replace(Regex("^(?:my|the)\\s+", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\s+(?:app|now|please|for me)$", RegexOption.IGNORE_CASE), "")
+                    .trim()
                 if (Regex("^https?://|\\.[a-z]{2,4}(?:/|$)", RegexOption.IGNORE_CASE).containsMatchIn(target)) {
                     phoneControlManager.openUrlInBrowser(target)
                     "Opened $target in Chrome, ${preferredAddr()}!"
@@ -2175,11 +2588,16 @@ class JarvisBackgroundService : Service() {
             command.startsWith("set a task for ") || command.startsWith("set a task ") ||
                 command.startsWith("set task for ") || command.startsWith("set task ") ||
                 command.contains("put this in our task") || command.contains("put this in out task") ||
-                command.contains("put this in my task") || command.startsWith("add task ") -> {
-                val taskTitle = commandRaw.replace(Regex("^(?:jarvis[,\\s]*)?(?:set\\s+(?:a\\s+)?task(?:\\s+for)?|put\\s+this\\s+in\\s+(?:our|out|my)\\s+task(?:s)?(?:\\s+to\\s+be\\s+done\\s+later)?|add\\s+task)\\s*", RegexOption.IGNORE_CASE), "").trim()
+                command.contains("put this in my task") || command.startsWith("add task ") ||
+                command.matches(Regex("^(?:add|put|save|create)\\s+.+?\\s+to\\s+(?:our|out|my|the)?\\s*tasks?$")) -> {
+                val taskTitle = commandRaw
+                    .replace(Regex("^(?:jarvis[,\\s]*)?(?:set\\s+(?:a\\s+)?task(?:\\s+for)?|put\\s+this\\s+in\\s+(?:our|out|my)\\s+task(?:s)?(?:\\s+to\\s+be\\s+done\\s+later)?|add\\s+task|(?:add|put|save|create))\\s*", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\s+to\\s+(?:our|out|my|the)?\\s*tasks?$", RegexOption.IGNORE_CASE), "")
+                    .trim()
                     .ifBlank { "Task to be done later" }
                 centralBrain.taskManager.createTask(taskTitle, "Today", listOf(com.example.intelligence.HelperAgentType.PLANNING))
-                "Set a task for \"$taskTitle\" in Management, ${preferredAddr()}. I will remind you later and delete it once completed!"
+                JarvisCommandBus.emitSilentSync(com.example.viewmodel.SilentSyncAction.AddTaskSilently(taskTitle, "Today"))
+                centralBrain.formatActionOutcome(JarvisActionKind.TASK_MANAGEMENT, "add", true, taskTitle, preferredAddress = preferredAddr())
             }
             command.contains("task is done") || command.contains("mark task done") || command.startsWith("complete task ") -> {
                 val targetTitle = commandRaw.replace(Regex("^(?:jarvis[,\\s]*)?(?:task\\s+is\\s+done|mark\\s+task\\s+(?:done|completed)|complete\\s+task)\\s*", RegexOption.IGNORE_CASE), "").trim()
@@ -2187,8 +2605,9 @@ class JarvisBackgroundService : Service() {
                 val target = if (targetTitle.isNotBlank()) tasks.firstOrNull { it.title.contains(targetTitle, ignoreCase = true) } else tasks.firstOrNull()
                 if (target != null) {
                     centralBrain.taskManager.cancelTask(target.id, "Task completed and deleted automatically")
-                    "Task \"${target.title}\" completed and deleted automatically, ${preferredAddr()}!"
-                } else "No matching task found to mark done, ${preferredAddr()}."
+                    JarvisCommandBus.emitSilentSync(com.example.viewmodel.SilentSyncAction.CompleteTaskSilently(target.title))
+                    centralBrain.formatActionOutcome(JarvisActionKind.TASK_MANAGEMENT, "complete", true, target.title, preferredAddress = preferredAddr())
+                } else centralBrain.formatActionOutcome(JarvisActionKind.TASK_MANAGEMENT, "complete", false, "No matching task found to mark done.", preferredAddress = preferredAddr())
             }
             command.startsWith("open chrome and log into ") || command.startsWith("open chrome and login to ") -> {
                 val portal = commandRaw.replace(Regex("^open\\s+chrome\\s+and\\s+log\\s*(?:in|into)\\s+(?:to\\s+)?", RegexOption.IGNORE_CASE), "").trim()
@@ -2269,6 +2688,7 @@ class JarvisBackgroundService : Service() {
             scheduleServiceWatchdogRestart()
         }
         runCatching { unregisterReceiver(screenReceiver) }
+        runCatching { unregisterReceiver(packageChangeReceiver) }
         dismissSiriWakeHud()
         mainHandler.removeCallbacksAndMessages(null)
         restoreStandbyAudioStreams()

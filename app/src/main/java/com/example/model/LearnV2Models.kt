@@ -14,11 +14,12 @@ enum class LearnRoute {
 
 enum class StudyPersona(val label: String) {
     JARVIS_1_0("Jarvis 1.0"),
-    JARVIS_2_1("Jarvis 2.1");
+    JARVIS_2_1("Jarvis 2.1"),
+    JARVIS_3_0("Jarvis 3.0");
 
     companion object {
         fun fromRaw(raw: String?): StudyPersona =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: JARVIS_1_0
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) || it.label.equals(raw, ignoreCase = true) } ?: JARVIS_1_0
     }
 }
 

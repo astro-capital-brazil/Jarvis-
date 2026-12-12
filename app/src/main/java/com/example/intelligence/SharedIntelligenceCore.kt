@@ -118,7 +118,8 @@ object SharedIntelligenceCore {
         "good morning", "good afternoon", "good evening", "good day", "whats up", "what is up",
         "what up", "whats good", "what is good", "how far", "how are you", "how are u",
         "how you doing", "how u doing", "hows it going", "how is it going", "hows your day",
-        "how is your day", "you good", "all good", "how things", "how body", "how you dey"
+        "how is your day", "you good", "all good", "how things", "how body", "how you dey",
+        "waxup bby girl", "waxup", "watchu saying", "what you saying"
     )
 
     private val CASUAL_PHRASES = listOf(
@@ -154,16 +155,17 @@ object SharedIntelligenceCore {
             .trim()
         if (cleaned.isBlank()) return false
         if (cleaned in GREETING_SINGLE_WORDS || cleaned in GREETING_MULTI_PHRASES) return true
+        if (GREETING_MULTI_PHRASES.any { cleaned.contains(it) }) return true
 
         val words = cleaned.split(" ").filter { it.isNotBlank() }
-        if (words.size in 1..4) {
+        if (words.size in 1..6) {
             val nonVocatives = words.filterNot { it in GREETING_VOCATIVES }
             val nonVocativeJoined = nonVocatives.joinToString(" ")
-            if (nonVocativeJoined in GREETING_SINGLE_WORDS || nonVocativeJoined in GREETING_MULTI_PHRASES) {
+            if (nonVocativeJoined in GREETING_SINGLE_WORDS || nonVocativeJoined in GREETING_MULTI_PHRASES || GREETING_MULTI_PHRASES.any { nonVocativeJoined.contains(it) }) {
                 return true
             }
             if (words.first() in GREETING_SINGLE_WORDS &&
-                words.drop(1).all { it in GREETING_VOCATIVES || it in setOf("up", "there") }
+                words.drop(1).all { it in GREETING_VOCATIVES || it in setOf("up", "there", "girl", "boy", "bro") }
             ) {
                 return true
             }

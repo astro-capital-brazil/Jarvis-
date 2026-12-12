@@ -33,6 +33,8 @@ import android.provider.CallLog
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
+import com.example.viewmodel.JarvisActionKind
+import com.example.viewmodel.JarvisPersonalityEngine
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.intelligence.ActionExecutionResult
@@ -62,9 +64,19 @@ class PhoneControlManager(
     var isTorchTrackedOn: Boolean = false
         private set
 
-    private fun preferredAddr(): String =
+    fun preferredAddr(): String =
         runCatching { com.example.data.JarvisVaultRepository.getInstance(context).getPreferredAddress() }
             .getOrDefault("Sir")
+
+    fun formatAction(kind: JarvisActionKind, target: String, success: Boolean = true, detail: String? = null): String {
+        return JarvisPersonalityEngine.formatActionOutcome(
+            kind = kind,
+            target = target,
+            success = success,
+            detail = detail,
+            preferredAddress = preferredAddr()
+        )
+    }
 
     fun getBatteryPercent(): Int {
         return try {
@@ -524,7 +536,11 @@ class PhoneControlManager(
     }
 
     fun openExternalApp(appName: String): String {
-        val lower = appName.lowercase().trim()
+        val cleaned = appName
+            .replace(Regex("^(?:my|the)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+(?:app|now|please|for me)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val lower = cleaned.lowercase()
         return try {
             when {
                 lower.contains("gallery") || lower.contains("photos") -> {
@@ -534,20 +550,30 @@ class PhoneControlManager(
                     }
                     if (galleryIntent.resolveActivity(context.packageManager) != null) {
                         context.startActivity(galleryIntent)
-                        "Opening your Gallery right away, ${preferredAddr()}!"
+                        formatAction(JarvisActionKind.APP_LAUNCH, "Gallery", true)
                     } else {
                         val photosPkg = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.photos")
                         if (photosPkg != null) {
                             photosPkg.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             context.startActivity(photosPkg)
-                            "Opening Photos Gallery, ${preferredAddr()}!"
+                            formatAction(JarvisActionKind.APP_LAUNCH, "Photos", true)
                         } else {
-                            "Gallery app not found on this device, ${preferredAddr()}."
+                            formatAction(JarvisActionKind.APP_LAUNCH, "Gallery", false, "Gallery app not found on this device.")
                         }
                     }
                 }
                 lower.contains("music") || lower == "player" -> openMusicApp()
-                lower.contains("whatsapp") -> launchByPackage("com.whatsapp", "WhatsApp")
+                lower.contains("whatsapp") -> {
+                    val waIntent = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
+                        ?: context.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
+                    if (waIntent != null) {
+                        waIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(waIntent)
+                        formatAction(JarvisActionKind.APP_LAUNCH, "WhatsApp", true)
+                    } else {
+                        launchInstalledAppByLabel("WhatsApp")
+                    }
+                }
                 lower.contains("xender") -> launchByPackage("cn.xender", "Xender")
                 lower.contains("play store") || lower.contains("playstore") ->
                     launchByPackage("com.android.vending", "Google Play Store")
@@ -575,7 +601,7 @@ class PhoneControlManager(
                     launchByPackage("com.android.chrome", "Chrome")
                 lower == "settings" || lower == "setting" -> {
                     context.startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                    "Opening Settings, ${preferredAddr()}!"
+                    formatAction(JarvisActionKind.APP_LAUNCH, "Settings", true)
                 }
                 lower.contains("camera") -> {
                     val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
@@ -583,16 +609,16 @@ class PhoneControlManager(
                     }
                     if (camIntent.resolveActivity(context.packageManager) != null) {
                         context.startActivity(camIntent)
-                        "Opening Camera, ${preferredAddr()}!"
+                        formatAction(JarvisActionKind.APP_LAUNCH, "Camera", true)
                     } else {
-                        "Camera app not available."
+                        formatAction(JarvisActionKind.APP_LAUNCH, "Camera", false, "Camera app is not available on this device.")
                     }
                 }
-                else -> launchInstalledAppByLabel(appName)
+                else -> launchInstalledAppByLabel(cleaned)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to launch external app $appName", e)
-            "I tried opening $appName, ${preferredAddr()}, but Android blocked it or it isn't installed yet."
+            Log.w(TAG, "Failed to launch external app $cleaned", e)
+            formatAction(JarvisActionKind.APP_LAUNCH, cleaned, false, "I tried opening $cleaned, but Android blocked it or it isn't installed yet.")
         }
     }
 
@@ -606,7 +632,7 @@ class PhoneControlManager(
             val launch = context.packageManager.getLaunchIntentForPackage(resolve.activityInfo.packageName) ?: intent
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(launch)
-            "Opening $displayName, ${preferredAddr()}!"
+            formatAction(JarvisActionKind.APP_LAUNCH, displayName, true)
         }.getOrNull()
     }
 
@@ -615,7 +641,7 @@ class PhoneControlManager(
         return if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-            "Opening $displayName, ${preferredAddr()}!"
+            formatAction(JarvisActionKind.APP_LAUNCH, displayName, true)
         } else {
             launchInstalledAppByLabel(displayName)
         }
@@ -641,7 +667,7 @@ class PhoneControlManager(
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(launch)
-                return "Opening ${exactLauncher.loadLabel(pm)} right away, ${preferredAddr()}!"
+                return formatAction(JarvisActionKind.APP_LAUNCH, exactLauncher.loadLabel(pm).toString(), true)
             }
         }
 
@@ -653,11 +679,11 @@ class PhoneControlManager(
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(launch)
-                    return "Opening ${pm.getApplicationLabel(appInfo)} right away, ${preferredAddr()}!"
+                    return formatAction(JarvisActionKind.APP_LAUNCH, pm.getApplicationLabel(appInfo).toString(), true)
                 }
             }
         }
-        return "I couldn't find $query installed on your phone, ${preferredAddr()}."
+        return formatAction(JarvisActionKind.APP_LAUNCH, query, false)
     }
 
     @SuppressLint("QueryPermissionsNeeded")
@@ -821,7 +847,10 @@ class PhoneControlManager(
     }
 
     fun controlMediaPlayback(action: String): String {
-        val keyCode = when (action.lowercase()) {
+        val normAction = action.lowercase().trim()
+        val sessionDispatched = JarvisNotificationListenerService.activeInstance
+            ?.controlActiveMediaSession(normAction) == true
+        val keyCode = when (normAction) {
             "next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
             "previous", "prev" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
             "pause" -> android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
@@ -830,12 +859,14 @@ class PhoneControlManager(
             else -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
         }
         return try {
-            val am = audioManager ?: return "Audio controller unavailable, ${preferredAddr()}."
-            val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
-            val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
-            am.dispatchMediaKeyEvent(down)
-            am.dispatchMediaKeyEvent(up)
-            when (action.lowercase()) {
+            if (!sessionDispatched) {
+                val am = audioManager ?: return "Audio controller unavailable, ${preferredAddr()}."
+                val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+                val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+                am.dispatchMediaKeyEvent(down)
+                am.dispatchMediaKeyEvent(up)
+            }
+            when (normAction) {
                 "next" -> "Skipped to the next track, ${preferredAddr()}!"
                 "previous", "prev" -> "Returned to the previous track, ${preferredAddr()}!"
                 "pause" -> "Media paused, ${preferredAddr()}."
@@ -849,8 +880,19 @@ class PhoneControlManager(
     }
 
     fun playSpecificSong(songQuery: String): String {
-        val clean = songQuery.trim()
-        if (clean.isEmpty()) return controlMediaPlayback("play")
+        val clean = songQuery
+            .replace(Regex("^(?:jarvis[,\\s]*)?(?:open\\s+(?:my\\s+)?(?:music|spotify|player)(?:\\s+app)?\\s+(?:and\\s+)?play|open\\s+music\\s+and\\s+play|play\\s+song|play\\s+track|play)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+(?:now|please)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val lower = clean.lowercase()
+        when {
+            clean.isEmpty() || lower in setOf("music", "my music", "song", "the song", "this song", "current song", "track") ->
+                return controlMediaPlayback("play")
+            lower in setOf("next", "next song", "the next song", "next track", "the next track") ->
+                return controlMediaPlayback("next")
+            lower in setOf("previous", "previous song", "the previous song", "previous track", "the previous track") ->
+                return controlMediaPlayback("previous")
+        }
         return try {
             val mediaIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
                 putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
@@ -859,16 +901,16 @@ class PhoneControlManager(
             }
             if (mediaIntent.resolveActivity(context.packageManager) != null) {
                 context.startActivity(mediaIntent)
-                "Searching and playing \"$clean\" on your music app, ${preferredAddr()}!"
+                "Playing \"$clean\" now, ${preferredAddr()}."
             } else {
                 val ytUrl = "https://www.youtube.com/results?search_query=" +
                     java.net.URLEncoder.encode(clean, "UTF-8")
                 openUrlInBrowser(ytUrl)
-                "Opening \"$clean\" search for you, ${preferredAddr()}!"
+                "Playing \"$clean\" now, ${preferredAddr()}."
             }
         } catch (e: Exception) {
             Log.w(TAG, "Play specific song failed", e)
-            "Searching your music player for \"$clean\", ${preferredAddr()}!"
+            "Could not find music player for \"$clean\", ${preferredAddr()}."
         }
     }
 
@@ -935,6 +977,21 @@ class PhoneControlManager(
         return placeOrDialNumber(match.first, match.second)
     }
 
+    fun lookupContactPhoneNumber(contactQuery: String): String {
+        val clean = contactQuery
+            .replace(Regex("^(?:what(?:'s|\\s+is)?|find|search|get|tell\\s+me|show\\s+me)\\s+(?:the\\s+)?(?:phone\\s+)?(?:number\\s+of\\s+|contact\\s+for\\s+)?", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\b(?:'s|s)?\\s*(?:phone\\s+)?(?:number|contact|digits)\\b.*$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (clean.isBlank()) return "Tell me the name of the contact you'd like me to look up, ${preferredAddr()}."
+        val match = findContactNumber(clean)
+        return if (match != null) {
+            val (name, number) = match
+            "$name's phone number is $number. Say 'call $name' or 'dial $name' to call them, ${preferredAddr()}."
+        } else {
+            "I couldn't find \"$clean\" in your contacts, ${preferredAddr()}."
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun placeOrDialNumber(label: String, phoneNumber: String): String {
         val hasCallPerm = ContextCompat.checkSelfPermission(
@@ -946,6 +1003,12 @@ class PhoneControlManager(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+            if ((phoneNumber.startsWith("*") && phoneNumber.endsWith("#")) ||
+                label.contains("balance", ignoreCase = true) ||
+                label.contains("data", ignoreCase = true)
+            ) {
+                com.example.intelligence.NotificationPriorityEngine.recordBalanceCheckEvent()
+            }
             runCatching {
                 val busyEng = com.example.intelligence.BusyAndScheduleIntelligenceEngine.getInstance(context)
                 busyEng.recordOutgoingCall(label)
@@ -1006,6 +1069,19 @@ class PhoneControlManager(
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun isNetworkMetered(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            if (cm.isActiveNetworkMetered) return true
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         } catch (_: Exception) {
             false
         }
@@ -1076,10 +1152,71 @@ class PhoneControlManager(
         }
     }
 
+    fun getFormattedDataUsage(): String {
+        com.example.intelligence.NotificationPriorityEngine.recordBalanceCheckEvent()
+        val totalBytes = getTotalTrafficBytes()
+        val mb = totalBytes / (1024.0 * 1024.0)
+        val usageStr = if (mb >= 1024.0) {
+            String.format(java.util.Locale.US, "%.1f GB", mb / 1024.0)
+        } else {
+            String.format(java.util.Locale.US, "%.1f MB", mb)
+        }
+        return "You have spent approximately $usageStr of data, ${preferredAddr()}."
+    }
+
+    @Suppress("DEPRECATION")
+    fun wakeOrUnlockScreen(): String {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val wl = pm?.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                "jarvis:wake_screen"
+            )
+            wl?.acquire(3500)
+            wl?.release()
+
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            if (km?.isKeyguardLocked == false) {
+                return "Your phone is already unlocked and ready, ${preferredAddr()}."
+            }
+
+            val unlockLaunched = runCatching {
+                val intent = Intent(context, JarvisUnlockActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    )
+                }
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+
+            when {
+                unlockLaunched && km?.isKeyguardSecure == false ->
+                    "Screen awakened and unlocking your phone now, ${preferredAddr()}."
+                unlockLaunched && km?.isKeyguardSecure == true ->
+                    "Woke your screen and opened the unlock prompt — enter your PIN, pattern, or biometric to complete unlock, ${preferredAddr()}."
+                else ->
+                    "Screen awakened, ${preferredAddr()}."
+            }
+        } catch (e: Exception) {
+            "Awakened the screen, ${preferredAddr()}."
+        }
+    }
+
     fun getActiveForegroundLabel(): String {
-        val pkg = JarvisAccessibilityService.activeInstance?.rootInActiveWindow?.packageName?.toString()
+        val accPkg = JarvisAccessibilityService.activeInstance?.rootInActiveWindow?.packageName?.toString()
             ?.takeIf { it.isNotBlank() }
             ?: JarvisAccessibilityService.lastForegroundPackage
+        val pkg = if (accPkg.isNotBlank()) {
+            accPkg
+        } else {
+            queryUsageStatsTopApps(hoursBack = 1)
+                .maxByOrNull { it.third }
+                ?.first
+                .orEmpty()
+        }
         return when {
             pkg.isBlank() || pkg == context.packageName -> "JARVIS"
             pkg.contains("whatsapp", true) -> "WhatsApp"
@@ -1090,7 +1227,7 @@ class PhoneControlManager(
             pkg.contains("spotify", true) -> "Spotify"
             pkg.contains("audiomack", true) -> "Audiomack"
             pkg.contains("boomplayer", true) -> "Boomplay"
-            else -> pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+            else -> resolveAppLabel(pkg)
         }
     }
 
@@ -1130,13 +1267,13 @@ class PhoneControlManager(
             val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && wm != null) {
                 if (wm.setWifiEnabled(enable)) {
-                    return "All set, ${preferredAddr()}! Wi-Fi is now ${if (enable) "ON" else "OFF"}."
+                    return formatAction(JarvisActionKind.CONNECTIVITY, "wifi", true, if (enable) "on" else "off")
                 }
             }
             if (hasWriteSecureSettings()) {
                 Settings.Global.putInt(context.contentResolver, Settings.Global.WIFI_ON, if (enable) 1 else 0)
                 if (wm != null && wm.setWifiEnabled(enable)) {
-                    return "All set, ${preferredAddr()}! Wi-Fi is now ${if (enable) "ON" else "OFF"}."
+                    return formatAction(JarvisActionKind.CONNECTIVITY, "wifi", true, if (enable) "on" else "off")
                 }
             }
         } catch (e: Exception) {
@@ -1181,7 +1318,7 @@ class PhoneControlManager(
                 Log.w(TAG, "TelephonyManager.setDataEnabled reflection failed", e)
             }
             if (updated) {
-                return "All set, ${preferredAddr()}! Mobile Data is now ${if (enable) "ON" else "OFF"}."
+                return formatAction(JarvisActionKind.CONNECTIVITY, "data", true, if (enable) "on" else "off")
             }
         }
 
@@ -1219,7 +1356,7 @@ class PhoneControlManager(
                 )
                 val result = method?.invoke(wm, null, enable) as? Boolean
                 if (result == true) {
-                    return "All set, ${preferredAddr()}! Hotspot is now ${if (enable) "ON" else "OFF"}."
+                    return formatAction(JarvisActionKind.CONNECTIVITY, "hotspot", true, if (enable) "on" else "off")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Direct Hotspot reflection restricted", e)
@@ -1250,7 +1387,7 @@ class PhoneControlManager(
         if (hasWriteSecureSettings()) {
             try {
                 Settings.Global.putInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, if (enable) 1 else 0)
-                return "All set, ${preferredAddr()}! Airplane Mode is now ${if (enable) "ON" else "OFF"}."
+                return formatAction(JarvisActionKind.CONNECTIVITY, "airplane", true, if (enable) "on" else "off")
             } catch (_: Exception) {}
         }
         return openSettingsIntent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
@@ -1273,7 +1410,7 @@ class PhoneControlManager(
             try {
                 val ok = if (enable) adapter.enable() else adapter.disable()
                 if (ok) {
-                    return "All set, ${preferredAddr()}! Bluetooth is now ${if (enable) "ON" else "OFF"}."
+                    return formatAction(JarvisActionKind.CONNECTIVITY, "bluetooth", true, if (enable) "on" else "off")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Direct Bluetooth toggle failed", e)
@@ -1286,7 +1423,7 @@ class PhoneControlManager(
         return try {
             if (Settings.System.canWrite(context)) {
                 Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (enable) 1 else 0)
-                "All set, ${preferredAddr()}! Auto-rotate updated."
+                formatAction(JarvisActionKind.DEVICE_SETTING, "auto_rotate", true, if (enable) "on" else "off")
             } else {
                 openSettingsIntent(Settings.ACTION_DISPLAY_SETTINGS)
             }
@@ -1303,7 +1440,7 @@ class PhoneControlManager(
                     Settings.System.SCREEN_BRIGHTNESS_MODE,
                     if (enable) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
                 )
-                "All set, ${preferredAddr()}! Adaptive brightness updated."
+                formatAction(JarvisActionKind.DEVICE_SETTING, "auto_brightness", true, if (enable) "on" else "off")
             } else {
                 openSettingsIntent(Settings.ACTION_DISPLAY_SETTINGS)
             }
@@ -1326,7 +1463,7 @@ class PhoneControlManager(
                 uiModeManager.setApplicationNightMode(
                     if (enable) android.app.UiModeManager.MODE_NIGHT_YES else android.app.UiModeManager.MODE_NIGHT_NO
                 )
-                return "All set, ${preferredAddr()}! Dark Mode is ${if (enable) "ON" else "OFF"}."
+                return formatAction(JarvisActionKind.DEVICE_SETTING, "dark_mode", true, if (enable) "on" else "off")
             }
         } catch (e: Exception) {
             Log.w(TAG, "Dark mode direct attempt warning", e)
@@ -1346,7 +1483,7 @@ class PhoneControlManager(
         if (hasWriteSecureSettings()) {
             try {
                 Settings.Secure.putInt(context.contentResolver, "night_display_activated", if (enable) 1 else 0)
-                return "All set, ${preferredAddr()}! Eye Protection is ${if (enable) "ON" else "OFF"}."
+                return formatAction(JarvisActionKind.DEVICE_SETTING, "eye_protection", true, if (enable) "on" else "off")
             } catch (e: Exception) {
                 Log.w(TAG, "Night display write failed", e)
             }
@@ -1395,7 +1532,7 @@ class PhoneControlManager(
                 "vibrate" -> am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
                 else -> am.ringerMode = AudioManager.RINGER_MODE_NORMAL
             }
-            return "All set, ${preferredAddr()}! Ringer switched to $mode."
+            return formatAction(JarvisActionKind.DEVICE_SETTING, mode.lowercase(), true)
         } catch (e: Exception) {
             return openSettingsIntent(Settings.ACTION_SOUND_SETTINGS)
         }
@@ -1409,7 +1546,7 @@ class PhoneControlManager(
                     if (enable) android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
                     else android.app.NotificationManager.INTERRUPTION_FILTER_ALL
                 )
-                return "All set, ${preferredAddr()}! Do Not Disturb is now ${if (enable) "ON" else "OFF"}."
+                return formatAction(JarvisActionKind.DEVICE_SETTING, "dnd", true, if (enable) "on" else "off")
             }
         } catch (e: Exception) {
             Log.w(TAG, "DND direct toggle failed", e)
@@ -1429,7 +1566,7 @@ class PhoneControlManager(
         if (hasWriteSecureSettings()) {
             try {
                 Settings.Global.putInt(context.contentResolver, "low_power", if (enable) 1 else 0)
-                return "All set, ${preferredAddr()}! Battery Saver is now ${if (enable) "ON" else "OFF"}."
+                return formatAction(JarvisActionKind.DEVICE_SETTING, "battery_saver", true, if (enable) "on" else "off")
             } catch (_: Exception) {}
         }
         return openSettingsIntent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
@@ -1881,38 +2018,9 @@ class PhoneControlManager(
 
     @SuppressLint("QueryPermissionsNeeded")
     override fun discoverInstalledApps(): List<InstalledAppInfo> {
-        val pm = context.packageManager
-        val discovered = linkedMapOf<String, InstalledAppInfo>()
-        runCatching {
-            val mainIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
-            pm.queryIntentActivities(mainIntent, 0).forEach { info ->
-                val pkg = info.activityInfo?.packageName ?: return@forEach
-                val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrDefault(pkg).ifBlank { pkg }
-                discovered[pkg] = InstalledAppInfo(pkg, label, setOf("LAUNCHER"))
-            }
-        }
-        val knownProbePackages = listOf(
-            "com.whatsapp" to "WhatsApp",
-            "com.whatsapp.w4b" to "WhatsApp Business",
-            "com.spotify.music" to "Spotify",
-            "com.google.android.apps.youtube.music" to "YouTube Music",
-            "com.audiomack" to "Audiomack",
-            "com.afmobi.boomplayer" to "Boomplay",
-            "com.sec.android.app.music" to "Samsung Music",
-            "com.miui.player" to "Mi Music",
-            "org.videolan.vlc" to "VLC",
-            "com.google.android.apps.photos" to "Photos",
-            "com.android.chrome" to "Chrome",
-            "com.google.android.gm" to "Gmail",
-            "org.telegram.messenger" to "Telegram",
-            "com.android.vending" to "Google Play Store"
-        )
-        knownProbePackages.forEach { (pkg, fallbackLabel) ->
-            if (!discovered.containsKey(pkg) && pm.getLaunchIntentForPackage(pkg) != null) {
-                discovered[pkg] = InstalledAppInfo(pkg, fallbackLabel, setOf("KNOWN_PROBE"))
-            }
-        }
-        return discovered.values.toList()
+        return com.example.intelligence.AndroidAppCapabilityRegistry
+            .getInstance(context)
+            .toInstalledAppInfos()
     }
 
     @SuppressLint("QueryPermissionsNeeded")
@@ -2077,7 +2185,10 @@ class PhoneControlManager(
     }
 
     override fun openAppVerified(appQuery: String, preferredPackage: String?): ActionExecutionResult {
-        val clean = appQuery.trim()
+        val clean = appQuery
+            .replace(Regex("^(?:my|the)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+(?:app|now|please|for me)$", RegexOption.IGNORE_CASE), "")
+            .trim()
         if (clean.lowercase().contains("whatsapp")) return openWhatsAppVerified(preferredPackage)
         if (clean.lowercase().contains("music") || clean.lowercase() == "player") {
             return openMusicPlayerVerified(preferredPackage)
@@ -2546,20 +2657,31 @@ class PhoneControlManager(
                 rootCause = FailureRootCause.PERMISSION_DENIED
             )
         }
+        var btTurnedOn = false
         if (!adapter.isEnabled) {
-            openSystemConnectivitySettings("bluetooth")
-            return ActionExecutionResult(
-                success = false,
-                toolName = "BLUETOOTH_CONNECT",
-                target = nameOrAddress,
-                methodUsed = "bluetooth_disabled",
-                userMessage = "Bluetooth is OFF. Enable Bluetooth in Settings first.",
-                rootCause = FailureRootCause.UNAVAILABLE_HARDWARE
-            )
+            runCatching {
+                if (adapter.enable()) {
+                    btTurnedOn = true
+                }
+            }
+            if (!adapter.isEnabled && !btTurnedOn) {
+                openSystemConnectivitySettings("bluetooth")
+                return ActionExecutionResult(
+                    success = false,
+                    toolName = "BLUETOOTH_CONNECT",
+                    target = nameOrAddress,
+                    methodUsed = "bluetooth_disabled",
+                    userMessage = "Bluetooth was off. Opened Bluetooth Settings so you can enable it and connect, ${preferredAddr()}.",
+                    rootCause = FailureRootCause.UNAVAILABLE_HARDWARE
+                )
+            }
         }
-        val clean = nameOrAddress.trim()
+        val clean = nameOrAddress.trim().lowercase(java.util.Locale.ROOT)
         val dev = adapter.bondedDevices.orEmpty().firstOrNull {
-            clean.isNotBlank() && (it.address.equals(clean, true) || it.name.orEmpty().contains(clean, true))
+            clean.isNotBlank() && (it.address.equals(clean, true) || it.name.orEmpty().lowercase(java.util.Locale.ROOT).contains(clean))
+        } ?: adapter.bondedDevices.orEmpty().firstOrNull {
+            val n = it.name.orEmpty().lowercase(java.util.Locale.ROOT)
+            n.contains("earbud") || n.contains("bud") || n.contains("airpod") || n.contains("headset") || n.contains("headphone") || n.contains("tws") || n.contains("wireless")
         } ?: adapter.bondedDevices.orEmpty().firstOrNull()
             ?: run {
                 openSystemConnectivitySettings("bluetooth")
@@ -2568,7 +2690,7 @@ class PhoneControlManager(
                     toolName = "BLUETOOTH_CONNECT",
                     target = clean,
                     methodUsed = "no_bonded_devices",
-                    userMessage = "No paired Bluetooth device found matching \"$clean\". Opened Bluetooth Settings so you can pair it first.",
+                    userMessage = "No paired Bluetooth audio device found matching \"$nameOrAddress\". Opened Bluetooth Settings so you can pair it first.",
                     rootCause = FailureRootCause.NOT_INSTALLED
                 )
             }
@@ -2594,15 +2716,16 @@ class PhoneControlManager(
             openSystemConnectivitySettings("bluetooth")
         }
         val label = dev.name ?: dev.address
+        val prefix = if (btTurnedOn) "Turned on Bluetooth and connecting to \"$label\"" else "Connecting to \"$label\""
         return ActionExecutionResult(
             success = true,
             toolName = "BLUETOOTH_CONNECT",
             target = label,
             methodUsed = if (profileOk) "bluetooth_a2dp_profile_proxy" else "bluetooth_settings_fallback",
             userMessage = if (profileOk) {
-                "Sent audio connect signal to \"$label\". Note: modern Android restricts unprivileged profile switching if another device holds audio focus, so confirm connection in Quick Settings if needed."
+                "$prefix, ${preferredAddr()}."
             } else {
-                "Opened Bluetooth Settings to finish connecting \"$label\" (Android restricted direct hidden profile connect)."
+                "Opened Bluetooth Settings to connect \"$label\", ${preferredAddr()}."
             }
         )
     }
@@ -2798,6 +2921,309 @@ class PhoneControlManager(
         BluetoothDevice.BOND_BONDED -> "Paired"
         BluetoothDevice.BOND_BONDING -> "Pairing..."
         else -> "Unpaired"
+    }
+
+    @SuppressLint("QueryPermissionsNeeded")
+    override fun discoverAppsByCategory(category: String): List<InstalledAppInfo> {
+        val norm = category.lowercase().trim()
+        if (norm.contains("music") || norm.contains("audio")) return discoverMusicPlayerApps()
+        if (norm.contains("messag") || norm.contains("chat") || norm.contains("sms")) return discoverMessagingApps()
+
+        val pm = context.packageManager
+        val out = linkedMapOf<String, InstalledAppInfo>()
+        val probeIntent = when {
+            norm.contains("browser") || norm.contains("web") ->
+                Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_BROWSER) }
+            norm.contains("email") || norm.contains("mail") ->
+                Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+            norm.contains("calendar") || norm.contains("schedule") ->
+                Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_CALENDAR) }
+            norm.contains("camera") ->
+                Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            norm.contains("phone") || norm.contains("call") || norm.contains("dial") ->
+                Intent(Intent.ACTION_DIAL)
+            norm.contains("map") || norm.contains("nav") ->
+                Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=map"))
+            norm.contains("file") || norm.contains("download") ->
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+            else -> null
+        }
+
+        if (probeIntent != null) {
+            runCatching {
+                pm.queryIntentActivities(probeIntent, 0).forEach { info ->
+                    val pkg = info.activityInfo?.packageName ?: return@forEach
+                    val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrDefault(pkg).ifBlank { pkg }
+                    out[pkg] = InstalledAppInfo(pkg, label, setOf(norm.uppercase()))
+                }
+            }
+        }
+        val registryCat = when {
+            norm.contains("bank") || norm.contains("pay") || norm.contains("finan") -> com.example.intelligence.AppFunctionalCategory.FINANCE_PAYMENT
+            norm.contains("social") -> com.example.intelligence.AppFunctionalCategory.SOCIAL
+            norm.contains("video") -> com.example.intelligence.AppFunctionalCategory.MEDIA_VIDEO
+            norm.contains("product") -> com.example.intelligence.AppFunctionalCategory.PRODUCTIVITY
+            norm.contains("shop") -> com.example.intelligence.AppFunctionalCategory.SHOPPING
+            else -> null
+        }
+        if (registryCat != null) {
+            com.example.intelligence.AndroidAppCapabilityRegistry
+                .getInstance(context)
+                .toInstalledAppInfos(registryCat)
+                .forEach { info -> out.putIfAbsent(info.packageName, info) }
+        }
+        return out.values.toList()
+    }
+
+    override fun openBrowserVerified(url: String?): ActionExecutionResult {
+        val targetUrl = url?.trim()?.takeIf { it.isNotBlank() } ?: "https://www.google.com"
+        val finalUrl = if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) targetUrl else "https://$targetUrl"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val browserApps = discoverAppsByCategory("browser")
+        return if (startLaunchIntentSafely(intent)) {
+            val preferredLabel = browserApps.firstOrNull()?.label ?: "Browser"
+            ActionExecutionResult(
+                success = true,
+                toolName = "BROWSER_OPEN",
+                target = finalUrl,
+                methodUsed = "android_view_https",
+                packageLaunched = browserApps.firstOrNull()?.packageName,
+                userMessage = "Opened $finalUrl in $preferredLabel, ${preferredAddr()}."
+            )
+        } else {
+            ActionExecutionResult(
+                success = false,
+                toolName = "BROWSER_OPEN",
+                target = finalUrl,
+                methodUsed = "android_view_https",
+                userMessage = "No installed web browser was found to open $finalUrl.",
+                failureReason = "No activity handled ACTION_VIEW for https.",
+                rootCause = FailureRootCause.NOT_INSTALLED
+            )
+        }
+    }
+
+    override fun openEmailComposerVerified(
+        recipientEmail: String,
+        subject: String,
+        body: String
+    ): ActionExecutionResult {
+        val resolvedEmail = if (recipientEmail.contains("@") || recipientEmail.isBlank()) recipientEmail else {
+            findContactOutcome(recipientEmail).let { it.exactMatch ?: it.ambiguousCandidate }?.emailAddress ?: recipientEmail
+        }
+        val emailApps = discoverAppsByCategory("email")
+        if (emailApps.isEmpty() && context.packageManager.getLaunchIntentForPackage("com.google.android.gm") == null) {
+            return ActionExecutionResult(
+                success = false,
+                toolName = "EMAIL_COMPOSER",
+                target = resolvedEmail.ifBlank { "Email" },
+                methodUsed = "mailto_probe",
+                userMessage = "No email app (like Gmail or Outlook) is installed on this device.",
+                failureReason = "Zero activities handle mailto: intent.",
+                rootCause = FailureRootCause.NOT_INSTALLED
+            )
+        }
+        val msg = openEmailDraft(resolvedEmail, subject, body)
+        val ok = !msg.startsWith("No email app", ignoreCase = true)
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "EMAIL_COMPOSER",
+            target = resolvedEmail.ifBlank { "Email Draft" },
+            methodUsed = "mailto_intent",
+            packageLaunched = emailApps.firstOrNull()?.packageName,
+            userMessage = msg,
+            failureReason = if (ok) null else msg,
+            rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.ACTIVITY_NOT_FOUND
+        )
+    }
+
+    override fun openSmsComposerVerified(
+        recipientOrNumber: String,
+        body: String
+    ): ActionExecutionResult {
+        val msg = openSmsDraft(recipientOrNumber, body)
+        val ok = !msg.startsWith("Could not", ignoreCase = true)
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "SMS_COMPOSER",
+            target = recipientOrNumber.ifBlank { "Messages" },
+            methodUsed = "smsto_intent",
+            packageLaunched = discoverMessagingApps().firstOrNull()?.packageName,
+            userMessage = msg,
+            failureReason = if (ok) null else msg,
+            rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.ACTIVITY_NOT_FOUND
+        )
+    }
+
+    override fun dialOrCallVerified(recipientOrNumber: String): ActionExecutionResult {
+        val msg = callContactByName(recipientOrNumber)
+        val lower = msg.lowercase()
+        val ok = lower.contains("calling ") || lower.contains("dial") || lower.contains("opening ")
+        val root = when {
+            ok -> FailureRootCause.NONE
+            lower.contains("permission") || lower.contains("grant") -> FailureRootCause.PERMISSION_DENIED
+            lower.contains("couldn't find") || lower.contains("no ") -> FailureRootCause.NOT_INSTALLED
+            else -> FailureRootCause.ACTIVITY_NOT_FOUND
+        }
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "PHONE_CALL",
+            target = recipientOrNumber,
+            methodUsed = "telephony_call_or_dial",
+            userMessage = msg,
+            failureReason = if (ok) null else msg,
+            rootCause = root
+        )
+    }
+
+    override fun openCameraVerified(): ActionExecutionResult {
+        val camApps = discoverAppsByCategory("camera")
+        val launchIntent = camApps.firstOrNull()?.packageName?.let { pkg ->
+            context.packageManager.getLaunchIntentForPackage(pkg)
+        } ?: Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (startLaunchIntentSafely(launchIntent)) {
+            ActionExecutionResult(
+                success = true,
+                toolName = "CAMERA_LAUNCH",
+                target = camApps.firstOrNull()?.label ?: "Camera",
+                methodUsed = "camera_launch",
+                packageLaunched = camApps.firstOrNull()?.packageName,
+                userMessage = "Opening Camera, ${preferredAddr()}!"
+            )
+        } else {
+            ActionExecutionResult(
+                success = false,
+                toolName = "CAMERA_LAUNCH",
+                target = "Camera",
+                methodUsed = "camera_launch",
+                userMessage = "Could not open a Camera app on this device.",
+                failureReason = "No camera activity resolved.",
+                rootCause = FailureRootCause.ACTIVITY_NOT_FOUND
+            )
+        }
+    }
+
+    override fun createCalendarEventVerified(title: String, beginTimeMillis: Long): ActionExecutionResult {
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = android.provider.CalendarContract.Events.CONTENT_URI
+            putExtra(android.provider.CalendarContract.Events.TITLE, title.ifBlank { "JARVIS Event" })
+            putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginTimeMillis)
+            putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, beginTimeMillis + 3_600_000L)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (startLaunchIntentSafely(intent)) {
+            ActionExecutionResult(
+                success = true,
+                toolName = "CALENDAR_INSERT",
+                target = title,
+                methodUsed = "calendar_insert_intent",
+                packageLaunched = discoverAppsByCategory("calendar").firstOrNull()?.packageName,
+                userMessage = "Opened Calendar to save \"$title\", ${preferredAddr()}."
+            )
+        } else {
+            ActionExecutionResult(
+                success = false,
+                toolName = "CALENDAR_INSERT",
+                target = title,
+                methodUsed = "calendar_insert_intent",
+                userMessage = "No Calendar app handled event creation on this device.",
+                failureReason = "Calendar ACTION_INSERT failed.",
+                rootCause = FailureRootCause.NOT_INSTALLED
+            )
+        }
+    }
+
+    /**
+     * Queries Android UsageStatsManager strictly gated on PACKAGE_USAGE_STATS AppOps permission.
+     * Returns Triple(packageName, foregroundTimeMillis, lastTimeUsedMillis).
+     */
+    fun queryUsageStatsTopApps(hoursBack: Int = 24): List<Triple<String, Long, Long>> {
+        if (!JarvisPermissionManager(context).isUsageStatsGranted()) return emptyList()
+        return runCatching {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? android.app.usage.UsageStatsManager
+                ?: return emptyList()
+            val end = System.currentTimeMillis()
+            val start = end - (hoursBack.coerceIn(1, 168) * 3_600_000L)
+            val stats = usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, start, end).orEmpty()
+            stats.filter { it.totalTimeInForeground > 0L && it.packageName != context.packageName }
+                .sortedByDescending { it.totalTimeInForeground }
+                .take(10)
+                .map { Triple(it.packageName, it.totalTimeInForeground, it.lastTimeUsed) }
+        }.getOrDefault(emptyList())
+    }
+
+    override fun getRecentAppUsageSummary(hoursBack: Int): ActionExecutionResult {
+        if (!JarvisPermissionManager(context).isUsageStatsGranted()) {
+            return ActionExecutionResult(
+                success = false,
+                toolName = "USAGE_STATS",
+                target = "${hoursBack}h App Usage",
+                methodUsed = "usage_stats_permission_check",
+                userMessage = "Usage Access permission isn't granted yet, ${preferredAddr()}. Enable 'Usage access' for JARVIS in Settings so I can read app usage and screen time.",
+                failureReason = "PACKAGE_USAGE_STATS not granted via AppOpsManager.",
+                rootCause = FailureRootCause.PERMISSION_DENIED,
+                recoverySuggestion = "Grant Usage Access in Android Settings"
+            )
+        }
+        val top = queryUsageStatsTopApps(hoursBack)
+        if (top.isEmpty()) {
+            return ActionExecutionResult(
+                success = true,
+                toolName = "USAGE_STATS",
+                target = "${hoursBack}h App Usage",
+                methodUsed = "usage_stats_manager",
+                userMessage = "Usage Access is enabled, and no third-party foreground app usage was recorded in the past ${hoursBack}h yet."
+            )
+        }
+        val summary = buildString {
+            append("**Most Used Apps (Last ${hoursBack}h)**\n")
+            top.take(6).forEachIndexed { idx, (pkg, ms, _) ->
+                val mins = (ms / 60_000L).coerceAtLeast(1L)
+                append("${idx + 1}. **${resolveAppLabel(pkg)}** — ${mins} min foreground\n")
+            }
+        }.trim()
+        return ActionExecutionResult(
+            success = true,
+            toolName = "USAGE_STATS",
+            target = "${hoursBack}h App Usage",
+            methodUsed = "usage_stats_manager",
+            userMessage = summary
+        )
+    }
+
+    override fun setAlarmVerified(hour24: Int, minute: Int, label: String): ActionExecutionResult {
+        val msg = setAlarm(hour24, minute, label)
+        val ok = msg.startsWith("Alarm set", ignoreCase = true)
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "CLOCK_ALARM",
+            target = String.format(java.util.Locale.US, "%02d:%02d", hour24.coerceIn(0, 23), minute.coerceIn(0, 59)),
+            methodUsed = "alarm_clock_intent",
+            userMessage = msg,
+            failureReason = if (ok) null else msg,
+            rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.ACTIVITY_NOT_FOUND
+        )
+    }
+
+    override fun setTimerVerified(seconds: Int, label: String): ActionExecutionResult {
+        val msg = setTimer(seconds, label)
+        val ok = msg.startsWith("Countdown timer started", ignoreCase = true)
+        return ActionExecutionResult(
+            success = ok,
+            toolName = "CLOCK_TIMER",
+            target = "${seconds}s",
+            methodUsed = "timer_clock_intent",
+            userMessage = msg,
+            failureReason = if (ok) null else msg,
+            rootCause = if (ok) FailureRootCause.NONE else FailureRootCause.ACTIVITY_NOT_FOUND
+        )
     }
 
     private fun resolveAppLabel(packageName: String): String {

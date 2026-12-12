@@ -265,6 +265,19 @@ class JarvisVaultRepository(context: Context) {
         return result.removedEntries
     }
 
+    fun purgeSpuriousCachedTimetableEntries() {
+        val current = getCachedTimetableSnapshot()
+        if (current.isEmpty()) return
+        val filtered = current.filterNot {
+            it.lecturer.equals("Screen Watcher", ignoreCase = true) ||
+                it.lecturer.equals("Auto-Captured", ignoreCase = true) ||
+                it.courseCode.equals("Captured Schedule", ignoreCase = true)
+        }
+        if (filtered.size != current.size) {
+            saveTimetableSnapshot(filtered)
+        }
+    }
+
     fun getLastNightReviewDate(): String =
         prefs.getString(KEY_LAST_NIGHT_REVIEW_DATE, "").orEmpty()
 

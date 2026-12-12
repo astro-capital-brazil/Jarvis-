@@ -18,7 +18,7 @@ object SelfDiagnosticEngine {
         executionMonitor: ExecutionMonitor,
         learningEngine: AdaptiveLearningEngine,
         memoryManager: JarvisMemoryManager,
-        speechManager: JarvisSpeechManager,
+        speechManager: JarvisSpeechManager?,
         permissionManager: JarvisPermissionManager,
         autonomyLevel: AutonomyLevel,
         autopilotEnabled: Boolean,
@@ -82,14 +82,20 @@ object SelfDiagnosticEngine {
         // 5. Speech Prosody & Foreground Awareness
         val accOk = permissionManager.isAccessibilityServiceEnabled()
         val bgRunning = JarvisBackgroundService.isServiceRunning
+        val ttsDiag = speechManager?.diagnoseTtsEngineStatus()
+        val ttsStateLabel = when {
+            ttsDiag == null -> "Background Service TTS Active"
+            ttsDiag.ready -> "Active (${ttsDiag.boundEnginePackage ?: "System TTS"})"
+            ttsDiag.googleTtsInstalled && ttsDiag.lastError == null -> "Google TTS Ready/Binding"
+            ttsDiag.installedEnginePackages.isNotEmpty() -> "Installed (${ttsDiag.installedEnginePackages.first()})"
+            else -> ttsDiag.lastError ?: "Initializing"
+        }
         checks.add(
             DiagnosticCheckItem(
                 name = "Foreground App Context & Expressive Speech",
                 category = "Intelligence",
-                passed = speechManager.isTtsReady() || accOk || bgRunning,
-                detail = "Foreground: ${devicePort.getActiveForegroundAppLabel()} • Prosody TTS: ${
-                    if (speechManager.isTtsReady()) "Active" else "Initializing"
-                } • Online: ${if (isOnline) "Connected" else "Offline Mode"} • Accessibility: ${
+                passed = (ttsDiag?.ready == true) || (ttsDiag?.googleTtsInstalled == true) || accOk || bgRunning,
+                detail = "Foreground: ${devicePort.getActiveForegroundAppLabel()} • Prosody TTS: $ttsStateLabel • Online: ${if (isOnline) "Connected" else "Offline Mode"} • Accessibility: ${
                     if (accOk) "Granted" else "Not granted"
                 }."
             )

@@ -62,13 +62,32 @@ class JarvisDiagnostics(
         )
 
         // 3. Text-to-Speech (TTS)
-        val ttsOk = speechManager.isTtsReady()
+        val ttsDiag = speechManager.diagnoseTtsEngineStatus()
+        if (!ttsDiag.ready && !ttsDiag.initializing && ttsDiag.installedEnginePackages.isNotEmpty()) {
+            speechManager.retryInitIfNeeded(preferGoogleTts = true)
+        }
+        val hasInstalledTtsEngine = ttsDiag.googleTtsInstalled || ttsDiag.installedEnginePackages.isNotEmpty()
+        val engineDisplay = when {
+            ttsDiag.boundEnginePackage == JarvisSpeechManager.GOOGLE_TTS_PACKAGE || ttsDiag.googleTtsInstalled ->
+                "Google Text-to-Speech (${JarvisSpeechManager.GOOGLE_TTS_PACKAGE})"
+            !ttsDiag.boundEnginePackage.isNullOrBlank() -> ttsDiag.boundEnginePackage
+            ttsDiag.installedEnginePackages.isNotEmpty() -> ttsDiag.installedEnginePackages.first()
+            else -> "No TTS service detected"
+        }
+        val ttsPassed = ttsDiag.ready || (hasInstalledTtsEngine && ttsDiag.lastError == null)
         checks.add(
             DiagnosticCheckItem(
                 name = "Text-to-Speech Voice (TTS)",
                 category = "Voice",
-                passed = ttsOk,
-                detail = if (ttsOk) "Initialized & ready to speak replies aloud." else "Not ready yet or TTS voice engine missing."
+                passed = ttsPassed,
+                detail = when {
+                    ttsDiag.ready -> "Initialized & ready via $engineDisplay • ${ttsDiag.activeVoiceSummary}"
+                    hasInstalledTtsEngine && ttsDiag.initializing -> "$engineDisplay detected & binding..."
+                    hasInstalledTtsEngine && ttsDiag.lastError != null -> "$engineDisplay installed, bind warning: ${ttsDiag.lastError}"
+                    hasInstalledTtsEngine -> "$engineDisplay detected (standby until first utterance)."
+                    else -> "No TTS engine installed or visible (enable Speech Recognition & Synthesis by Google)."
+                },
+                actionHint = if (!ttsPassed) "Open TTS Settings" else ""
             )
         )
 

@@ -44,7 +44,8 @@ object JarvisAutonomousActionRouter {
         preferredAddress: String,
         centralBrain: CentralJarvisBrain,
         phoneControlManager: PhoneControlManager,
-        vaultRepository: JarvisVaultRepository
+        vaultRepository: JarvisVaultRepository,
+        skipSyncCoding: Boolean = false
     ): AutonomousActionOutcome {
         val appCtx = context.applicationContext
         val clean = SharedIntelligenceCore.stripWakePrefix(rawInput).trim()
@@ -92,9 +93,11 @@ object JarvisAutonomousActionRouter {
         }
 
         // 6. Background Sandbox Code / Website Generation (never leaves foreground app)
-        handleBackgroundSandboxCoding(clean, lower, preferredAddress, centralBrain)?.let { outcome ->
-            centralBrain.recordTurnOutcome(clean, outcome.replyText, surface = IntelligenceSurface.BACKGROUND_VOICE)
-            return outcome
+        if (!skipSyncCoding) {
+            handleBackgroundSandboxCoding(clean, lower, preferredAddress, centralBrain)?.let { outcome ->
+                centralBrain.recordTurnOutcome(clean, outcome.replyText, surface = IntelligenceSurface.BACKGROUND_VOICE)
+                return outcome
+            }
         }
 
         // 7. Cross-Surface Temporal Recall ("what did we discuss in study?", "what picture did I send?")
@@ -211,7 +214,13 @@ object JarvisAutonomousActionRouter {
                 val len = Regex("(\\d+)").find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 6
                 adminController.setMinimumPasswordLength(len, addr).second
             }
-            lower.contains("lock screen") || lower.contains("lock my phone") || lower.contains("lock phone") -> {
+            lower.contains("unlock my phone") || lower.contains("unlock phone") ||
+                lower.contains("unlock screen") || lower.contains("unlock the phone") ||
+                lower == "unlock" || lower.contains("open my phone") -> {
+                phoneControlManager.wakeOrUnlockScreen()
+            }
+            lower.contains("lock screen") || lower.contains("lock my phone") ||
+                lower.contains("lock the phone") || lower.contains("lock phone") -> {
                 phoneControlManager.lockDeviceScreen()
             }
             else -> null
@@ -386,77 +395,166 @@ object JarvisAutonomousActionRouter {
         )
     }
 
+    fun isSandboxCodeRequest(lower: String): Boolean {
+        val hasVerb = lower.contains("build ") || lower.contains("create ") ||
+            lower.contains("generate ") || lower.contains("write ") || lower.contains("code ")
+        val hasTarget = lower.contains("website") || lower.contains("web page") || lower.contains("webpage") ||
+            lower.contains("landing page") || lower.contains("html") || lower.contains("css") ||
+            lower.contains("javascript") || lower.contains("typescript") || lower.contains("python") ||
+            lower.contains("kotlin") || lower.contains("java") || lower.contains("c++") ||
+            lower.contains("sql") || lower.contains("php") || lower.contains("json") ||
+            lower.contains("xml") || lower.contains("yaml") || lower.contains("bash") ||
+            lower.contains("markdown") || lower.contains("code") || lower.contains("script") ||
+            lower.contains("program") || lower.contains("sandbox")
+        return hasVerb && hasTarget
+    }
+
+    fun detectRequestedCodeLanguage(lower: String): CodeLanguage = when {
+        lower.contains("website") || lower.contains("web page") || lower.contains("webpage") ||
+            lower.contains("landing page") || lower.contains("html") -> CodeLanguage.HTML
+        lower.contains("css") || lower.contains("stylesheet") -> CodeLanguage.CSS
+        lower.contains("typescript") || lower.contains(" ts ") -> CodeLanguage.TYPESCRIPT
+        lower.contains("javascript") || lower.contains(" js ") || lower.contains("node") -> CodeLanguage.JAVASCRIPT
+        lower.contains("python") || lower.contains(" py ") -> CodeLanguage.PYTHON
+        lower.contains("c++") || lower.contains("cpp") -> CodeLanguage.CPP
+        lower.contains(" c ") || lower.contains("c language") || lower.contains("c program") -> CodeLanguage.C
+        lower.contains("kotlin") -> CodeLanguage.KOTLIN
+        lower.contains("java") -> CodeLanguage.JAVA
+        lower.contains("sql") || lower.contains("database") || lower.contains("schema") -> CodeLanguage.SQL
+        lower.contains("php") -> CodeLanguage.PHP
+        lower.contains("json") -> CodeLanguage.JSON
+        lower.contains("xml") -> CodeLanguage.XML
+        lower.contains("yaml") || lower.contains("yml") -> CodeLanguage.YAML
+        lower.contains("bash") || lower.contains("shell") -> CodeLanguage.BASH
+        lower.contains("markdown") || lower.contains("readme") -> CodeLanguage.MARKDOWN
+        else -> CodeLanguage.HTML
+    }
+
+    fun buildOfflineSandboxProject(clean: String, lower: String): Triple<CodeLanguage, String, String> {
+        val lang = detectRequestedCodeLanguage(lower)
+        val stamp = System.currentTimeMillis() % 100_000L
+        val slug = lang.name.lowercase(Locale.ROOT)
+        val relPath = when (lang) {
+            CodeLanguage.HTML -> "web/jarvis_site_$stamp.html"
+            else -> "$slug/project_$stamp.${lang.extension}"
+        }
+        val safeTitle = clean.replace("\"", "'").replace("<", "&lt;").take(60)
+        val code = when (lang) {
+            CodeLanguage.HTML -> """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                  <meta charset="UTF-8" />
+                  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                  <title>$safeTitle</title>
+                  <style>
+                    body { font-family: system-ui, sans-serif; background: #0b1220; color: #eef6ff; margin: 0; padding: 28px; }
+                    .card { max-width: 720px; margin: auto; background: #132038; border: 1px solid #00e5ff44; border-radius: 14px; padding: 24px; }
+                    h1 { color: #00e5ff; margin-top: 0; }
+                    button { background: #00e5ff; color: #07101d; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 700; cursor: pointer; }
+                  </style>
+                </head>
+                <body>
+                  <main class="card">
+                    <h1>$safeTitle</h1>
+                    <p id="status">Generated cleanly inside JARVIS Sandbox.</p>
+                    <button type="button" onclick="document.getElementById('status').textContent='Interactive check passed!'">Test Action</button>
+                  </main>
+                </body>
+                </html>
+            """.trimIndent()
+            CodeLanguage.PYTHON -> """
+                # Generated by JARVIS Background Sandbox
+                # Request: $clean
+
+                def run_task(topic: str) -> str:
+                    return f"Completed sandbox task: {topic}"
+
+                if __name__ == "__main__":
+                    print(run_task("$safeTitle"))
+            """.trimIndent()
+            CodeLanguage.KOTLIN -> """
+                package sandbox
+
+                // Generated by JARVIS Background Sandbox
+                // Request: $clean
+                data class SandboxModule(val goal: String, val ready: Boolean = true)
+
+                fun main() {
+                    println(SandboxModule("$safeTitle"))
+                }
+            """.trimIndent()
+            CodeLanguage.SQL -> """
+                -- Generated by JARVIS Background Sandbox
+                -- Request: $clean
+                CREATE TABLE IF NOT EXISTS jarvis_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+                INSERT INTO jarvis_items (title, created_at) VALUES ('$safeTitle', 1);
+                SELECT id, title FROM jarvis_items ORDER BY id DESC;
+            """.trimIndent()
+            CodeLanguage.JAVASCRIPT -> """
+                // Generated by JARVIS Background Sandbox: $safeTitle
+                function runProject(goal) {
+                  const message = `Sandbox ready: ${'$'}{goal}`;
+                  console.log(message);
+                  return message;
+                }
+                runProject("$safeTitle");
+            """.trimIndent()
+            CodeLanguage.TYPESCRIPT -> """
+                // Generated by JARVIS Background Sandbox: $safeTitle
+                interface ProjectSpec {
+                  goal: string;
+                  active: boolean;
+                }
+                export function initProject(goal: string): ProjectSpec {
+                  return { goal, active: true };
+                }
+                console.log(initProject("$safeTitle"));
+            """.trimIndent()
+            CodeLanguage.JAVA -> """
+                // Generated by JARVIS Background Sandbox: $safeTitle
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println("Sandbox ready: $safeTitle");
+                    }
+                }
+            """.trimIndent()
+            CodeLanguage.C -> """
+                #include <stdio.h>
+
+                int main(void) {
+                    printf("Sandbox ready: %s\n", "$safeTitle");
+                    return 0;
+                }
+            """.trimIndent()
+            CodeLanguage.CPP -> """
+                #include <iostream>
+                #include <string>
+
+                int main() {
+                    std::string goal = "$safeTitle";
+                    std::cout << "Sandbox ready: " << goal << std::endl;
+                    return 0;
+                }
+            """.trimIndent()
+            else -> lang.starterSnippet
+        }
+        return Triple(lang, relPath, code)
+    }
+
     private fun handleBackgroundSandboxCoding(
         clean: String,
         lower: String,
         addr: String,
         centralBrain: CentralJarvisBrain
     ): AutonomousActionOutcome? {
-        val wantsCodeGen = (lower.contains("build ") || lower.contains("create ") || lower.contains("generate ") || lower.contains("write ")) &&
-            (lower.contains("website") || lower.contains("web page") || lower.contains("html") ||
-                lower.contains("kotlin") || lower.contains("python") || lower.contains("sql") || lower.contains("code"))
-        if (!wantsCodeGen) return null
+        if (!isSandboxCodeRequest(lower)) return null
 
-        val stamp = System.currentTimeMillis() % 100_000L
-        val (relPath, generatedCode) = when {
-            lower.contains("website") || lower.contains("web page") || lower.contains("html") -> {
-                "web/jarvis_site_$stamp.html" to """
-                    <!DOCTYPE html>
-                    <html lang="en">
-                    <head>
-                      <meta charset="UTF-8" />
-                      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-                      <title>${clean.take(50)}</title>
-                      <style>
-                        body { font-family: system-ui, sans-serif; background: #0b1220; color: #eef6ff; margin: 0; padding: 32px; }
-                        .card { max-width: 720px; margin: auto; background: #132038; border: 1px solid #00e5ff44; border-radius: 14px; padding: 24px; }
-                        h1 { color: #00e5ff; margin-top: 0; }
-                      </style>
-                    </head>
-                    <body>
-                      <main class="card">
-                        <h1>Generated by JARVIS Sandbox</h1>
-                        <p>Request: ${clean.replace("<", "&lt;")}</p>
-                      </main>
-                    </body>
-                    </html>
-                """.trimIndent()
-            }
-            lower.contains("python") -> {
-                "python/script_$stamp.py" to """
-                    # Generated by JARVIS Background Sandbox
-                    # Request: $clean
-
-                    def main():
-                        print("JARVIS sandbox script ready!")
-
-                    if __name__ == "__main__":
-                        main()
-                """.trimIndent()
-            }
-            lower.contains("sql") -> {
-                "sql/schema_$stamp.sql" to """
-                    -- Generated by JARVIS Background Sandbox
-                    -- Request: $clean
-                    CREATE TABLE IF NOT EXISTS jarvis_items (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        title TEXT NOT NULL,
-                        created_at INTEGER NOT NULL
-                    );
-                """.trimIndent()
-            }
-            else -> {
-                "kotlin/Module_$stamp.kt" to """
-                    package sandbox
-
-                    // Generated by JARVIS Background Sandbox
-                    // Request: $clean
-                    class GeneratedModule {
-                        fun describe(): String = "Ready inside jarvis_sandbox"
-                    }
-                """.trimIndent()
-            }
-        }
+        val (_, relPath, generatedCode) = buildOfflineSandboxProject(clean, lower)
 
         val (ok, msg) = centralBrain.softwareDevEngine.writeSandboxFileWithBackup(
             relativePath = relPath,

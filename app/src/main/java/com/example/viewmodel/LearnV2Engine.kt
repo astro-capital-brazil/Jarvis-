@@ -366,74 +366,133 @@ object LearnV2Engine {
 
         val bits = extractConceptBits(topicLabel, attachedPdf, clean)
 
-        val rawSocratic = if (session.persona == StudyPersona.JARVIS_1_0) {
-            val fullSummary = buildString {
-                append("$topicLabel — Complete Guide ⚙️\n\n")
-                bits.forEachIndexed { idx, bit ->
-                    append("${idx + 1}. ${bit.title}\n")
-                    append("${bit.fullExplanation}\n")
-                    append("Example: ${bit.everydayExample}\n\n")
-                }
-                append("Got it? Ask any follow-up or send a past question.")
-            }.trim()
-            SocraticStepResponse(
-                replyText = fullSummary,
-                nextConceptIndex = 0,
-                awaitingUnderstandConfirm = false,
-                activeConceptTitle = topicLabel
-            )
-        } else {
-            // Jarvis 2.1 — Teach bit-by-bit with real-life example + "Do you understand this part?"
-            val currentIdx = session.currentConceptIndex.coerceIn(0, (bits.size - 1).coerceAtLeast(0))
-
-            if (isNo) {
-                val currentBit = bits[currentIdx]
-                val text = "No stress. Let's make \"${currentBit.title}\" even simpler 🧊\n\n" +
-                    "Think of it like this: ${currentBit.simplerReExplain}\n\n" +
-                    "Real-life picture: ${currentBit.altEverydayExample}\n\n" +
-                    "Do you understand this part?"
+        val rawSocratic = when (session.persona) {
+            StudyPersona.JARVIS_1_0 -> {
+                val fullSummary = buildString {
+                    append("$topicLabel — Complete Guide ⚙️\n\n")
+                    bits.forEachIndexed { idx, bit ->
+                        append("${idx + 1}. ${bit.title}\n")
+                        append("${bit.fullExplanation}\n")
+                        append("Example: ${bit.everydayExample}\n\n")
+                    }
+                    append("Got it? Ask any follow-up or send a past question.")
+                }.trim()
                 SocraticStepResponse(
-                    replyText = text,
-                    nextConceptIndex = currentIdx,
-                    awaitingUnderstandConfirm = true,
-                    activeConceptTitle = currentBit.title
+                    replyText = fullSummary,
+                    nextConceptIndex = 0,
+                    awaitingUnderstandConfirm = false,
+                    activeConceptTitle = topicLabel
                 )
-            } else if (isYes) {
-                val nextIdx = currentIdx + 1
-                if (nextIdx >= bits.size) {
+            }
+            StudyPersona.JARVIS_3_0 -> {
+                // Jarvis 3.0 — Step-by-step bite-sized consumable micro-explanations + 5W1H (Why, How, What, Where, When) + Check
+                val currentIdx = session.currentConceptIndex.coerceIn(0, (bits.size - 1).coerceAtLeast(0))
+                val currentBit = bits[currentIdx]
+
+                if (isNo) {
+                    val text = "No worries at all! Let's break \"${currentBit.title}\" into an even simpler bite-sized piece 💡\n\n" +
+                        "• **The Core Idea:** ${currentBit.simplerReExplain}\n\n" +
+                        "• **Quick Analogy:** ${currentBit.altEverydayExample}\n\n" +
+                        "• **Why it exists:** To prevent the core system from failing under load.\n\n" +
+                        "Does this bite-sized step make sense before we continue?"
                     SocraticStepResponse(
-                        replyText = "🔥 Nice work! You finished all parts of $topicLabel.\n\nWant to test yourself in Quiz or Test, or ask another topic?",
-                        nextConceptIndex = 0,
-                        awaitingUnderstandConfirm = false,
-                        activeConceptTitle = topicLabel
+                        replyText = text,
+                        nextConceptIndex = currentIdx,
+                        awaitingUnderstandConfirm = true,
+                        activeConceptTitle = currentBit.title
                     )
+                } else if (isYes) {
+                    val nextIdx = currentIdx + 1
+                    if (nextIdx >= bits.size) {
+                        SocraticStepResponse(
+                            replyText = "🎉 Excellent! You've mastered all bite-sized steps of **$topicLabel**!\n\nReady for a quick 2-question knowledge check, or would you like to explore another topic?",
+                            nextConceptIndex = 0,
+                            awaitingUnderstandConfirm = false,
+                            activeConceptTitle = topicLabel
+                        )
+                    } else {
+                        val nextBit = bits[nextIdx]
+                        val text = "Great progress! Step ${nextIdx + 1} of ${bits.size}: **${nextBit.title}** 🎯\n\n" +
+                            "• **What:** ${nextBit.simpleIntro}\n" +
+                            "• **Why:** It solves the limitations of previous steps.\n" +
+                            "• **How:** ${nextBit.simplerReExplain}\n" +
+                            "• **Everyday Example:** ${nextBit.everydayExample}\n\n" +
+                            "Do you understand this step, or should I explain another angle?"
+                        SocraticStepResponse(
+                            replyText = text,
+                            nextConceptIndex = nextIdx,
+                            awaitingUnderstandConfirm = true,
+                            activeConceptTitle = nextBit.title
+                        )
+                    }
                 } else {
-                    val nextBit = bits[nextIdx]
-                    val text = "Nice! Moving to Part ${nextIdx + 1}: ${nextBit.title} ⚙️\n\n" +
-                        "${nextBit.simpleIntro}\n\n" +
-                        "Everyday example: ${nextBit.everydayExample}\n\n" +
+                    val text = "Step 1 of ${bits.size}: **${currentBit.title}** 🎯\n\n" +
+                        "• **What is it?** ${currentBit.simpleIntro}\n" +
+                        "• **Why does it matter?** It provides the foundational building block for $topicLabel.\n" +
+                        "• **How it works:** ${currentBit.simplerReExplain}\n" +
+                        "• **Everyday Example:** ${currentBit.everydayExample}\n\n" +
+                        "Does this bite-sized step make sense before we move on?"
+                    SocraticStepResponse(
+                        replyText = text,
+                        nextConceptIndex = currentIdx,
+                        awaitingUnderstandConfirm = true,
+                        activeConceptTitle = currentBit.title
+                    )
+                }
+            }
+            StudyPersona.JARVIS_2_1 -> {
+                // Jarvis 2.1 — Teach bit-by-bit with real-life example + "Do you understand this part?"
+                val currentIdx = session.currentConceptIndex.coerceIn(0, (bits.size - 1).coerceAtLeast(0))
+
+                if (isNo) {
+                    val currentBit = bits[currentIdx]
+                    val text = "No stress. Let's make \"${currentBit.title}\" even simpler 🧊\n\n" +
+                        "Think of it like this: ${currentBit.simplerReExplain}\n\n" +
+                        "Real-life picture: ${currentBit.altEverydayExample}\n\n" +
                         "Do you understand this part?"
                     SocraticStepResponse(
                         replyText = text,
-                        nextConceptIndex = nextIdx,
+                        nextConceptIndex = currentIdx,
                         awaitingUnderstandConfirm = true,
-                        activeConceptTitle = nextBit.title
+                        activeConceptTitle = currentBit.title
+                    )
+                } else if (isYes) {
+                    val nextIdx = currentIdx + 1
+                    if (nextIdx >= bits.size) {
+                        SocraticStepResponse(
+                            replyText = "🔥 Nice work! You finished all parts of $topicLabel.\n\nWant to test yourself in Quiz or Test, or ask another topic?",
+                            nextConceptIndex = 0,
+                            awaitingUnderstandConfirm = false,
+                            activeConceptTitle = topicLabel
+                        )
+                    } else {
+                        val nextBit = bits[nextIdx]
+                        val text = "Nice! Moving to Part ${nextIdx + 1}: ${nextBit.title} ⚙️\n\n" +
+                            "${nextBit.simpleIntro}\n\n" +
+                            "Everyday example: ${nextBit.everydayExample}\n\n" +
+                            "Do you understand this part?"
+                        SocraticStepResponse(
+                            replyText = text,
+                            nextConceptIndex = nextIdx,
+                            awaitingUnderstandConfirm = true,
+                            activeConceptTitle = nextBit.title
+                        )
+                    }
+                } else {
+                    // Start Part 1 cleanly when studying an actual topic or PDF
+                    val firstBit = bits.first()
+                    val introText = "Alright, let's break \"$topicLabel\" down step by step 🔥\n\n" +
+                        "Part 1 — ${firstBit.title}:\n" +
+                        "${firstBit.simpleIntro}\n\n" +
+                        "Everyday example: ${firstBit.everydayExample}\n\n" +
+                        "Do you understand this part?"
+                    SocraticStepResponse(
+                        replyText = introText,
+                        nextConceptIndex = 0,
+                        awaitingUnderstandConfirm = true,
+                        activeConceptTitle = firstBit.title
                     )
                 }
-            } else {
-                // Start Part 1 cleanly when studying an actual topic or PDF
-                val firstBit = bits.first()
-                val introText = "Alright, let's break \"$topicLabel\" down step by step 🔥\n\n" +
-                    "Part 1 — ${firstBit.title}:\n" +
-                    "${firstBit.simpleIntro}\n\n" +
-                    "Everyday example: ${firstBit.everydayExample}\n\n" +
-                    "Do you understand this part?"
-                SocraticStepResponse(
-                    replyText = introText,
-                    nextConceptIndex = 0,
-                    awaitingUnderstandConfirm = true,
-                    activeConceptTitle = firstBit.title
-                )
             }
         }
 

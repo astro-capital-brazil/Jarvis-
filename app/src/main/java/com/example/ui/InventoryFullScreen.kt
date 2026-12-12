@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -500,8 +503,8 @@ fun InventoryFullScreen(
             }
         }
 
-        // STRICT VISIBILITY RULE: Floating Support Icon appears ONLY inside CODE BASE category (and never anywhere else)
-        if (!showHistorySheet && activeCategory == InventoryCategoryTab.CODE_BASE) {
+        // STRICT VISIBILITY RULE: Floating Support Icon appears inside CODE BASE tabs except during full-screen Preview
+        if (!showHistorySheet && activeCategory == InventoryCategoryTab.CODE_BASE && codeBaseTab != CodeBaseTopTab.PREVIEW) {
             FloatingActionButton(
                 onClick = { showFloatingSupportDialog = true },
                 containerColor = ArcCyan,
@@ -515,7 +518,7 @@ fun InventoryFullScreen(
             }
         }
 
-        if (showFloatingSupportDialog && activeCategory == InventoryCategoryTab.CODE_BASE) {
+        if (showFloatingSupportDialog && activeCategory == InventoryCategoryTab.CODE_BASE && codeBaseTab != CodeBaseTopTab.PREVIEW) {
             BackHandler { showFloatingSupportDialog = false }
             Box(
                 modifier = Modifier
@@ -548,18 +551,26 @@ fun InventoryFullScreen(
                         OutlinedTextField(
                             value = supportQuestion,
                             onValueChange = { supportQuestion = it },
-                            label = { Text("Ask about this code, syntax, or error") },
+                            label = { Text("Ask about this code, syntax, or how to build something") },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("codebase_support_popup_input")
                         )
                         if (supportReply.isNotBlank()) {
-                            Surface(color = HudSurfaceElevated, shape = RoundedCornerShape(8.dp)) {
+                            Surface(
+                                color = HudSurfaceElevated,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                            ) {
                                 Text(
                                     text = supportReply,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = ArcCyan,
-                                    modifier = Modifier.padding(10.dp)
+                                    modifier = Modifier
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(10.dp)
                                 )
                             }
                         }

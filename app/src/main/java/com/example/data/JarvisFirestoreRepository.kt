@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.tasks.await
@@ -69,15 +70,68 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
 
     fun clearAllSampleTasksAndProjects() {
         offlineTasksFlow.update { list ->
-            list.filterNot {
-                it.id.startsWith("offline_task_init") ||
-                    it.id.startsWith("seed_") ||
-                    it.title.equals("Welcome to JARVIS", ignoreCase = true) ||
-                    it.title.contains("sample", ignoreCase = true) ||
-                    it.title.contains("example", ignoreCase = true)
-            }
+            list.filterNot { isSpuriousOrSystemTask(it.id, it.title, it.dueLabel) }
         }
         offlineNotificationsFlow.value = emptyList()
+    }
+
+    private fun isSpuriousOrSystemTask(id: String, title: String, dueLabel: String): Boolean {
+        return id.startsWith("offline_task_init") ||
+            id.startsWith("seed_") ||
+            title.equals("Welcome to JARVIS", ignoreCase = true) ||
+            title.contains("System UI", ignoreCase = true) ||
+            title.contains("sample", ignoreCase = true) ||
+            title.contains("example", ignoreCase = true) ||
+            title.startsWith("Assignment from ", ignoreCase = true) ||
+            title.startsWith("Class update (", ignoreCase = true) ||
+            title.startsWith("Important from ", ignoreCase = true) ||
+            dueLabel.contains("Jarvis Watcher", ignoreCase = true)
+    }
+
+    suspend fun purgeNotificationsAndSystemUiTasks() {
+        clearAllSampleTasksAndProjects()
+        val firestore = db ?: return
+        val uid = auth?.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return
+        runCatching {
+            // 1. Purge all legacy saved Inbox notifications so Inbox remains 0 permanently
+            val notifCol = firestore.collection("users").document(uid).collection("notifications")
+            while (true) {
+                val snap = notifCol.limit(400).get().await()
+                if (snap.isEmpty) break
+                val batch = firestore.batch()
+                snap.documents.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+                if (snap.size() < 400) break
+            }
+
+            // 2. Purge legacy System UI / Jarvis Watcher / sample auto-created tasks while preserving manual user tasks
+            val tasksSnap = firestore.collection("users").document(uid).collection("tasks").get().await()
+            val badTasks = tasksSnap.documents.filter { doc ->
+                val title = doc.getString("title").orEmpty()
+                val due = doc.getString("dueLabel").orEmpty()
+                isSpuriousOrSystemTask(doc.id, title, due)
+            }
+            badTasks.chunked(400).forEach { chunk ->
+                val batch = firestore.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+
+            // 3. Purge spurious Screen Watcher / Auto-Captured timetable entries
+            val ttSnap = firestore.collection("users").document(uid).collection("timetable").get().await()
+            val badTt = ttSnap.documents.filter { doc ->
+                val lecturer = doc.getString("lecturer").orEmpty()
+                val course = doc.getString("courseCode").orEmpty()
+                lecturer.equals("Screen Watcher", ignoreCase = true) ||
+                    lecturer.equals("Auto-Captured", ignoreCase = true) ||
+                    course.equals("Captured Schedule", ignoreCase = true)
+            }
+            badTt.chunked(400).forEach { chunk ->
+                val batch = firestore.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
     }
 
     private fun requireUserId(): String {
@@ -180,25 +234,7 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
         }
 
     fun observeNotifications(userId: String): Flow<List<InboxNotification>> =
-        if (db == null) offlineNotificationsFlow else flow {
-            require(userId.isNotBlank()) { "User ID cannot be blank" }
-            val path = "users/$userId/notifications"
-            emitAll(
-                db.collection("users").document(userId).collection("notifications")
-                    .orderBy("createdAt", Query.Direction.DESCENDING)
-                    .snapshots()
-                    .map { snapshot ->
-                        snapshot.toObjects(
-                            InboxNotification::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    }
-                    .catch { error ->
-                        handleFlowError(error, userId, path)
-                        throw error
-                    }
-            )
-        }
+        flowOf(emptyList())
 
     fun observeNotes(userId: String): Flow<List<NoteItem>> =
         if (db == null) offlineNotesFlow else flow {
@@ -687,43 +723,8 @@ class JarvisFirestoreRepository(private val db: FirebaseFirestore? = null) {
     }
 
     suspend fun addNotification(appName: String, senderName: String, body: String): Result<Unit> {
-        if (db == null) {
-            val notif = InboxNotification(
-                id = "off_${UUID.randomUUID()}",
-                userId = "offline_boss",
-                appName = appName.trim().ifBlank { "WhatsApp" }.take(40),
-                senderName = senderName.trim().ifBlank { "Unknown" }.take(80),
-                body = body.trim().ifBlank { "New message" }.take(500),
-                unread = true,
-                replySent = ""
-            )
-            offlineNotificationsFlow.update { listOf(notif) + it }
-            return Result.success(Unit)
-        }
-        var path = "users/unauthenticated/notifications"
-        return try {
-            val uid = requireUserId()
-            val docRef = db.collection("users").document(uid).collection("notifications").document()
-            path = docRef.path
-            docRef.set(
-                mapOf(
-                    "userId" to uid,
-                    "appName" to appName.trim().ifBlank { "WhatsApp" }.take(40),
-                    "senderName" to senderName.trim().ifBlank { "Unknown" }.take(80),
-                    "body" to body.trim().ifBlank { "New message" }.take(500),
-                    "unread" to true,
-                    "replySent" to "",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
-        }
+        // Incoming notifications are announced live once and never saved in Inbox.
+        return Result.success(Unit)
     }
 
     suspend fun markNotificationReplied(notifId: String, replyText: String): Result<Unit> {

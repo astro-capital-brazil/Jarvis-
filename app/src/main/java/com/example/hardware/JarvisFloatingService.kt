@@ -164,7 +164,7 @@ class JarvisFloatingService : Service() {
     private fun showFloatingOrb() {
         if (floatingOrbView != null) return
         val density = resources.displayMetrics.density
-        val orbSizePx = (44 * density).toInt()
+        val orbSizePx = (32 * density).toInt()
 
         val orbBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -174,7 +174,7 @@ class JarvisFloatingService : Service() {
 
         val letterTv = TextView(this).apply {
             text = "J"
-            textSize = 16f
+            textSize = 13f
             paint.isFakeBoldText = true
             setTextColor(Color.parseColor("#00E5FF"))
             gravity = Gravity.CENTER

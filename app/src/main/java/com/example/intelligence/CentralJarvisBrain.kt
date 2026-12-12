@@ -544,7 +544,12 @@ class CentralJarvisBrain private constructor(val context: Context) {
         }
 
         if (ctx.analysis.isGreeting) {
-            val text = "Good day, ${ctx.preferredAddress}! 😊 Central intelligence, background services, and memory layers are fully synchronized. How may I be of service or what are we exploring today? 🚀"
+            val greetings = listOf(
+                "Hey ${ctx.preferredAddress}! Everything is running smooth and locked in. What are we tackling today? ⚡",
+                "Good day, ${ctx.preferredAddress}! All systems, memory, and background intelligence are active. What's on your mind? 🚀",
+                "Hey there, ${ctx.preferredAddress}! Standing by and ready for action. Where are we heading? 😄"
+            )
+            val text = greetings.random()
             return CentralBrainReply(
                 replyText = text,
                 outcomeStatus = "SUCCESS",
@@ -555,9 +560,9 @@ class CentralJarvisBrain private constructor(val context: Context) {
 
         val relevantMemText = ctx.relevantMemories.take(3).joinToString("\n") { "• ${it.key}: ${it.content}" }
         val fallbackReply = if (relevantMemText.isNotBlank()) {
-            "Based on your stored context, ${ctx.preferredAddress}:\n$relevantMemText\n\nI am operating in offline deterministic mode. If you need deeper live research, enable internet connectivity and I will verify further."
+            "Here is what I have in your records, ${ctx.preferredAddress}:\n$relevantMemText\n\nWe're running local right now — if you'd like me to research further online, just let me know."
         } else {
-            "Acknowledged, ${ctx.preferredAddress}. I have processed your input locally under current system constraints. Let me know if you would like me to structure this into tasks, study notes, or schedule an online verification."
+            "Noted, ${ctx.preferredAddress}. I've got this processed locally under our current setup. Let me know if you want me to convert this into a task, study note, or explore deeper."
         }
 
         return CentralBrainReply(
@@ -569,6 +574,24 @@ class CentralJarvisBrain private constructor(val context: Context) {
                 replyText = fallbackReply,
                 isFocusOrQuietActive = ctx.adaptation.toneProfile == AdaptiveToneProfile.URGENT_SERIOUS
             )
+        )
+    }
+
+    fun formatActionOutcome(
+        kind: com.example.viewmodel.JarvisActionKind,
+        target: String = "",
+        success: Boolean = true,
+        detail: String? = null,
+        preferredAddress: String = getPreferredAddress(),
+        turnCount: Int = 0
+    ): String {
+        return com.example.viewmodel.JarvisPersonalityEngine.formatActionOutcome(
+            kind = kind,
+            target = target,
+            success = success,
+            detail = detail,
+            preferredAddress = preferredAddress,
+            turnCount = turnCount
         )
     }
 

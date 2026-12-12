@@ -548,12 +548,19 @@ object JarvisStepCompatibilityProbe {
 
         // 12. Full System Diagnostic Report (Background/Special Permissions)
         runCatching {
-            val tempSpeech = if (speechManager == null) JarvisSpeechManager(appContext) else null
+            val activeSpeech = speechManager ?: JarvisSpeechManager(appContext)
             try {
+                if (speechManager == null) {
+                    // Allow async TTS binding a brief moment if running outside the app ViewModel lifecycle
+                    val deadline = System.currentTimeMillis() + 500L
+                    while (!activeSpeech.isTtsReady() && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(50L)
+                    }
+                }
                 val diag = JarvisDiagnostics(
                     appContext,
                     permManager,
-                    speechManager ?: tempSpeech!!
+                    activeSpeech
                 )
                 val report = diag.runFullCheck(SupabaseConfig())
                 report.checks.forEach { check ->
@@ -564,7 +571,9 @@ object JarvisStepCompatibilityProbe {
                     }
                 }
             } finally {
-                tempSpeech?.release()
+                if (speechManager == null) {
+                    activeSpeech.release()
+                }
             }
         }.onFailure { err ->
             JarvisStepNotifier.recordCrash("Subsystem", "JarvisDiagnostics.runFullCheck", err)

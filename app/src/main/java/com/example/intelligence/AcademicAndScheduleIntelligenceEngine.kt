@@ -39,6 +39,8 @@ data class AcademicScheduleEvent(
     val exportedPdfPath: String = "",
     val intervalsReminded: Set<Int> = emptySet(),
     val isAcknowledgedByUser: Boolean = false,
+    val suppressedUntilMillis: Long = 0L,
+    val lastStudiedAtMillis: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -60,78 +62,39 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
         File(context.filesDir, "jarvis_academic_exports").apply { if (!exists()) mkdirs() }
     }
 
+    private val strictCourseCodeRegex = Regex("\\b([A-Za-z]{2,4}\\s*\\d{3})\\b")
+    private val explicitDateRegex = Regex(
+        "\\b(today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|\\d{1,2}(?:st|nd|rd|th)|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\s+\\d{1,2}|\\d{1,2}[/-]\\d{1,2})\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val explicitTimeRegex = Regex(
+        "(?:\\b(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)\\b|\\b(\\d{1,2}):(\\d{2})\\b|(?:by|at)\\s+(\\d{1,2})\\b)",
+        RegexOption.IGNORE_CASE
+    )
+
     /**
-     * Inspects text from notifications, screen sharing, or chat to detect ONLY:
-     * - Assignments & Homework questions (e.g. "what is thermodynamics", "assignment due Monday")
-     * - Tests & Exams (e.g. "phy test tomorrow", "MTH 201 exam on Friday")
-     * - Class schedules (e.g. "MEE 201 lecture by 8am in LT")
-     * - Meetings & appointments (e.g. "let's meet by 8pm in LT sent by Michael")
-     *
-     * Returns null for any general non-academic noise (user request: "don't save anything you detect as task or projects... only when you detect assignment, class schedule, test or exam schedule").
+     * Strictly inspects text to confirm genuine Tests/Exams, Assignments, or Class Schedules
+     * ONLY when ALL THREE required signals are present:
+     *   1. Explicit course code (e.g. PHY 104, MEE 205, CHEM 320)
+     *   2. Explicit date (today, tomorrow, weekday, date number, month/day)
+     *   3. Explicit clock time (10am, 4:30 pm, 14:00, by 8)
+     * Never invents missing times or turns casual prose into saved tests/assignments.
      */
     fun detectAcademicOrScheduleEvent(
         rawText: String,
         sender: String = ""
     ): AcademicScheduleEvent? {
         val clean = rawText.trim()
-        if (clean.length < 5) return null
+        if (clean.length < 8) return null
         val lower = clean.lowercase(Locale.ROOT)
 
-        // 1. Tests & Exams
-        val testKeywords = listOf("test", "exam", "quiz", "midterm", "ca test", "continuous assessment", "practical exam")
-        val isTest = testKeywords.any { lower.contains(it) } &&
-            (lower.contains("tomorrow") || lower.contains("today") || lower.contains("on ") ||
-                lower.contains("at ") || lower.contains("by ") || lower.contains("next ") ||
-                Regex("\\b(?:phy|mth|chem|gst|mee|eee|cpe|csc|bio|chm)\\s*\\d{0,3}\\b").containsMatchIn(lower))
-
-        if (isTest) {
-            val course = extractCourseOrTopic(clean)
-            val targetMs = parseTargetTimeMillis(clean)
-            val title = if (course.isNotBlank()) "$course Test" else "Upcoming Test"
-            return AcademicScheduleEvent(
-                type = AcademicScheduleType.TEST_OR_EXAM,
-                title = title,
-                courseOrTopic = course,
-                details = clean.take(240),
-                targetTimeMillis = targetMs,
-                personName = sender
-            )
-        }
-
-        // 2. Assignments & Homework Questions
-        val isAssignment = lower.contains("assignment") || lower.contains("homework") ||
-            (lower.contains("?") && (lower.startsWith("what is ") || lower.startsWith("explain ") || lower.startsWith("define ") || lower.startsWith("calculate ") || lower.startsWith("derive "))) ||
-            (lower.contains("submit") && (lower.contains("monday") || lower.contains("friday") || lower.contains("tomorrow") || lower.contains("today") || lower.contains("date")))
-
-        if (isAssignment) {
-            val course = extractCourseOrTopic(clean)
-            val prompt = if (clean.contains("?")) clean.substringBefore("?").trim() + "?" else clean.lines().firstOrNull()?.take(80) ?: clean.take(80)
-            val targetMs = parseTargetTimeMillis(clean, defaultHoursFromNow = 48)
-            val answer = generateComprehensiveAcademicAnswer(prompt)
-            val (txtPath, pdfPath) = exportAssignmentSolutionFiles(prompt, answer)
-            val title = if (course.isNotBlank()) "Assignment: $course" else "Assignment: ${prompt.take(40)}"
-            return AcademicScheduleEvent(
-                type = AcademicScheduleType.ASSIGNMENT,
-                title = title,
-                courseOrTopic = course,
-                details = clean.take(240),
-                targetTimeMillis = targetMs,
-                personName = sender,
-                solutionText = answer,
-                exportedTxtPath = txtPath,
-                exportedPdfPath = pdfPath
-            )
-        }
-
-        // 3. Meeting Schedules (e.g., "let's meet by 8pm in LT sent by Michael")
-        val isMeeting = (lower.contains("meet") || lower.contains("meeting") || lower.contains("appointment")) &&
-            (lower.contains("by ") || lower.contains("at ") || lower.contains("in ") || lower.contains("pm") || lower.contains("am"))
-
+        // Meeting appointments require explicit meeting intent + explicit time
+        val isMeeting = Regex("\\b(?:let'?s\\s+meet|meet\\s+me|meeting\\s+(?:at|by|on|with)|appointment)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(lower)
         if (isMeeting) {
+            val targetMs = parseStrictTargetTimeMillis(clean) ?: return null
             val person = extractPersonName(clean, sender)
             val venue = extractVenue(clean)
-            val targetMs = parseTargetTimeMillis(clean, defaultHoursFromNow = 4)
-            val timeLabel = formatHourLabel(targetMs)
             val title = "Meet ${person.ifBlank { "Appointment" }} at ${venue.ifBlank { "Venue" }}"
             return AcademicScheduleEvent(
                 type = AcademicScheduleType.MEETING_SCHEDULE,
@@ -143,20 +106,61 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
             )
         }
 
-        // 4. Class Schedules
-        val isClass = (lower.contains("lecture") || lower.contains("class") || lower.contains("timetable")) &&
-            (lower.contains("venue") || lower.contains("lt") || lower.contains("etf") || lower.contains("hall") ||
-                Regex("\\b(?:phy|mth|chem|gst|mee|eee|cpe|csc|bio)\\s*\\d{3}\\b").containsMatchIn(lower))
+        // Strict verification for Tests, Exams, Assignments & Class Schedules:
+        // Must contain Course Code + Explicit Date + Explicit Time
+        val courseCode = extractStrictCourseCode(clean) ?: return null
+        if (!explicitDateRegex.containsMatchIn(clean)) return null
+        val targetMs = parseStrictTargetTimeMillis(clean) ?: return null
 
-        if (isClass) {
-            val course = extractCourseOrTopic(clean)
+        val hasTestKeyword = Regex("\\b(?:test|exam|examination|quiz|midterm|c\\.?a\\.?\\s*test|continuous\\s+assessment|practical\\s+exam)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(lower)
+        if (hasTestKeyword) {
+            return AcademicScheduleEvent(
+                type = AcademicScheduleType.TEST_OR_EXAM,
+                title = "$courseCode Test",
+                courseOrTopic = courseCode,
+                details = clean.take(240),
+                targetTimeMillis = targetMs,
+                personName = sender
+            )
+        }
+
+        val hasAssignmentKeyword = Regex("\\b(?:assignment|homework|lab\\s+report|submit|submission|deadline)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(lower)
+        if (hasAssignmentKeyword) {
+            val prompt = if (clean.contains("?")) clean.substringBefore("?").trim() + "?" else clean.lines().firstOrNull()?.take(100) ?: clean.take(100)
+            // Avoid re-generating PDFs on every notification/screen poll if duplicate already exists
+            val normalizedKey = courseCode.replace(" ", "").uppercase(Locale.ROOT)
+            val existingDup = _events.value.firstOrNull {
+                it.type == AcademicScheduleType.ASSIGNMENT &&
+                    it.courseOrTopic.replace(" ", "").equals(normalizedKey, ignoreCase = true) &&
+                    Math.abs(it.targetTimeMillis - targetMs) < 6 * 3_600_000L
+            }
+            if (existingDup != null) return existingDup
+
+            val answer = generateComprehensiveAcademicAnswer(prompt)
+            val (txtPath, pdfPath) = exportAssignmentSolutionFiles(prompt, answer)
+            return AcademicScheduleEvent(
+                type = AcademicScheduleType.ASSIGNMENT,
+                title = "Assignment: $courseCode",
+                courseOrTopic = courseCode,
+                details = clean.take(240),
+                targetTimeMillis = targetMs,
+                personName = sender,
+                solutionText = answer,
+                exportedTxtPath = txtPath,
+                exportedPdfPath = pdfPath
+            )
+        }
+
+        val hasClassKeyword = Regex("\\b(?:lecture|class|timetable|venue|hall)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(lower)
+        if (hasClassKeyword) {
             val venue = extractVenue(clean)
-            val targetMs = parseTargetTimeMillis(clean, defaultHoursFromNow = 12)
-            val title = if (course.isNotBlank()) "$course Lecture" else "Class Lecture"
             return AcademicScheduleEvent(
                 type = AcademicScheduleType.CLASS_SCHEDULE,
-                title = title,
-                courseOrTopic = course,
+                title = "$courseCode Lecture",
+                courseOrTopic = courseCode,
                 details = clean.take(240),
                 targetTimeMillis = targetMs,
                 venueOrLocation = venue,
@@ -171,25 +175,76 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
         detectAcademicOrScheduleEvent(text) != null
 
     /**
-     * Stores an event and returns the saved entry.
+     * Stores an event while strictly deduplicating by type, course/title, and time window.
      */
     fun saveAcademicScheduleEvent(event: AcademicScheduleEvent): AcademicScheduleEvent {
         val existing = _events.value
-        val deduplicated = existing.filterNot {
+        val normCourse = event.courseOrTopic.replace(" ", "").uppercase(Locale.ROOT)
+        val duplicate = existing.firstOrNull {
             it.type == event.type &&
-                it.courseOrTopic.equals(event.courseOrTopic, ignoreCase = true) &&
-                Math.abs(it.targetTimeMillis - event.targetTimeMillis) < 3_600_000L
+                (if (normCourse.isNotBlank()) it.courseOrTopic.replace(" ", "").equals(normCourse, ignoreCase = true)
+                else it.title.equals(event.title, ignoreCase = true)) &&
+                Math.abs(it.targetTimeMillis - event.targetTimeMillis) < 6 * 3_600_000L
         }
-        val updated = (listOf(event) + deduplicated).take(40)
+        if (duplicate != null) return duplicate
+
+        val updated = (listOf(event) + existing).take(40)
         _events.value = updated
         persistEvents(updated)
         return event
     }
 
     /**
+     * Marks matching upcoming academic items as recently viewed or actively studied (e.g. opening
+     * a PDF in Study & Learn or viewing the alert), keeping Jarvis quiet immediately and delaying
+     * follow-up nudges by ~10-15 hours.
+     */
+    fun markTopicRecentlyViewedOrStudied(
+        courseOrText: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        suppressHours: Int = 12
+    ) {
+        val clean = courseOrText.trim()
+        if (clean.isBlank()) return
+        val extractedCode = extractStrictCourseCode(clean)?.replace(" ", "").orEmpty()
+        val tokens = clean.lowercase(Locale.ROOT)
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 3 }
+            .toSet()
+
+        var changed = false
+        val suppressUntil = nowMillis + suppressHours.coerceIn(10, 15) * 3_600_000L
+        val updated = _events.value.map { ev ->
+            val evCode = ev.courseOrTopic.replace(" ", "")
+            val matches = (extractedCode.isNotBlank() && evCode.equals(extractedCode, ignoreCase = true)) ||
+                tokens.any { tk -> ev.courseOrTopic.contains(tk, ignoreCase = true) || ev.title.contains(tk, ignoreCase = true) }
+            if (matches && ev.suppressedUntilMillis < suppressUntil) {
+                changed = true
+                ev.copy(suppressedUntilMillis = suppressUntil, lastStudiedAtMillis = nowMillis)
+            } else ev
+        }
+        if (changed) {
+            _events.value = updated
+            persistEvents(updated)
+        }
+    }
+
+    fun pruneNonStrictLegacyEvents(nowMillis: Long = System.currentTimeMillis()) {
+        val current = _events.value
+        val cleaned = current.filter { ev ->
+            if (ev.targetTimeMillis <= nowMillis) return@filter false
+            if (ev.type == AcademicScheduleType.MEETING_SCHEDULE) return@filter true
+            strictCourseCodeRegex.containsMatchIn(ev.courseOrTopic) || strictCourseCodeRegex.containsMatchIn(ev.details)
+        }
+        if (cleaned.size != current.size) {
+            _events.value = cleaned
+            persistEvents(cleaned)
+        }
+    }
+
+    /**
      * Evaluates periodic multi-stage spoken reminders and auto-deletes expired ones.
-     * Intervals: 24h (a day before), 10h before, 5h before, 1h before.
-     * Respects user acknowledgement: if user said "I know" or "I carried it", silence all future reminders!
+     * Respects studied/viewed quiet windows (~10-15h) and "I know" / "I carried it" acknowledgements.
      */
     fun evaluateDueReminders(
         nowMillis: Long = System.currentTimeMillis(),
@@ -200,25 +255,30 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
         val dueReminders = mutableListOf<SpokenReminder>()
 
         for (event in currentEvents) {
-            // "once the time passes delate the remainder automatically"
             if (nowMillis >= event.targetTimeMillis) {
-                continue // Dropped / deleted automatically!
+                continue // Auto-delete expired schedule/test
             }
 
-            // "once I said I know or I carried it, just keep quiet don't remind me again"
-            if (event.isAcknowledgedByUser) {
+            if (event.isAcknowledgedByUser || nowMillis < event.suppressedUntilMillis) {
                 validEvents.add(event)
                 continue
             }
 
+            // Skip immediate reminder right after capture/creation — allow breathing room unless within 1h
+            val ageSinceCreatedHours = (nowMillis - event.createdAtMillis) / 3_600_000L
             val remainingHours = ((event.targetTimeMillis - nowMillis) / 3_600_000L).toInt().coerceAtLeast(0)
+            if (ageSinceCreatedHours < 1 && remainingHours > 1) {
+                validEvents.add(event)
+                continue
+            }
+
             val intervalsToCheck = listOf(24, 10, 5, 1)
             var triggeredInterval: Int? = null
 
             for (interval in intervalsToCheck) {
                 val matchesInterval = when (interval) {
                     24 -> remainingHours in 20..26
-                    10 -> remainingHours in 8..11
+                    10 -> remainingHours in 8..12
                     5 -> remainingHours in 4..6
                     1 -> remainingHours in 0..1
                     else -> false
@@ -255,7 +315,7 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
         val updated = _events.value.map { it.copy(isAcknowledgedByUser = true) }
         _events.value = updated
         persistEvents(updated)
-        return "Understood. I will keep quiet and won't remind you again unless you ask."
+        return "Got it — I'll stay quiet about those."
     }
 
     fun deleteEvent(eventId: String) {
@@ -274,33 +334,48 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
         remainingHours: Int,
         preferredAddr: String
     ): String {
-        val hoursText = if (remainingHours == 1) "1 hour" else "$remainingHours hours"
-        val dayLabel = when {
-            remainingHours <= 12 -> "today"
-            remainingHours in 13..36 -> "tomorrow"
-            else -> "soon"
-        }
+        val hoursText = if (remainingHours <= 1) "about an hour" else "$remainingHours hours"
+        val timeLabel = formatHourLabel(event.targetTimeMillis)
+        val variant = Math.abs(event.id.hashCode() + remainingHours) % 4
 
         return when (event.type) {
             AcademicScheduleType.TEST_OR_EXAM -> {
-                val course = event.courseOrTopic.ifBlank { "your upcoming subject" }
-                "$preferredAddr, you have a test for $course $dayLabel, you have $hoursText left. You need to study and prepare for the test."
+                val course = event.courseOrTopic.ifBlank { "that course" }
+                when (variant) {
+                    0 -> "Quick heads up $preferredAddr — $course test is in $hoursText ($timeLabel). Have you gone through your notes yet?"
+                    1 -> "$preferredAddr, just keeping $course on your radar: the test starts at $timeLabel ($hoursText away)."
+                    2 -> "Hey $preferredAddr, $course is coming up at $timeLabel. Might be a good time for a quick review."
+                    else -> "Friendly nudge on $course, $preferredAddr — roughly $hoursText left before the test."
+                }
             }
             AcademicScheduleType.ASSIGNMENT -> {
-                val course = event.courseOrTopic.ifBlank { "your assignment" }
-                "$preferredAddr, you have an assignment for $course to submit $dayLabel, you have $hoursText left. Don't forget."
+                val course = event.courseOrTopic.ifBlank { "your coursework" }
+                when (variant) {
+                    0 -> "$preferredAddr, $course assignment is due at $timeLabel ($hoursText left). Want me to open the draft?"
+                    1 -> "Just a quick reminder on the $course assignment — deadline is in $hoursText ($timeLabel)."
+                    2 -> "Heads up $preferredAddr, $course submission is around $timeLabel. Still on track?"
+                    else -> "$course deadline is coming up in $hoursText, $preferredAddr — I have the notes ready whenever you want."
+                }
             }
             AcademicScheduleType.MEETING_SCHEDULE -> {
-                val person = event.personName.ifBlank { "your appointment" }
+                val person = event.personName.ifBlank { "your meeting" }
                 val venue = event.venueOrLocation.ifBlank { "the venue" }
-                val timeLabel = formatHourLabel(event.targetTimeMillis)
-                "$preferredAddr, you have to meet $person by $timeLabel today at $venue, you have $hoursText to prepare."
+                when (variant) {
+                    0 -> "$preferredAddr, you're meeting $person at $venue around $timeLabel — about $hoursText from now."
+                    1 -> "Heads up: your meet-up with $person ($venue) is coming up at $timeLabel."
+                    2 -> "Just a nudge, $preferredAddr — $hoursText until you meet $person at $venue."
+                    else -> "Don't forget $person at $venue ($timeLabel), $preferredAddr."
+                }
             }
             AcademicScheduleType.CLASS_SCHEDULE -> {
-                val course = event.courseOrTopic.ifBlank { "your class" }
-                val venue = event.venueOrLocation.ifBlank { "the lecture hall" }
-                val timeLabel = formatHourLabel(event.targetTimeMillis)
-                "$preferredAddr, you have $course lecture by $timeLabel today at $venue, you have $hoursText to prepare."
+                val course = event.courseOrTopic.ifBlank { "your lecture" }
+                val venue = event.venueOrLocation.ifBlank { "class" }
+                when (variant) {
+                    0 -> "$course lecture is at $timeLabel in $venue ($hoursText left), $preferredAddr."
+                    1 -> "Heads up $preferredAddr — $course starts around $timeLabel at $venue."
+                    2 -> "$course in $venue is coming up in $hoursText."
+                    else -> "Quick reminder: $course at $timeLabel ($venue), $preferredAddr."
+                }
             }
         }
     }
@@ -403,14 +478,13 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
         return txtFile.absolutePath to pdfFile.absolutePath
     }
 
-    private fun extractCourseOrTopic(text: String): String {
-        val courseMatch = Regex("\\b([A-Za-z]{2,4}\\s*\\d{2,3})\\b").find(text)
-        if (courseMatch != null) return courseMatch.groupValues[1].uppercase(Locale.ROOT)
-        val words = listOf("physics", "phy", "mathematics", "math", "mth", "chemistry", "chem", "biology", "thermodynamics")
-        for (w in words) {
-            if (text.contains(w, ignoreCase = true)) return w.uppercase(Locale.ROOT)
-        }
-        return ""
+    private fun extractStrictCourseCode(text: String): String? {
+        val m = strictCourseCodeRegex.find(text) ?: return null
+        val raw = m.groupValues[1].uppercase(Locale.ROOT).replace(Regex("\\s+"), "")
+        val prefix = raw.takeWhile { it.isLetter() }
+        val num = raw.dropWhile { it.isLetter() }
+        if (prefix.length < 2 || num.length != 3) return null
+        return "$prefix $num"
     }
 
     private fun extractPersonName(text: String, fallback: String): String {
@@ -427,52 +501,71 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
         } else "LT"
     }
 
-    private fun parseTargetTimeMillis(text: String, defaultHoursFromNow: Int = 24): Long {
+    private fun parseStrictTargetTimeMillis(text: String): Long? {
         val now = Calendar.getInstance()
         val lower = text.lowercase(Locale.ROOT)
 
-        val hourMatch = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)", RegexOption.IGNORE_CASE).find(text)
-        var targetHour = if (hourMatch != null) {
-            var h = hourMatch.groupValues[1].toIntOrNull() ?: 8
-            val isPm = hourMatch.groupValues[3].equals("pm", ignoreCase = true)
-            if (isPm && h < 12) h += 12
-            if (!isPm && h == 12) h = 0
-            h
+        val hourAmPm = Regex("\\b(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)\\b", RegexOption.IGNORE_CASE).find(text)
+        val hour24Colon = if (hourAmPm == null) Regex("\\b(\\d{1,2}):(\\d{2})\\b").find(text) else null
+        val hourByAt = if (hourAmPm == null && hour24Colon == null) {
+            Regex("\\b(?:by|at)\\s+(\\d{1,2})\\b", RegexOption.IGNORE_CASE).find(text)
         } else null
 
-        if (lower.contains("tomorrow")) {
-            now.add(Calendar.DAY_OF_YEAR, 1)
-            now.set(Calendar.HOUR_OF_DAY, targetHour ?: 9)
-            now.set(Calendar.MINUTE, 0)
-            now.set(Calendar.SECOND, 0)
-            return now.timeInMillis
-        }
-
-        if (lower.contains("monday")) {
-            advanceToDayOfWeek(now, Calendar.MONDAY)
-            now.set(Calendar.HOUR_OF_DAY, targetHour ?: 8)
-            now.set(Calendar.MINUTE, 0)
-            return now.timeInMillis
-        }
-
-        if (lower.contains("friday")) {
-            advanceToDayOfWeek(now, Calendar.FRIDAY)
-            now.set(Calendar.HOUR_OF_DAY, targetHour ?: 9)
-            now.set(Calendar.MINUTE, 0)
-            return now.timeInMillis
-        }
-
-        if (targetHour != null) {
-            if (now.get(Calendar.HOUR_OF_DAY) >= targetHour) {
-                now.add(Calendar.DAY_OF_YEAR, 1)
+        val targetHour: Int
+        val targetMinute: Int
+        when {
+            hourAmPm != null -> {
+                var h = hourAmPm.groupValues[1].toIntOrNull() ?: return null
+                val m = hourAmPm.groupValues[2].toIntOrNull() ?: 0
+                val isPm = hourAmPm.groupValues[3].equals("pm", ignoreCase = true)
+                if (isPm && h < 12) h += 12
+                if (!isPm && h == 12) h = 0
+                if (h !in 0..23 || m !in 0..59) return null
+                targetHour = h
+                targetMinute = m
             }
-            now.set(Calendar.HOUR_OF_DAY, targetHour)
-            now.set(Calendar.MINUTE, 0)
-            now.set(Calendar.SECOND, 0)
-            return now.timeInMillis
+            hour24Colon != null -> {
+                val h = hour24Colon.groupValues[1].toIntOrNull() ?: return null
+                val m = hour24Colon.groupValues[2].toIntOrNull() ?: 0
+                if (h !in 0..23 || m !in 0..59) return null
+                targetHour = h
+                targetMinute = m
+            }
+            hourByAt != null -> {
+                var h = hourByAt.groupValues[1].toIntOrNull() ?: return null
+                if (h in 1..6) h += 12
+                if (h !in 0..23) return null
+                targetHour = h
+                targetMinute = 0
+            }
+            else -> return null
         }
 
-        return System.currentTimeMillis() + defaultHoursFromNow * 3_600_000L
+        val cal = (now.clone() as Calendar).apply {
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+        when {
+            lower.contains("tomorrow") -> cal.add(Calendar.DAY_OF_YEAR, 1)
+            lower.contains("monday") -> advanceToDayOfWeek(cal, Calendar.MONDAY)
+            lower.contains("tuesday") -> advanceToDayOfWeek(cal, Calendar.TUESDAY)
+            lower.contains("wednesday") -> advanceToDayOfWeek(cal, Calendar.WEDNESDAY)
+            lower.contains("thursday") -> advanceToDayOfWeek(cal, Calendar.THURSDAY)
+            lower.contains("friday") -> advanceToDayOfWeek(cal, Calendar.FRIDAY)
+            lower.contains("saturday") -> advanceToDayOfWeek(cal, Calendar.SATURDAY)
+            lower.contains("sunday") -> advanceToDayOfWeek(cal, Calendar.SUNDAY)
+            else -> {
+                if (cal.get(Calendar.HOUR_OF_DAY) > targetHour ||
+                    (cal.get(Calendar.HOUR_OF_DAY) == targetHour && cal.get(Calendar.MINUTE) >= targetMinute)
+                ) {
+                    if (!lower.contains("today")) cal.add(Calendar.DAY_OF_YEAR, 1)
+                }
+            }
+        }
+        cal.set(Calendar.HOUR_OF_DAY, targetHour)
+        cal.set(Calendar.MINUTE, targetMinute)
+        return cal.timeInMillis
     }
 
     private fun advanceToDayOfWeek(cal: Calendar, targetDay: Int) {
@@ -506,6 +599,8 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
                 put("exportedTxtPath", e.exportedTxtPath)
                 put("exportedPdfPath", e.exportedPdfPath)
                 put("isAcknowledgedByUser", e.isAcknowledgedByUser)
+                put("suppressedUntilMillis", e.suppressedUntilMillis)
+                put("lastStudiedAtMillis", e.lastStudiedAtMillis)
                 put("createdAtMillis", e.createdAtMillis)
                 put("intervalsReminded", JSONArray(e.intervalsReminded))
             })
@@ -540,6 +635,8 @@ class AcademicAndScheduleIntelligenceEngine private constructor(private val cont
                     exportedPdfPath = obj.optString("exportedPdfPath", ""),
                     intervalsReminded = intervals,
                     isAcknowledgedByUser = obj.optBoolean("isAcknowledgedByUser", false),
+                    suppressedUntilMillis = obj.optLong("suppressedUntilMillis", 0L),
+                    lastStudiedAtMillis = obj.optLong("lastStudiedAtMillis", 0L),
                     createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
                 )
             }

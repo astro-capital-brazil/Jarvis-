@@ -453,7 +453,7 @@ class InventoryWorkspaceEngine(
 
     fun answerCodeBaseQuestion(fileName: String, language: CodeLanguage, code: String, question: String): String {
         val q = question.trim()
-        if (q.isBlank()) return "Ask a question about ${fileName.ifBlank { "this file" }}, syntax errors, logic, or refactoring."
+        if (q.isBlank()) return "Ask a question about ${fileName.ifBlank { "this file" }}, syntax errors, logic, or how to code a feature."
         val issues = analyzeLanguageSyntax(language, fileName, code)
         val lineCount = code.lines().size
         val secRisks = scanCodeSecurityRisks(code)
@@ -472,18 +472,26 @@ class InventoryWorkspaceEngine(
                 lower.contains("error") || lower.contains("bug") || lower.contains("fix") -> {
                     appendLine(
                         if (issues.isEmpty() && secRisks.isEmpty()) {
-                            "No static syntax or secret leaks found in $fileName. Run inside Preview/Test to verify runtime behavior."
+                            "No static syntax or secret leaks found in $fileName. Run inside Preview/Test to verify behavior."
                         } else {
-                            "Fix the flagged items above before sending to Test QA."
+                            "Fix the flagged items above before running or promoting to Test QA."
                         }
                     )
                 }
-                lower.contains("explain") || lower.contains("what") -> {
-                    val fnMatches = Regex("\\b(fun|def|function|class|SELECT)\\s+([A-Za-z0-9_]+)").findAll(code).map { "${it.groupValues[1]} ${it.groupValues[2]}" }.toList()
+                lower.contains("explain") || lower.contains("what does") || lower.contains("summary") -> {
+                    val fnMatches = Regex("\\b(fun|def|function|class|interface|SELECT)\\s+([A-Za-z0-9_]+)").findAll(code).map { "${it.groupValues[1]} ${it.groupValues[2]}" }.toList()
                     appendLine("• Key Symbols: ${fnMatches.joinToString(", ").ifBlank { "Top-level script" }}")
                 }
                 else -> {
-                    appendLine("• Recommendation for \"$q\": Save to workspace, verify output in Preview tab, and promote via Test sandbox once QA passes.")
+                    val recipe = com.example.intelligence.inventory.AiLabEngine(softwareDevEngine, securityAgent)
+                        .buildHowToExampleForQuery(language, lower)
+                    if (recipe != null) {
+                        appendLine("• Runnable ${language.displayName} Example for \"$q\":")
+                        appendLine(recipe)
+                    } else {
+                        appendLine("• Quick Pattern in ${language.displayName}:")
+                        appendLine("```${language.extension}\n${language.starterSnippet}\n```")
+                    }
                 }
             }
         }.trim()

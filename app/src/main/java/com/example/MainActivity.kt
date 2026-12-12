@@ -131,11 +131,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.example.viewmodel.JarvisCommandBus.isAppForeground = true
         JarvisBackgroundService.notifyAppForegroundState(this, isForeground = true)
     }
 
     override fun onPause() {
         super.onPause()
+        com.example.viewmodel.JarvisCommandBus.isAppForeground = false
         JarvisBackgroundService.notifyAppForegroundState(this, isForeground = false)
     }
 
@@ -166,8 +168,6 @@ class MainActivity : ComponentActivity() {
         }
 
         val bubblePrompt = intent.getStringExtra("extra_bubble_prompt")
-            ?: intent.getStringExtra(JarvisFloatingService.EXTRA_STATUS_TEXT)
-                ?.takeIf { intent.action == JarvisFloatingService.ACTION_SHOW_SIRI_WAKE }
         val triggerMic = intent.getBooleanExtra("extra_trigger_mic", false) ||
             intent.action == JarvisFloatingService.ACTION_SHOW_SIRI_WAKE
         if (!bubblePrompt.isNullOrBlank() || triggerMic) {
@@ -301,10 +301,7 @@ private fun JarvisAppRoot(
                 isSignedInSession = true
             },
             lastCrashReport = lastCrashReport,
-            onDismissCrashReport = { lastCrashReport = null },
-            onContinueOffline = {
-                userExplicitOffline = true
-            }
+            onDismissCrashReport = { lastCrashReport = null }
         )
     }
 }

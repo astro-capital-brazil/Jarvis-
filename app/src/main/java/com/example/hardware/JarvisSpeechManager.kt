@@ -69,52 +69,162 @@ class JarvisSpeechManager(private val context: Context) {
     )
     val voiceDiagnosticsSummary: StateFlow<String> = _voiceDiagnosticsSummary.asStateFlow()
 
+    @Volatile
+    private var ttsInitializing: Boolean = true
+    @Volatile
+    private var boundEnginePackage: String? = null
+    @Volatile
+    private var triedGoogleFallback: Boolean = false
+    @Volatile
+    private var pendingSpeakRequest: Triple<String, com.example.intelligence.SpeechProsodyPlanner.VocalDeliveryMode?, (() -> Unit)?>? = null
+
+    data class TtsEngineDiagnostic(
+        val ready: Boolean,
+        val initializing: Boolean,
+        val boundEnginePackage: String?,
+        val installedEnginePackages: List<String>,
+        val googleTtsInstalled: Boolean,
+        val activeVoiceSummary: String,
+        val lastError: String?
+    )
+
     init {
+        initTtsEngine(preferredEngine = null)
+    }
+
+    private fun initTtsEngine(preferredEngine: String?) {
+        ttsInitializing = true
         runCatching {
-            tts = TextToSpeech(context.applicationContext) { status ->
+            val appCtx = context.applicationContext
+            val listener = TextToSpeech.OnInitListener { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    val langResult = tts?.setLanguage(Locale.UK)
-                    if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        tts?.setLanguage(Locale.US)
-                    }
-                    ttsReady = true
-                    _ttsInitializedState.value = true
-                    applyVoiceProfile(currentPersona)
-                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            _isSpeaking.value = true
-                            pendingResumeRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val engine = tts
+                    if (engine != null) {
+                        val langResult = engine.setLanguage(Locale.UK)
+                        if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                            engine.setLanguage(Locale.US)
                         }
-
-                        override fun onDone(utteranceId: String?) {
-                            if (activeUtteranceId != null && utteranceId != null && utteranceId != activeUtteranceId) {
-                                return
+                        boundEnginePackage = preferredEngine ?: runCatching { engine.defaultEngine }.getOrNull()
+                        ttsReady = true
+                        ttsInitializing = false
+                        _ttsInitializedState.value = true
+                        _lastDiagnosticError.value = null
+                        applyVoiceProfile(currentPersona)
+                        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                _isSpeaking.value = true
+                                pendingResumeRunnable?.let { mainHandler.removeCallbacks(it) }
                             }
-                            lastSpokenEndedAtMillis = System.currentTimeMillis()
-                            _isSpeaking.value = false
-                            schedulePostSpeechResume()
-                        }
 
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            lastSpokenEndedAtMillis = System.currentTimeMillis()
-                            _isSpeaking.value = false
-                            schedulePostSpeechResume()
+                            override fun onDone(utteranceId: String?) {
+                                if (activeUtteranceId != null && utteranceId != null && utteranceId != activeUtteranceId) {
+                                    return
+                                }
+                                lastSpokenEndedAtMillis = System.currentTimeMillis()
+                                _isSpeaking.value = false
+                                schedulePostSpeechResume()
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                lastSpokenEndedAtMillis = System.currentTimeMillis()
+                                _isSpeaking.value = false
+                                schedulePostSpeechResume()
+                            }
+                        })
+                        val pending = pendingSpeakRequest
+                        pendingSpeakRequest = null
+                        if (pending != null) {
+                            mainHandler.post {
+                                speak(pending.first, pending.second, pending.third)
+                            }
                         }
-                    })
+                    }
                 } else {
+                    val engines = getInstalledTtsEngines()
+                    if (!triedGoogleFallback && preferredEngine != GOOGLE_TTS_PACKAGE && GOOGLE_TTS_PACKAGE in engines) {
+                        triedGoogleFallback = true
+                        runCatching { tts?.shutdown() }
+                        tts = null
+                        initTtsEngine(preferredEngine = GOOGLE_TTS_PACKAGE)
+                        return@OnInitListener
+                    }
                     ttsReady = false
+                    ttsInitializing = false
                     _ttsInitializedState.value = false
-                    _lastDiagnosticError.value = "TTS engine init failed (status=$status)"
+                    _lastDiagnosticError.value = "TTS engine init failed (status=$status, engines=${engines.ifEmpty { listOf("none") }})"
+                    pendingSpeakRequest?.third?.invoke()
+                    pendingSpeakRequest = null
                     Log.w(TAG, "TextToSpeech initialization failed with status=$status")
                 }
             }
+            tts = if (!preferredEngine.isNullOrBlank()) {
+                TextToSpeech(appCtx, listener, preferredEngine)
+            } else {
+                TextToSpeech(appCtx, listener)
+            }
         }.onFailure { err ->
             ttsReady = false
+            ttsInitializing = false
             _ttsInitializedState.value = false
             _lastDiagnosticError.value = "TTS unavailable on device: ${err.localizedMessage}"
+            pendingSpeakRequest?.third?.invoke()
+            pendingSpeakRequest = null
             Log.w(TAG, "TextToSpeech constructor failed safely", err)
         }
+    }
+
+    fun getInstalledTtsEngines(): List<String> {
+        val packages = linkedSetOf<String>()
+        runCatching {
+            val pm = context.packageManager
+            val services = pm.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
+            services.forEach { ri ->
+                ri.serviceInfo?.packageName?.takeIf { it.isNotBlank() }?.let { packages.add(it) }
+            }
+            @Suppress("DEPRECATION")
+            tts?.engines?.forEach { info ->
+                info.name?.takeIf { it.isNotBlank() }?.let { packages.add(it) }
+            }
+            if (isPackageInstalled(GOOGLE_TTS_PACKAGE)) {
+                packages.add(GOOGLE_TTS_PACKAGE)
+            }
+        }
+        return packages.toList()
+    }
+
+    private fun isPackageInstalled(packageName: String): Boolean {
+        return runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(packageName, 0)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun retryInitIfNeeded(preferGoogleTts: Boolean = true) {
+        if (ttsReady || ttsInitializing) return
+        val engines = getInstalledTtsEngines()
+        val chosen = if (preferGoogleTts && GOOGLE_TTS_PACKAGE in engines) GOOGLE_TTS_PACKAGE else engines.firstOrNull()
+        runCatching { tts?.shutdown() }
+        tts = null
+        initTtsEngine(preferredEngine = chosen)
+    }
+
+    fun diagnoseTtsEngineStatus(): TtsEngineDiagnostic {
+        val engines = getInstalledTtsEngines()
+        val googleInstalled = GOOGLE_TTS_PACKAGE in engines || isPackageInstalled(GOOGLE_TTS_PACKAGE)
+        val reportedEngine = boundEnginePackage
+            ?: runCatching { tts?.defaultEngine }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: if (googleInstalled) GOOGLE_TTS_PACKAGE else engines.firstOrNull()
+        return TtsEngineDiagnostic(
+            ready = ttsReady,
+            initializing = ttsInitializing,
+            boundEnginePackage = reportedEngine,
+            installedEnginePackages = engines,
+            googleTtsInstalled = googleInstalled,
+            activeVoiceSummary = _voiceDiagnosticsSummary.value,
+            lastError = _lastDiagnosticError.value
+        )
     }
 
     private fun schedulePostSpeechResume() {
@@ -174,6 +284,7 @@ class JarvisSpeechManager(private val context: Context) {
     }
 
     companion object {
+        const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
         private val ACADEMIC_CODE_MAP = listOf(
             Regex("\\b(?:me|emmy|mi|mee)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "MEE $1",
             Regex("\\b(?:math|mat|mth)\\s*-?\\s*(\\d{3})\\b", RegexOption.IGNORE_CASE) to "MTH $1",
@@ -344,7 +455,8 @@ class JarvisSpeechManager(private val context: Context) {
             return
         }
         if (!ttsReady) {
-            onComplete?.invoke()
+            pendingSpeakRequest = Triple(text, deliveryMode, onComplete)
+            retryInitIfNeeded(preferGoogleTts = true)
             return
         }
         val cleanForSpeech = sanitizeForSpeech(text)

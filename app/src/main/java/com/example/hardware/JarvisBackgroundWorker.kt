@@ -141,8 +141,13 @@ class JarvisBackgroundWorker(
             )
         }
 
-        // 4. Optional Supabase cross-device inbound command polling
-        if (settings.crossDeviceRelayEnabled) {
+        val phoneControl = PhoneControlManager(applicationContext)
+        val isOnline = phoneControl.isNetworkConnected()
+        val isMetered = phoneControl.isNetworkMetered()
+        val batteryPct = phoneControl.getBatteryPercent()
+
+        // 4. Optional Supabase cross-device inbound command polling (only on unmetered/Wi-Fi to protect cellular data)
+        if (settings.crossDeviceRelayEnabled && isOnline && !isMetered) {
             val repo = SupabaseRepository(applicationContext)
             val userId = vault.loadLastUserId()
             if (userId.isNotBlank()) {
@@ -158,13 +163,11 @@ class JarvisBackgroundWorker(
         }
 
         // 5. System 24: Recover delayed/stalled Mission Control items & System 26 Workflows
-        val phoneControl = PhoneControlManager(applicationContext)
-        val isOnline = phoneControl.isNetworkConnected()
-        val batteryPct = phoneControl.getBatteryPercent()
 
         val missionControl = com.example.intelligence.MissionControlEngine(applicationContext)
         val recoveredMissions = missionControl.recoverDelayedOrFailedMissions()
         val workflowEngine = com.example.intelligence.WorkflowAutomationEngine.getInstance(applicationContext)
+        val headlessOrchestrator by lazy { buildHeadlessOrchestrator(vault, phoneControl) }
         val wfLogs = workflowEngine.evaluateDueWorkflows(isOnline = isOnline, batteryPercent = batteryPct) { wf ->
             val lowerCmd = wf.actionCommand.lowercase()
             when {
@@ -177,8 +180,27 @@ class JarvisBackgroundWorker(
                     true to "Background sync checkpoint recorded (online=$isOnline)"
                 }
                 else -> {
-                    vault.logAutopilotAction("Background Workflow '${wf.name}': ${wf.actionCommand}")
-                    true to "Executed background workflow '${wf.name}'"
+                    when (val outcome = kotlinx.coroutines.runBlocking {
+                        headlessOrchestrator.tryExecuteVerifiedBackgroundActionSuspend(wf.actionCommand)
+                    }) {
+                        is com.example.intelligence.OrchestratorOutcome.ExecutedReply -> {
+                            val ok = outcome.results.isEmpty() || outcome.results.any { it.success }
+                            vault.logAutopilotAction("Background Workflow '${wf.name}': ${outcome.replyText.take(140)}")
+                            ok to outcome.replyText.take(160)
+                        }
+                        is com.example.intelligence.OrchestratorOutcome.NeedsConfirmation -> {
+                            postStatusNotification(
+                                notifId = wf.id.hashCode(),
+                                title = "Confirmation Needed: ${wf.name}",
+                                body = outcome.displayMessage.take(160)
+                            )
+                            false to "Paused awaiting confirmation: ${outcome.pending.title}"
+                        }
+                        else -> {
+                            vault.logAutopilotAction("Background Workflow '${wf.name}': ${wf.actionCommand}")
+                            true to "Executed background workflow '${wf.name}'"
+                        }
+                    }
                 }
             }
         }
@@ -343,18 +365,80 @@ class JarvisBackgroundWorker(
         if (workflowId.isBlank()) return Result.failure()
         val engine = com.example.intelligence.WorkflowAutomationEngine.getInstance(applicationContext)
         val vault = JarvisVaultRepository.getInstance(applicationContext)
+        val headlessOrchestrator = buildHeadlessOrchestrator(vault, PhoneControlManager(applicationContext))
         val (ok, detail) = engine.runWorkflowNow(workflowId) { wf ->
-            vault.logAutopilotAction("WorkManager Workflow '${wf.name}': ${wf.actionCommand}")
-            true to "Verified workflow run: ${wf.actionCommand.take(100)}"
+            when (val outcome = kotlinx.coroutines.runBlocking {
+                headlessOrchestrator.tryExecuteVerifiedBackgroundActionSuspend(wf.actionCommand)
+            }) {
+                is com.example.intelligence.OrchestratorOutcome.ExecutedReply -> {
+                    val ok = outcome.results.isEmpty() || outcome.results.any { it.success }
+                    vault.logAutopilotAction("WorkManager Workflow '${wf.name}': ${outcome.replyText.take(140)}")
+                    ok to outcome.replyText.take(180)
+                }
+                is com.example.intelligence.OrchestratorOutcome.NeedsConfirmation -> {
+                    false to outcome.displayMessage.take(180)
+                }
+                else -> {
+                    vault.logAutopilotAction("WorkManager Workflow '${wf.name}': ${wf.actionCommand}")
+                    true to "Verified workflow run: ${wf.actionCommand.take(100)}"
+                }
+            }
         }
-        if (ok) {
-            postStatusNotification(
-                notifId = workflowId.hashCode(),
-                title = "JARVIS Workflow Completed",
-                body = detail
-            )
-        }
+        postStatusNotification(
+            notifId = workflowId.hashCode(),
+            title = if (ok) "JARVIS Workflow Completed" else "JARVIS Workflow Notice",
+            body = detail
+        )
         return if (ok) Result.success() else Result.retry()
+    }
+
+    private fun buildHeadlessOrchestrator(
+        vault: JarvisVaultRepository,
+        phoneControl: PhoneControlManager
+    ): com.example.intelligence.IntelligenceOrchestrator {
+        val perm = JarvisPermissionManager(applicationContext)
+        val sec = com.example.intelligence.SecurityAgent(applicationContext)
+        val centralBrain = com.example.intelligence.CentralJarvisBrain.getInstance(applicationContext)
+        val learning = com.example.intelligence.AdaptiveLearningEngine(applicationContext)
+        val monitor = com.example.intelligence.ExecutionMonitor(applicationContext, learning)
+        val appReg = com.example.intelligence.AndroidAppCapabilityRegistry.getInstance(applicationContext)
+        val bridge = com.example.intelligence.GoogleServicesBridge(applicationContext, perm, appReg)
+        val fileEng = com.example.intelligence.DownloadAndFileEngine(applicationContext)
+        val navEng = com.example.intelligence.NavigationLocationEngine(applicationContext)
+        val creativeEng = com.example.intelligence.CreativeStudioEngine(applicationContext)
+        val researchEng = com.example.intelligence.ResearchAndKnowledgeEngine(applicationContext)
+        val repo = SupabaseRepository(applicationContext)
+        val aiClient = SupabaseAiClient(applicationContext, repo)
+        val universal = com.example.intelligence.UniversalAppInteractionEngine(
+            context = applicationContext,
+            appRegistry = appReg,
+            devicePort = phoneControl,
+            permissionManager = perm,
+            securityAgent = sec,
+            fileEngine = fileEng,
+            googleServicesBridge = bridge
+        )
+        return com.example.intelligence.IntelligenceOrchestrator(
+            devicePort = phoneControl,
+            vaultRepository = vault,
+            memoryManager = centralBrain.memoryManager,
+            learningEngine = learning,
+            executionMonitor = monitor,
+            permissionManager = perm,
+            taskManager = centralBrain.taskManager,
+            securityAgent = sec,
+            supabaseAiClient = aiClient,
+            supabaseRepository = repo,
+            navigationEngine = navEng,
+            fileEngine = fileEng,
+            creativeEngine = creativeEng,
+            researchKnowledgeEngine = researchEng,
+            softwareDevEngine = centralBrain.softwareDevEngine,
+            internalBrainManager = centralBrain.internalBrainManager,
+            appRegistry = appReg,
+            universalInteractionEngine = universal,
+            googleServicesBridge = bridge
+        )
     }
 
     private suspend fun flushOfflineQueueInternal(

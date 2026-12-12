@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -106,11 +108,24 @@ fun CodeBaseFullScreenIdeDialog(
     onExitFullScreen: () -> Unit
 ) {
     val langAccent = languageAccentColor(language)
+    val aiLabResult by viewModel.aiLabResultState.collectAsState()
     var showTopMenu by remember { mutableStateOf(false) }
     var saveFeedbackText by remember { mutableStateOf<String?>(null) }
     var showAiHelper by remember { mutableStateOf(false) }
     var aiQuestion by remember { mutableStateOf("") }
     var aiHelperReply by remember { mutableStateOf("") }
+    var aiHelperCodeSnippet by remember { mutableStateOf<String?>(null) }
+    var awaitingAiHelperResponse by remember { mutableStateOf(false) }
+
+    LaunchedEffect(aiLabResult, awaitingAiHelperResponse) {
+        val res = aiLabResult ?: return@LaunchedEffect
+        if (awaitingAiHelperResponse && res.tool == AiLabToolKind.EXPLAINER) {
+            aiHelperReply = res.details.ifBlank { res.summary }
+            aiHelperCodeSnippet = res.proposedReplacementCode ?: Regex("```[a-zA-Z0-9_+-]*\\s*\\n([\\s\\S]*?)```")
+                .find(aiHelperReply)?.groupValues?.getOrNull(1)?.trim()
+            awaitingAiHelperResponse = false
+        }
+    }
 
     val diagnostics = remember(editorValue.text, language) {
         CodeAnalysisAndFormattingTools.inspectDiagnostics(language, editorValue.text)
@@ -305,7 +320,7 @@ fun CodeBaseFullScreenIdeDialog(
                         }
                     }
 
-                    nextChips.take(3).forEach { snippet ->
+                    nextChips.take(4).forEach { snippet ->
                         Surface(
                             color = ArcCyan.copy(alpha = 0.16f),
                             border = BorderStroke(1.dp, ArcCyan.copy(alpha = 0.55f)),
@@ -321,12 +336,19 @@ fun CodeBaseFullScreenIdeDialog(
                         }
                     }
 
-                    autoChips.take(6).forEach { comp ->
+                    autoChips.take(10).forEach { comp ->
                         Surface(
                             color = ChatGptComposerSurface,
                             border = BorderStroke(1.dp, HudSurfaceBorder),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.clickable { insertSymbolAtCursor(comp) }
+                            modifier = Modifier.clickable {
+                                onPushEdit(
+                                    SmartCodeEditorController.applyAutocompleteSuggestion(
+                                        current = editorValue,
+                                        completion = comp
+                                    )
+                                )
+                            }
                         ) {
                             Text(comp, style = MaterialTheme.typography.labelSmall, color = StarkGold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
                         }
@@ -392,13 +414,17 @@ fun CodeBaseFullScreenIdeDialog(
                                             question = q
                                         )
                                         val refGuide = viewModel.aiLabEngine.querySupportDocumentation(language, q, editorValue.text)
-                                        aiHelperReply = buildString {
+                                        val combinedLocal = buildString {
                                             appendLine(localGuide)
                                             if (refGuide.isNotBlank()) {
                                                 appendLine()
-                                                append(refGuide.take(360))
+                                                append(refGuide.take(650))
                                             }
                                         }.trim()
+                                        aiHelperReply = combinedLocal
+                                        aiHelperCodeSnippet = Regex("```[a-zA-Z0-9_+-]*\\s*\\n([\\s\\S]*?)```")
+                                            .find(combinedLocal)?.groupValues?.getOrNull(1)?.trim()
+                                        awaitingAiHelperResponse = true
                                         viewModel.runAiLabTool(
                                             tool = AiLabToolKind.EXPLAINER,
                                             fileName = fileName,
@@ -411,16 +437,18 @@ fun CodeBaseFullScreenIdeDialog(
                                     colors = ButtonDefaults.buttonColors(containerColor = ChatGptSendBlue, contentColor = Color.White),
                                     modifier = Modifier.testTag("codebase_fullscreen_ai_ask_btn")
                                 ) {
-                                    Text("Ask")
+                                    Text(if (awaitingAiHelperResponse) "..." else "Ask")
                                 }
                             }
                             if (aiHelperReply.isNotBlank()) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(max = 220.dp)
                                         .background(ChatGptBackground, RoundedCornerShape(8.dp))
+                                        .verticalScroll(rememberScrollState())
                                         .padding(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
                                         text = aiHelperReply,
@@ -428,10 +456,19 @@ fun CodeBaseFullScreenIdeDialog(
                                         color = TextPrimary
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (!aiHelperCodeSnippet.isNullOrBlank()) {
+                                            Button(
+                                                onClick = { insertSymbolAtCursor(aiHelperCodeSnippet.orEmpty()) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldOnline, contentColor = Color.Black),
+                                                modifier = Modifier.testTag("codebase_fullscreen_ai_insert_btn")
+                                            ) {
+                                                Text("Insert Solution")
+                                            }
+                                        }
                                         OutlinedButton(onClick = {
                                             insertSymbolAtCursor(language.starterSnippet)
                                         }) {
-                                            Text("Insert Starter Template")
+                                            Text("Insert Starter")
                                         }
                                     }
                                 }

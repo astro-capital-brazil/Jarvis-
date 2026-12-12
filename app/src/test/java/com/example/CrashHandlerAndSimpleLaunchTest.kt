@@ -50,26 +50,10 @@ class CrashHandlerAndSimpleLaunchTest {
         assertTrue("Expected diagnostic log on clipboard, got: $copied", copied.contains("J.A.R.V.I.S. DEVICE DIAGNOSTIC LOG"))
         assertTrue("Expected per-module breakdown on clipboard, got: $copied", copied.contains("MODULE BREAKDOWN"))
 
-        // Continue offline into clean main chat (diagnostic banner moved out of chat by default)
-        composeRule.onNodeWithTag("continue_offline_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        // Mandatory Google Sign-In button is rendered cleanly on AuthScreen
+        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag("main_hamburger_menu_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat_text_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("send_message_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("hey_jarvis_mic_button").assertIsDisplayed()
-
-        // Navigate into Settings -> System Diagnostics where Live Diagnostic Notifier now lives
-        composeRule.onNodeWithTag("main_hamburger_menu_btn").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("menu_item_settings").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_tab_system").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("diag_notifier_bar").assertIsDisplayed()
-
-        // Expand live diagnostic sheet & test filter pills
+        // Expand live diagnostic sheet & test filter pills on live notifier
         composeRule.onNodeWithTag("diag_expand_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("diag_filter_pass").performClick()

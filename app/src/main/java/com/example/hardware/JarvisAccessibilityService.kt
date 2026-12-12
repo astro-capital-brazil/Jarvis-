@@ -7,6 +7,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 
 private const val TAG = "JarvisAccessibility"
 
@@ -71,18 +72,153 @@ class JarvisAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    data class AccessibilityUiNodeSnapshot(
+        val text: String,
+        val contentDescription: String,
+        val viewIdResourceName: String,
+        val className: String,
+        val isClickable: Boolean,
+        val isEditable: Boolean,
+        val isCheckable: Boolean,
+        val isChecked: Boolean,
+        val isPassword: Boolean
+    )
+
+    data class ScreenUiSnapshot(
+        val packageName: String,
+        val nodes: List<AccessibilityUiNodeSnapshot>,
+        val hasSensitiveAuthUi: Boolean,
+        val sensitiveReason: String? = null
+    )
+
+    data class AccessibilityUiStep(
+        val description: String,
+        val actionType: String, // "CLICK", "INPUT", "SCROLL_FORWARD", "SCROLL_BACKWARD"
+        val targetLabelOrId: String = "",
+        val inputText: String = "",
+        val desiredChecked: Boolean? = null,
+        val delayAfterMs: Long = 550L
+    )
+
+    fun captureScreenSnapshot(maxNodes: Int = 40): ScreenUiSnapshot? {
+        val root = rootInActiveWindow ?: return null
+        val pkg = root.packageName?.toString().orEmpty()
+        if (pkg.isBlank() || pkg == packageName) return null
+        val nodes = mutableListOf<AccessibilityUiNodeSnapshot>()
+        collectNodeSnapshots(root, nodes, maxNodes.coerceIn(5, 80))
+        val (sensitive, reason) = detectSensitiveAuthScreenFromNodes(pkg, nodes)
+        return ScreenUiSnapshot(
+            packageName = pkg,
+            nodes = nodes,
+            hasSensitiveAuthUi = sensitive,
+            sensitiveReason = reason
+        )
+    }
+
+    fun detectSensitiveAuthScreen(): Pair<Boolean, String?> {
+        val root = rootInActiveWindow ?: return false to null
+        val pkg = root.packageName?.toString().orEmpty()
+        val nodes = mutableListOf<AccessibilityUiNodeSnapshot>()
+        collectNodeSnapshots(root, nodes, 40)
+        return detectSensitiveAuthScreenFromNodes(pkg, nodes)
+    }
+
+    private fun detectSensitiveAuthScreenFromNodes(
+        pkg: String,
+        nodes: List<AccessibilityUiNodeSnapshot>
+    ): Pair<Boolean, String?> {
+        val lowerPkg = pkg.lowercase()
+        if (lowerPkg.contains("biometric") || lowerPkg.contains("fingerprint") || lowerPkg.contains("keyguard")) {
+            return true to "System biometric or lockscreen prompt active ($pkg)"
+        }
+        val passwordField = nodes.firstOrNull { it.isPassword }
+        if (passwordField != null) {
+            return true to "Password/PIN input field visible on screen"
+        }
+        val sensitiveCue = nodes.firstOrNull { n ->
+            val combined = "${n.text} ${n.contentDescription} ${n.viewIdResourceName}".lowercase()
+            combined.contains("enter pin") ||
+                combined.contains("transaction pin") ||
+                combined.contains("touch fingerprint") ||
+                combined.contains("biometric") ||
+                combined.contains("verify it's you") ||
+                combined.contains("one-time password") ||
+                combined.contains("enter otp")
+        }
+        return if (sensitiveCue != null) {
+            true to "Sensitive authentication or payment PIN prompt detected"
+        } else {
+            false to null
+        }
+    }
+
+    private fun collectNodeSnapshots(
+        node: AccessibilityNodeInfo?,
+        out: MutableList<AccessibilityUiNodeSnapshot>,
+        maxNodes: Int
+    ) {
+        if (node == null || out.size >= maxNodes) return
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            node.hintText?.toString()?.trim().orEmpty()
+        } else ""
+        val viewId = node.viewIdResourceName.orEmpty()
+        val cls = node.className?.toString().orEmpty()
+        val resolvedText = text.ifBlank { hint }
+        if (resolvedText.isNotEmpty() || desc.isNotEmpty() || node.isClickable || node.isEditable || node.isPassword) {
+            out.add(
+                AccessibilityUiNodeSnapshot(
+                    text = resolvedText,
+                    contentDescription = desc,
+                    viewIdResourceName = viewId,
+                    className = cls,
+                    isClickable = node.isClickable,
+                    isEditable = node.isEditable,
+                    isCheckable = node.isCheckable,
+                    isChecked = node.isChecked,
+                    isPassword = node.isPassword
+                )
+            )
+        }
+        for (i in 0 until node.childCount) {
+            if (out.size >= maxNodes) break
+            collectNodeSnapshots(node.getChild(i), out, maxNodes)
+        }
+    }
+
     fun readVisibleScreenText(maxChars: Int = 2400): String {
-        val root = rootInActiveWindow ?: return ""
         val sb = StringBuilder()
-        collectNodeText(root, sb, maxChars)
+        runCatching {
+            val appWindows = windows.orEmpty()
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.isActive }
+            for (win in appWindows) {
+                val winRoot = win.root ?: continue
+                if (winRoot.packageName?.toString() == packageName) continue
+                collectNodeText(winRoot, sb, maxChars)
+                if (sb.length >= maxChars) break
+            }
+        }
+        if (sb.isEmpty()) {
+            val root = rootInActiveWindow
+            if (root != null && root.packageName?.toString() != packageName) {
+                collectNodeText(root, sb, maxChars)
+            }
+        }
         return sb.toString().trim()
     }
 
     private fun collectNodeText(node: AccessibilityNodeInfo?, sb: StringBuilder, maxChars: Int) {
         if (node == null || sb.length >= maxChars) return
         val text = node.text?.toString()?.trim().orEmpty()
-        if (text.isNotEmpty()) {
-            sb.append(text).append('\n')
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            node.hintText?.toString()?.trim().orEmpty()
+        } else ""
+        val primary = text.ifBlank { desc }.ifBlank { hint }
+        if (primary.isNotEmpty()) {
+            sb.append(primary).append('\n')
         }
         for (i in 0 until node.childCount) {
             if (sb.length >= maxChars) break
@@ -90,36 +226,91 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun clickNodeByViewIdOrText(targetLabelOrId: String, desiredChecked: Boolean? = null): Boolean {
+        val (sensitive, _) = detectSensitiveAuthScreen()
+        if (sensitive) {
+            Log.w(TAG, "Refusing UI click on sensitive/biometric screen.")
+            return false
+        }
+        val root = rootInActiveWindow ?: return false
+        if (targetLabelOrId.contains(":id/") || targetLabelOrId.startsWith("id/")) {
+            val idMatches = root.findAccessibilityNodeInfosByViewId(targetLabelOrId).orEmpty()
+            for (node in idMatches) {
+                if (performClickWithCheckState(node, desiredChecked)) return true
+            }
+        }
+        return clickNodeByText(targetLabelOrId, desiredChecked)
+    }
+
     fun clickNodeByText(targetLabel: String, desiredChecked: Boolean? = null): Boolean {
         val root = rootInActiveWindow ?: return false
         val matches = root.findAccessibilityNodeInfosByText(targetLabel).orEmpty()
         for (node in matches) {
-            if (desiredChecked != null) {
-                val toggleNode = findNearbyCheckableNode(node)
-                if (toggleNode != null) {
-                    if (toggleNode.isChecked == desiredChecked) {
-                        return true // Already in desired state!
-                    }
-                    if (toggleNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                        return true
-                    }
-                }
-            }
-
-            var cursor: AccessibilityNodeInfo? = node
-            var depth = 0
-            while (cursor != null && depth < 5) {
-                if (cursor.isClickable) {
-                    if (desiredChecked != null && cursor.isCheckable && cursor.isChecked == desiredChecked) {
-                        return true
-                    }
-                    return cursor.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                }
-                cursor = cursor.parent
-                depth++
-            }
+            if (performClickWithCheckState(node, desiredChecked)) return true
         }
         return false
+    }
+
+    private fun performClickWithCheckState(node: AccessibilityNodeInfo, desiredChecked: Boolean?): Boolean {
+        if (desiredChecked != null) {
+            val toggleNode = findNearbyCheckableNode(node)
+            if (toggleNode != null) {
+                if (toggleNode.isChecked == desiredChecked) {
+                    return true
+                }
+                if (toggleNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+            }
+        }
+        var cursor: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (cursor != null && depth < 5) {
+            if (cursor.isClickable) {
+                if (desiredChecked != null && cursor.isCheckable && cursor.isChecked == desiredChecked) {
+                    return true
+                }
+                return cursor.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            cursor = cursor.parent
+            depth++
+        }
+        return false
+    }
+
+    fun executeMultiStepSequence(
+        steps: List<AccessibilityUiStep>,
+        onCompleted: ((Boolean, String) -> Unit)? = null
+    ) {
+        if (steps.isEmpty()) {
+            onCompleted?.invoke(true, "No UI steps required.")
+            return
+        }
+        fun runStep(index: Int) {
+            if (index >= steps.size) {
+                onCompleted?.invoke(true, "Completed ${steps.size} accessibility UI step(s).")
+                return
+            }
+            val (sensitive, reason) = detectSensitiveAuthScreen()
+            if (sensitive) {
+                onCompleted?.invoke(false, "Stopped safely before sensitive screen: ${reason ?: "PIN/Biometric guard"}.")
+                return
+            }
+            val step = steps[index]
+            val ok = when (step.actionType.uppercase()) {
+                "CLICK" -> clickNodeByViewIdOrText(step.targetLabelOrId, step.desiredChecked)
+                "INPUT" -> inputTextIntoNode(step.targetLabelOrId.ifBlank { null }, step.inputText)
+                "SCROLL_FORWARD" -> scrollWindow(forward = true)
+                "SCROLL_BACKWARD" -> scrollWindow(forward = false)
+                else -> false
+            }
+            if (!ok) {
+                onCompleted?.invoke(false, "Stopped at step ${index + 1} (${step.description}): target unavailable.")
+                return
+            }
+            mainHandler.postDelayed({ runStep(index + 1) }, step.delayAfterMs.coerceIn(200L, 4000L))
+        }
+        runStep(0)
     }
 
     private fun findNearbyCheckableNode(anchor: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -182,8 +373,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val showingHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             editable.isShowingHintText
         } else {
-            val hint = editable.hintText?.toString().orEmpty()
-            hint.isNotBlank() && editable.text?.toString() == hint
+            false
         }
         return if (showingHint) "" else editable.text?.toString().orEmpty()
     }

@@ -76,7 +76,20 @@ object ContextAndNluEngine {
 
     fun normalizeNaturalText(raw: String): String {
         var text = raw.trim().replace(Regex("\\s+"), " ")
-        text = text.replace(Regex("^(?:hey\\s+)?jarvis[,:\\s]+", RegexOption.IGNORE_CASE), "")
+        repeat(5) {
+            val before = text
+            text = text
+                .replace(Regex("^(?:(?:hey|hi|yo)\\s+)?jarvis[,:\\s]+", RegexOption.IGNORE_CASE), "")
+                .replace(
+                    Regex(
+                        "^(?:okay|ok|alright|just|please|kindly|abeg|now|can you|could you|will you|would you|help me|pls)[,:\\s]+",
+                        RegexOption.IGNORE_CASE
+                    ),
+                    ""
+                )
+                .trim()
+            if (text == before) return@repeat
+        }
         for ((pattern, replacement) in STT_NORMALIZATION_RULES) {
             text = text.replace(pattern, replacement)
         }

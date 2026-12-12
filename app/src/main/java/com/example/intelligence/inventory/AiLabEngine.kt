@@ -333,7 +333,24 @@ class AiLabEngine(
             )
         ) {
             val aiNote = runCatching {
-                val prompt = "Analyze this ${language.displayName} snippet concisely (max 6 bullets, factual only) for '${tool.label}':\n```${language.extension}\n${code.take(2500)}\n```\nUser focus: ${promptOrInstruction.ifBlank { "General inspection" }}"
+                val prompt = when (tool) {
+                    AiLabToolKind.GENERATOR -> buildString {
+                        appendLine("Write clean, complete, runnable ${language.displayName} code for: ${promptOrInstruction.ifBlank { fileName }}.")
+                        appendLine("Include a single fenced ```${language.extension} block plus a short 2-line explanation.")
+                        if (code.isNotBlank()) {
+                            appendLine("Current file context:")
+                            appendLine("```${language.extension}\n${code.take(1600)}\n```")
+                        }
+                    }
+                    AiLabToolKind.EXPLAINER -> buildString {
+                        appendLine("Answer the user's ${language.displayName} coding question clearly and concisely.")
+                        appendLine("If the user asks how to code or create something, explain briefly and provide a runnable ```${language.extension} example.")
+                        appendLine("Question: ${promptOrInstruction.ifBlank { "Explain this file clearly." }}")
+                        appendLine("Active file ($fileName):")
+                        appendLine("```${language.extension}\n${code.take(2200)}\n```")
+                    }
+                    else -> "Analyze this ${language.displayName} snippet concisely (max 6 bullets, factual only) for '${tool.label}':\n```${language.extension}\n${code.take(2500)}\n```\nUser focus: ${promptOrInstruction.ifBlank { "General inspection" }}"
+                }
                 var collected = ""
                 aiRepository?.streamConversationalReply(
                     userMessage = prompt,
@@ -349,9 +366,11 @@ class AiLabEngine(
             }.getOrNull()
 
             if (!aiNote.isNullOrBlank()) {
+                val extractedCode = extractFencedCodeBlock(aiNote)
                 return staticResult.copy(
                     provenanceTag = "VERIFIED STATIC + AI ANALYSIS",
-                    details = "${staticResult.details}\n\n[AI Analysis Note]:\n$aiNote"
+                    details = "${staticResult.details}\n\n[AI Helper]:\n$aiNote",
+                    proposedReplacementCode = extractedCode ?: staticResult.proposedReplacementCode
                 )
             }
         }
@@ -386,31 +405,103 @@ class AiLabEngine(
         val verifiedRefs = mapOf(
             CodeLanguage.HTML to "[Verified Reference — HTML5] Use semantic tags (<header>, <main>, <section>), quote attributes, and close paired tags. Void tags (<img>, <input>, <br>, <meta>) do not use closing tags.",
             CodeLanguage.CSS to "[Verified Reference — CSS3] Prefer Flexbox/Grid layouts and CSS custom properties (:root). Always terminate declarations with ';'.",
-            CodeLanguage.JAVASCRIPT to "[Verified Reference — JS] Prefer const/let over var, avoid eval() or raw innerHTML assignment with untrusted strings, and wrap async calls in try/catch.",
+            CodeLanguage.JAVASCRIPT to "[Verified Reference — JS] Prefer const/let over var, use async/await with try/catch for fetch calls, and use textContent instead of raw innerHTML.",
             CodeLanguage.TYPESCRIPT to "[Verified Reference — TypeScript] Define explicit interfaces/types for API payloads and avoid 'any'.",
             CodeLanguage.PYTHON to "[Verified Reference — Python] End def/class/if/for headers with ':' and maintain consistent 4-space indentation.",
-            CodeLanguage.KOTLIN to "[Verified Reference — Kotlin] Prefer immutable val and StateFlow, avoid unsafe casts, and handle nulls safely with ?. / ?:.",
+            CodeLanguage.KOTLIN to "[Verified Reference — Kotlin] Prefer immutable val, data classes, and null-safe operators (?. / ?:).",
             CodeLanguage.JAVA to "[Verified Reference — Java] Match class name with file name, close resources with try-with-resources, and avoid raw exceptions.",
             CodeLanguage.C to "[Verified Reference — C] Match #include headers, bound array accesses, and pair malloc() with free().",
             CodeLanguage.CPP to "[Verified Reference — C++] Prefer RAII smart pointers and std::vector/std::string over raw manual memory management.",
             CodeLanguage.SQL to "[Verified Reference — SQLite] Use parameterized queries instead of concatenated user input, and terminate statements with ';'.",
             CodeLanguage.XML to "[Verified Reference — XML] Every opening tag must close or end with '/>', and XML attribute values must be quoted.",
             CodeLanguage.JSON to "[Verified Reference — JSON] Keys and strings require double quotes \"...\" and trailing commas are invalid JSON.",
-            CodeLanguage.PHP to "[Verified Reference — PHP] Escape HTML output via htmlspecialchars() and use PDO prepared statements for SQL."
+            CodeLanguage.PHP to "[Verified Reference — PHP] Escape HTML output via htmlspecialchars() and use PDO prepared statements for SQL.",
+            CodeLanguage.MARKDOWN to "[Verified Reference — Markdown] Use # headings, fenced ```lang code blocks, and - [ ] task lists.",
+            CodeLanguage.YAML to "[Verified Reference — YAML] Use consistent 2-space indentation and avoid tabs.",
+            CodeLanguage.BASH to "[Verified Reference — Bash] Start scripts with #!/usr/bin/env bash and quote variables like \"\$var\"."
         )
         val baseDoc = verifiedRefs[language] ?: "[Verified Reference — ${language.displayName}] Check syntax balance and security rules before execution."
         val diags = CodeAnalysisAndFormattingTools.inspectDiagnostics(language, currentCode)
         val diagSummary = if (diags.isEmpty()) "Active buffer has 0 static syntax errors." else "Active buffer diagnostics: ${diags.take(4).joinToString("; ") { "L${it.line}: ${it.message}" }}"
+        val recipeExample = buildHowToExampleForQuery(language, q)
 
         val specificGuidance = when {
-            q.isBlank() -> "[AI/Static Guidance] Ask about syntax, formatting, security risks, dependencies, or how a language construct works."
+            q.isBlank() -> "[AI/Static Guidance] Ask how to code a feature, syntax rules, security risks, or debugging tips."
             q.contains("sec") || q.contains("vuln") || q.contains("safe") -> {
                 val bugs = detectDeepBugsAndRisks(language, currentCode)
                 "[Verified Security Scan] " + if (bugs.isEmpty()) "No hardcoded secrets or unsafe eval/SQLi patterns found." else bugs.joinToString("; ")
             }
-            else -> "[AI/Static Guidance] For \"$query\" in ${language.displayName}: $diagSummary"
+            recipeExample != null -> "[AI/Static Guidance — How-To Example (${language.displayName})]\n$recipeExample\n\n$diagSummary"
+            else -> "[AI/Static Guidance] (${language.displayName}) — $diagSummary\n\nStarter pattern:\n${generateCleanScaffold(language, query)}"
         }
         return "$baseDoc\n\n$specificGuidance"
+    }
+
+    fun buildHowToExampleForQuery(language: CodeLanguage, queryLower: String): String? {
+        val wantsButtonOrUi = queryLower.contains("button") || queryLower.contains("card") || queryLower.contains("form") || queryLower.contains("login") || queryLower.contains("navbar")
+        val wantsLoop = queryLower.contains("loop") || queryLower.contains("for ") || queryLower.contains("while") || queryLower.contains("iterate")
+        val wantsFunction = queryLower.contains("function") || queryLower.contains("method") || queryLower.contains("def ") || queryLower.contains("fun ")
+        val wantsApiOrFetch = queryLower.contains("api") || queryLower.contains("fetch") || queryLower.contains("http") || queryLower.contains("request")
+        val wantsHowTo = queryLower.contains("how") || queryLower.contains("create") || queryLower.contains("write") || queryLower.contains("make") || queryLower.contains("build") || queryLower.contains("code")
+
+        if (!wantsButtonOrUi && !wantsLoop && !wantsFunction && !wantsApiOrFetch && !wantsHowTo) return null
+
+        return when {
+            language == CodeLanguage.HTML && wantsButtonOrUi -> """
+                ```html
+                <section class="card">
+                  <h2>Interactive Card</h2>
+                  <p id="msg">Ready</p>
+                  <button type="button" onclick="document.getElementById('msg').textContent='Clicked!'">Run Action</button>
+                </section>
+                ```
+            """.trimIndent()
+            language == CodeLanguage.CSS && wantsButtonOrUi -> """
+                ```css
+                .btn {
+                  background: #2563eb;
+                  color: #ffffff;
+                  border: none;
+                  border-radius: 10px;
+                  padding: 10px 18px;
+                  cursor: pointer;
+                }
+                .btn:hover { opacity: 0.9; }
+                ```
+            """.trimIndent()
+            (language == CodeLanguage.JAVASCRIPT || language == CodeLanguage.TYPESCRIPT) && wantsApiOrFetch -> """
+                ```${language.extension}
+                async function loadData(url) {
+                  try {
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error("HTTP " + res.status);
+                    return await res.json();
+                  } catch (err) {
+                    console.error(err);
+                    return null;
+                  }
+                }
+                ```
+            """.trimIndent()
+            wantsLoop -> when (language) {
+                CodeLanguage.PYTHON -> "```python\nfor idx, item in enumerate([\"alpha\", \"beta\", \"gamma\"]):\n    print(idx, item)\n```"
+                CodeLanguage.KOTLIN -> "```kotlin\nval items = listOf(\"alpha\", \"beta\", \"gamma\")\nfor ((idx, item) in items.withIndex()) {\n    println(\"\$idx: \$item\")\n}\n```"
+                CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT -> "```js\nconst items = [\"alpha\", \"beta\", \"gamma\"];\nfor (const item of items) {\n  console.log(item);\n}\n```"
+                else -> "```${language.extension}\n${generateCleanScaffold(language, queryLower)}\n```"
+            }
+            wantsFunction -> when (language) {
+                CodeLanguage.PYTHON -> "```python\ndef process_item(name: str) -> str:\n    return f\"Ready: {name.strip()}\"\n\nprint(process_item(\"Jarvis\"))\n```"
+                CodeLanguage.KOTLIN -> "```kotlin\nfun processItem(name: String): String = \"Ready: \${name.trim()}\"\n\nfun main() = println(processItem(\"Jarvis\"))\n```"
+                CodeLanguage.JAVASCRIPT, CodeLanguage.TYPESCRIPT -> "```js\nfunction processItem(name) {\n  return `Ready: \${String(name).trim()}`;\n}\nconsole.log(processItem(\"Jarvis\"));\n```"
+                else -> "```${language.extension}\n${generateCleanScaffold(language, queryLower)}\n```"
+            }
+            else -> "```${language.extension}\n${generateCleanScaffold(language, queryLower)}\n```"
+        }
+    }
+
+    private fun extractFencedCodeBlock(text: String): String? {
+        val match = Regex("```[a-zA-Z0-9_+-]*\\s*\\n([\\s\\S]*?)```").find(text)
+        return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
     }
 
     private fun extractDependencies(language: CodeLanguage, code: String): List<String> {
@@ -475,8 +566,8 @@ class AiLabEngine(
         return hints
     }
 
-    private fun generateCleanScaffold(language: CodeLanguage, goal: String): String {
-        val safeTitle = goal.replace("\"", "'").take(60)
+    fun generateCleanScaffold(language: CodeLanguage, goal: String): String {
+        val safeTitle = goal.replace("\"", "'").replace("<", "&lt;").take(60).ifBlank { "Utility Module" }
         return when (language) {
             CodeLanguage.HTML -> """
                 <!DOCTYPE html>
@@ -485,19 +576,60 @@ class AiLabEngine(
                   <meta charset="utf-8" />
                   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
                   <title>$safeTitle</title>
-                  <style>body{font-family:sans-serif;background:#0d0e11;color:#f3f4f6;padding:18px;}.card{background:#141519;border:1px solid #2b2e38;border-radius:12px;padding:16px;}</style>
+                  <style>
+                    body { font-family: system-ui, sans-serif; background: #0d0e11; color: #f3f4f6; margin: 0; padding: 20px; }
+                    .card { max-width: 680px; margin: auto; background: #141519; border: 1px solid #2b2e38; border-radius: 14px; padding: 18px; }
+                    button { background: #00e5ff; color: #05080f; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
+                  </style>
                 </head>
                 <body>
-                  <div class="card">
+                  <main class="card">
                     <h1>$safeTitle</h1>
                     <p id="status">Initialized cleanly.</p>
-                  </div>
+                    <button type="button" onclick="document.getElementById('status').textContent='Running live!';">Test Action</button>
+                  </main>
                 </body>
                 </html>
             """.trimIndent()
+            CodeLanguage.CSS -> """
+                /* Goal: $safeTitle */
+                :root {
+                  --bg: #0d0e11;
+                  --card: #141519;
+                  --accent: #00e5ff;
+                }
+                .container {
+                  display: flex;
+                  flex-direction: column;
+                  gap: 12px;
+                  background: var(--card);
+                  border-radius: 14px;
+                  padding: 18px;
+                }
+            """.trimIndent()
+            CodeLanguage.JAVASCRIPT -> """
+                // Goal: $safeTitle
+                function runModule(label) {
+                  const status = `Ready: ${'$'}{label}`;
+                  console.log(status);
+                  return status;
+                }
+                runModule("$safeTitle");
+            """.trimIndent()
+            CodeLanguage.TYPESCRIPT -> """
+                // Goal: $safeTitle
+                interface TaskSummary {
+                  title: string;
+                  ready: boolean;
+                }
+                export function createSummary(title: string): TaskSummary {
+                  return { title, ready: true };
+                }
+                console.log(createSummary("$safeTitle"));
+            """.trimIndent()
             CodeLanguage.PYTHON -> """
                 # Goal: $safeTitle
-                def execute_task(value):
+                def execute_task(value: str) -> str:
                     return f"Processed: {value}"
 
                 if __name__ == "__main__":
@@ -513,7 +645,77 @@ class AiLabEngine(
                     println(runModule())
                 }
             """.trimIndent()
-            else -> language.starterSnippet
+            CodeLanguage.JAVA -> """
+                // Goal: $safeTitle
+                public class MainModule {
+                    public static void main(String[] args) {
+                        System.out.println("Ready: $safeTitle");
+                    }
+                }
+            """.trimIndent()
+            CodeLanguage.C -> """
+                #include <stdio.h>
+
+                int main(void) {
+                    printf("Ready: %s\n", "$safeTitle");
+                    return 0;
+                }
+            """.trimIndent()
+            CodeLanguage.CPP -> """
+                #include <iostream>
+                #include <string>
+
+                int main() {
+                    std::string title = "$safeTitle";
+                    std::cout << "Ready: " << title << std::endl;
+                    return 0;
+                }
+            """.trimIndent()
+            CodeLanguage.SQL -> """
+                -- Goal: $safeTitle
+                CREATE TABLE IF NOT EXISTS module_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+                INSERT INTO module_items (title, created_at) VALUES ('$safeTitle', 1);
+                SELECT id, title FROM module_items ORDER BY id DESC;
+            """.trimIndent()
+            CodeLanguage.JSON -> """
+                {
+                  "title": "$safeTitle",
+                  "status": "ready",
+                  "items": []
+                }
+            """.trimIndent()
+            CodeLanguage.PHP -> """
+                <?php
+                declare(strict_types=1);
+                function describeModule(string ${'$'}title): string {
+                    return "Ready: " . htmlspecialchars(${'$'}title, ENT_QUOTES, 'UTF-8');
+                }
+                echo describeModule("$safeTitle");
+            """.trimIndent()
+            CodeLanguage.BASH -> """
+                #!/usr/bin/env bash
+                set -euo pipefail
+                echo "Ready: $safeTitle"
+            """.trimIndent()
+            CodeLanguage.YAML -> """
+                name: "$safeTitle"
+                enabled: true
+                version: 1
+            """.trimIndent()
+            CodeLanguage.XML -> """
+                <?xml version="1.0" encoding="utf-8"?>
+                <module name="$safeTitle" enabled="true" />
+            """.trimIndent()
+            CodeLanguage.MARKDOWN -> """
+                # $safeTitle
+
+                - [x] Scaffold initialized cleanly
+                - [ ] Review and test module
+            """.trimIndent()
         }
     }
 

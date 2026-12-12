@@ -34,7 +34,7 @@ class IntelligenceOrchestrator(
     private val memoryManager: JarvisMemoryManager,
     private val learningEngine: AdaptiveLearningEngine,
     private val executionMonitor: ExecutionMonitor,
-    private val speechManager: JarvisSpeechManager,
+    private val speechManager: JarvisSpeechManager? = null,
     private val permissionManager: JarvisPermissionManager,
     val taskManager: JarvisTaskManager? = null,
     val securityAgent: SecurityAgent? = null,
@@ -80,10 +80,47 @@ class IntelligenceOrchestrator(
     val opportunityEngine: OpportunityIntelligenceEngine? = null,
     val learningLabEngine: AutonomousLearningLabEngine? = null,
     val interactionEngine: HumanInteractionIntelligenceEngine? = null,
-    val internalBrainManager: JarvisInternalBrainManager? = null
+    val internalBrainManager: JarvisInternalBrainManager? = null,
+    val appRegistry: AndroidAppCapabilityRegistry? = null,
+    val universalInteractionEngine: UniversalAppInteractionEngine? = null,
+    val googleServicesBridge: GoogleServicesBridge? = null,
+    val pluginManager: JarvisPluginManager? = null,
+    val multiPluginCoordinator: MultiPluginCoordinator? = null
 ) {
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastRepeatableAction: (() -> ActionExecutionResult)? = null
+
+    val resolvedPluginManager: JarvisPluginManager by lazy {
+        pluginManager ?: JarvisPluginManager(
+            securityAgent = securityAgent,
+            capabilityRegistry = capabilityRegistry
+        ).also { mgr ->
+            val ctx = permissionManager.appContext
+            JarvisCorePluginFactory.registerDefaultPlugins(
+                manager = mgr,
+                context = ctx,
+                devicePort = devicePort,
+                permissionManager = permissionManager,
+                vaultRepository = vaultRepository,
+                appRegistry = appRegistry,
+                googleServicesBridge = googleServicesBridge,
+                universalInteractionEngine = universalInteractionEngine,
+                fileEngine = fileEngine ?: DownloadAndFileEngine(ctx),
+                creativeEngine = creativeEngine ?: CreativeStudioEngine(ctx),
+                researchEngine = researchKnowledgeEngine ?: ResearchAndKnowledgeEngine(ctx),
+                navigationEngine = navigationEngine ?: NavigationLocationEngine(ctx),
+                supabaseAiClient = supabaseAiClient
+            )
+        }
+    }
+
+    val resolvedCoordinator: MultiPluginCoordinator by lazy {
+        multiPluginCoordinator ?: MultiPluginCoordinator(
+            pluginManager = resolvedPluginManager,
+            context = permissionManager.appContext,
+            securityAgent = securityAgent
+        )
+    }
 
     @Volatile
     var operatingMode: ExecutionOperatingMode = ExecutionOperatingMode.ACTIVE_FOREGROUND
@@ -159,7 +196,8 @@ class IntelligenceOrchestrator(
         hasActivePdfOrStudyTopic: Boolean,
         onOpenStudyWorkspace: () -> String,
         onRunFullDiagnosticsText: () -> String,
-        liveBrainReportOverride: String? = null
+        liveBrainReportOverride: String? = null,
+        preResolvedPluginOutcome: OrchestratorOutcome? = null
     ): OrchestratorOutcome {
         return recordOutcomeToBrainPipeline(
             rawCommand = rawInput,
@@ -169,7 +207,8 @@ class IntelligenceOrchestrator(
                 hasActivePdfOrStudyTopic = hasActivePdfOrStudyTopic,
                 onOpenStudyWorkspace = onOpenStudyWorkspace,
                 onRunFullDiagnosticsText = onRunFullDiagnosticsText,
-                liveBrainReportOverride = liveBrainReportOverride
+                liveBrainReportOverride = liveBrainReportOverride,
+                preResolvedPluginOutcome = preResolvedPluginOutcome
             )
         )
     }
@@ -180,7 +219,8 @@ class IntelligenceOrchestrator(
         hasActivePdfOrStudyTopic: Boolean,
         onOpenStudyWorkspace: () -> String,
         onRunFullDiagnosticsText: () -> String,
-        liveBrainReportOverride: String? = null
+        liveBrainReportOverride: String? = null,
+        preResolvedPluginOutcome: OrchestratorOutcome? = null
     ): OrchestratorOutcome {
         val lastAny = executionMonitor.getLastRecord()
         val lastFail = executionMonitor.getLastFailedRecord()
@@ -600,6 +640,18 @@ class IntelligenceOrchestrator(
             return OrchestratorOutcome.ExecutedReply(replyText = txt, speakAloud = true, categoryTag = "Security Guard")
         }
 
+        // 6e-4. Multi-Plugin Coordination & Integration Method Resolution (Method A -> Method B -> Method C fallback)
+        // Guard: keep explicit financial handoff, usage analytics, SAF, and Google honesty queries on UniversalAppInteractionEngine
+        val pluginOutcome = preResolvedPluginOutcome ?: resolvedCoordinator.tryCoordinateSync(rawInput, autonomyLevel)
+        if (pluginOutcome != null) {
+            return pluginOutcome
+        }
+
+        // 6e-5. Universal App Interaction Engine (Dynamic Registry, UsageStats, Cross-App Search, SAF, Google Bridge, Financial Safety Gate)
+        universalInteractionEngine?.tryHandleCommand(rawInput)?.let { universalOutcome ->
+            return universalOutcome
+        }
+
         // Universal Device Connectivity (Bluetooth Diagnose / Pair / Connect / Disconnect)
         if (lowerCmd.contains("diagnose bluetooth") || lowerCmd.contains("bluetooth status") || lowerCmd.contains("bluetooth trouble")) {
             return OrchestratorOutcome.ExecutedReply(
@@ -953,13 +1005,24 @@ class IntelligenceOrchestrator(
             )
         }
 
+        val isDiagOrBrain = dispatchPlan.isBrainInventoryQuery ||
+            dispatchPlan.isSystemDiagnosticsQuery ||
+            ContextAndNluEngine.isDiagnosticRequest(lower)
+
+        val asyncPluginOutcome = if (!isDiagOrBrain) {
+            resolvedCoordinator.tryCoordinateAsync(rawInput, autonomyLevel)
+        } else {
+            null
+        }
+
         return processCommand(
             rawInput = rawInput,
             autonomyLevel = autonomyLevel,
             hasActivePdfOrStudyTopic = hasActivePdfOrStudyTopic,
             onOpenStudyWorkspace = onOpenStudyWorkspace,
             onRunFullDiagnosticsText = syncDiagText,
-            liveBrainReportOverride = liveBrainReport
+            liveBrainReportOverride = liveBrainReport,
+            preResolvedPluginOutcome = asyncPluginOutcome
         )
     }
 
@@ -1119,7 +1182,10 @@ class IntelligenceOrchestrator(
                                 userMessage = msg
                             )
                         }
-                        else -> dispatchSingleAtomicCommand(step.actionName, onOpenStudyWorkspace)
+                        else -> {
+                            universalInteractionEngine?.executeConfirmedPlanStep(step.actionName)
+                                ?: dispatchSingleAtomicCommand(step.actionName, onOpenStudyWorkspace)
+                        }
                     }
                 }
             )
@@ -1266,6 +1332,111 @@ class IntelligenceOrchestrator(
             )
         }
 
+        // Android-wide quick intents: Browser, Search Google, Camera, Calendar, SMS, Email, Call
+        if (normalizedLower.startsWith("search google for ") || normalizedLower.startsWith("search google ") || normalizedLower.startsWith("google ")) {
+            val q = analysis.normalizedText.replace(Regex("^(?:search\\s+)?google(?:\\s+for)?\\s+", RegexOption.IGNORE_CASE), "").trim()
+            val url = if (q.isBlank()) "https://www.google.com" else "https://www.google.com/search?q=${java.net.URLEncoder.encode(q, "UTF-8")}"
+            val res = executionMonitor.executeWithVerification(
+                originalCommand = originalInput,
+                intent = "WEB_SEARCH",
+                toolName = "BROWSER_OPEN",
+                target = q.ifBlank { "Google" },
+                primary = { devicePort.openBrowserVerified(url) }
+            )
+            return OrchestratorOutcome.ExecutedReply(replyText = res.userMessage, results = listOf(res), speakAloud = true, categoryTag = "Browser")
+        }
+
+        if (normalizedLower == "open camera" || normalizedLower == "launch camera" || normalizedLower == "take a photo" || normalizedLower == "take photo") {
+            val res = executionMonitor.executeWithVerification(
+                originalCommand = originalInput,
+                intent = "CAMERA_OPEN",
+                toolName = "CAMERA_LAUNCH",
+                target = "Camera",
+                primary = { devicePort.openCameraVerified() }
+            )
+            return OrchestratorOutcome.ExecutedReply(replyText = res.userMessage, results = listOf(res), speakAloud = true, categoryTag = "Camera")
+        }
+
+        if (normalizedLower == "open browser" || normalizedLower == "open my browser" || normalizedLower == "launch browser") {
+            val res = executionMonitor.executeWithVerification(
+                originalCommand = originalInput,
+                intent = "BROWSER_OPEN",
+                toolName = "BROWSER_OPEN",
+                target = "Browser",
+                primary = { devicePort.openBrowserVerified(null) }
+            )
+            return OrchestratorOutcome.ExecutedReply(replyText = res.userMessage, results = listOf(res), speakAloud = true, categoryTag = "Browser")
+        }
+
+        if (normalizedLower.startsWith("add to calendar ") || normalizedLower.startsWith("schedule calendar ") || normalizedLower.startsWith("create calendar event ")) {
+            val title = analysis.normalizedText.replace(Regex("^(?:add\\s+to\\s+calendar|schedule\\s+calendar|create\\s+calendar\\s+event)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            val res = executionMonitor.executeWithVerification(
+                originalCommand = originalInput,
+                intent = "CALENDAR_INSERT",
+                toolName = "CALENDAR_INSERT",
+                target = title.ifBlank { "Event" },
+                primary = { devicePort.createCalendarEventVerified(title.ifBlank { "JARVIS Event" }) }
+            )
+            return OrchestratorOutcome.ExecutedReply(replyText = res.userMessage, results = listOf(res), speakAloud = true, categoryTag = "Calendar")
+        }
+
+        if (normalizedLower == "send an email" || normalizedLower == "compose email" || normalizedLower == "compose an email" ||
+            normalizedLower == "write an email" || normalizedLower == "write email" ||
+            normalizedLower.startsWith("send email to ") || normalizedLower.startsWith("send an email to ") ||
+            (normalizedLower.startsWith("email ") && normalizedLower.length > 6)
+        ) {
+            val rest = analysis.normalizedText.replace(
+                Regex("^(?:send\\s+(?:an\\s+)?email(?:\\s+to)?|compose\\s+(?:an\\s+)?email|write\\s+(?:an\\s+)?email|email)\\s*", RegexOption.IGNORE_CASE),
+                ""
+            ).trim()
+            val splitMatch = Regex("^(\\S+)\\s+(?:about|subject|saying|:)?\\s*(.*)$", RegexOption.IGNORE_CASE).find(rest)
+            val recipient = splitMatch?.groupValues?.get(1)?.trim().orEmpty()
+            val body = splitMatch?.groupValues?.get(2)?.trim().orEmpty()
+            val res = executionMonitor.executeWithVerification(
+                originalCommand = originalInput,
+                intent = "EMAIL_COMPOSER",
+                toolName = "EMAIL_COMPOSER",
+                target = recipient.ifBlank { "Email" },
+                primary = { devicePort.openEmailComposerVerified(recipient, "Message from JARVIS", body) }
+            )
+            return OrchestratorOutcome.ExecutedReply(replyText = res.userMessage, results = listOf(res), speakAloud = true, categoryTag = "Email")
+        }
+
+        if (normalizedLower == "send an sms" || normalizedLower == "send a text" ||
+            normalizedLower.startsWith("send sms to ") || normalizedLower.startsWith("send text to ") ||
+            normalizedLower.startsWith("text ")
+        ) {
+            val rest = analysis.normalizedText.replace(
+                Regex("^(?:send\\s+(?:an?\\s+)?(?:sms|text)(?:\\s+to)?|text)\\s*", RegexOption.IGNORE_CASE),
+                ""
+            ).trim()
+            val splitMatch = Regex("^(.+?)\\s+(?:saying|that|:)\\s+(.+)$", RegexOption.IGNORE_CASE).find(rest)
+            val target = splitMatch?.groupValues?.get(1)?.trim() ?: rest
+            val body = splitMatch?.groupValues?.get(2)?.trim().orEmpty()
+            val res = executionMonitor.executeWithVerification(
+                originalCommand = originalInput,
+                intent = "SMS_COMPOSER",
+                toolName = "SMS_COMPOSER",
+                target = target.ifBlank { "SMS" },
+                primary = { devicePort.openSmsComposerVerified(target, body) }
+            )
+            return OrchestratorOutcome.ExecutedReply(replyText = res.userMessage, results = listOf(res), speakAloud = true, categoryTag = "Messaging")
+        }
+
+        if ((normalizedLower.startsWith("call ") || normalizedLower.startsWith("dial ")) && !normalizedLower.contains("jarvis")) {
+            val target = analysis.normalizedText.replace(Regex("^(?:call|dial)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            if (target.isNotBlank()) {
+                val res = executionMonitor.executeWithVerification(
+                    originalCommand = originalInput,
+                    intent = "PHONE_CALL",
+                    toolName = "PHONE_DIAL",
+                    target = target,
+                    primary = { devicePort.dialOrCallVerified(target) }
+                )
+                return OrchestratorOutcome.ExecutedReply(replyText = res.userMessage, results = listOf(res), speakAloud = true, categoryTag = "Call")
+            }
+        }
+
         // General "open <app>" routed through verified launcher + ExecutionMonitor (excluding contact WhatsApp chat / files / gallery handled below)
         if ((normalizedLower.startsWith("open ") || normalizedLower.startsWith("launch ")) &&
             !normalizedLower.contains(" chat") &&
@@ -1280,9 +1451,23 @@ class IntelligenceOrchestrator(
                 val runner = {
                     when {
                         appQuery.contains("gallery", true) || appQuery.contains("photos", true) -> devicePort.openGalleryVerified()
-                        appQuery.contains("files", true) -> devicePort.openFilesVerified()
+                        appQuery.contains("files", true) || appQuery.contains("download", true) -> devicePort.openFilesVerified()
+                        appQuery.contains("camera", true) -> devicePort.openCameraVerified()
+                        appQuery.contains("browser", true) || appQuery.equals("chrome", true) -> devicePort.openBrowserVerified(null)
+                        appQuery.contains("email", true) || appQuery.equals("mail", true) || appQuery.equals("gmail", true) -> {
+                            val resolved = devicePort.discoverAppsByCategory("email").firstOrNull()
+                            if (resolved != null) devicePort.openAppVerified(resolved.label, resolved.packageName)
+                            else devicePort.openEmailComposerVerified()
+                        }
+                        appQuery.contains("calendar", true) -> {
+                            val resolved = devicePort.discoverAppsByCategory("calendar").firstOrNull()
+                            if (resolved != null) devicePort.openAppVerified(resolved.label, resolved.packageName)
+                            else devicePort.openAppVerified(appQuery)
+                        }
                         appQuery.contains("music", true) -> devicePort.openMusicPlayerVerified(learningEngine.getPreferredAppForCategory("music"))
                         appQuery.contains("whatsapp", true) -> devicePort.openWhatsAppVerified(learningEngine.getPreferredAppForCategory("messaging"))
+                        Regex("^https?://|\\.[a-z]{2,4}(?:/|$)", RegexOption.IGNORE_CASE).containsMatchIn(appQuery) ->
+                            devicePort.openBrowserVerified(appQuery)
                         else -> devicePort.openAppVerified(appQuery)
                     }
                 }
@@ -1309,11 +1494,102 @@ class IntelligenceOrchestrator(
         return null
     }
 
+    /**
+     * Unified entry point allowing background services to run verified single or compound Android-wide
+     * actions using the exact same NLU + ExecutionMonitor verification pipeline as main chat.
+     */
+    fun tryExecuteVerifiedBackgroundAction(
+        rawInput: String,
+        onOpenStudyWorkspace: () -> String = { "Study workspace opened." }
+    ): OrchestratorOutcome? {
+        val secEval = securityAgent?.evaluateUserInput(rawInput)
+        if (secEval != null && !secEval.allowed) {
+            return OrchestratorOutcome.ExecutedReply(
+                replyText = secEval.blockMessage ?: "Blocked unsafe background command.",
+                speakAloud = true,
+                categoryTag = "Security"
+            )
+        }
+        val analysis = ContextAndNluEngine.analyze(rawInput)
+        if (analysis.promptInjectionWarning != null) {
+            return OrchestratorOutcome.ExecutedReply(
+                replyText = analysis.promptInjectionWarning,
+                speakAloud = true,
+                categoryTag = "Security"
+            )
+        }
+        val lower = analysis.normalizedText.lowercase()
+        val plan = PlanningAndDecisionEngine.buildPlan(
+            analysis = analysis,
+            autonomyLevel = AutonomyLevel.LEVEL_2_ASSISTED,
+            installedMusicApps = devicePort.discoverMusicPlayerApps(),
+            hasActivePdfOrStudyTopic = false
+        )
+        if (plan != null && !plan.requiresConfirmation) {
+            return executePlan(plan, onOpenStudyWorkspace)
+        }
+        resolvedCoordinator.tryCoordinateSync(rawInput, AutonomyLevel.LEVEL_2_ASSISTED)?.let { pluginOutcome ->
+            return pluginOutcome
+        }
+        universalInteractionEngine?.tryHandleCommand(rawInput)?.let { outcome ->
+            if (outcome is OrchestratorOutcome.ExecutedReply || outcome is OrchestratorOutcome.NeedsConfirmation) {
+                return outcome
+            }
+        }
+        return tryExecuteSingleDeviceAction(rawInput, lower, analysis, onOpenStudyWorkspace)
+    }
+
+    /**
+     * Async background entry point allowing WorkManager and JarvisBackgroundService to execute
+     * Method A online multi-plugin workflows (such as Research -> Document export) headlessly without UI.
+     */
+    suspend fun tryExecuteVerifiedBackgroundActionSuspend(
+        rawInput: String,
+        onOpenStudyWorkspace: () -> String = { "Study workspace opened." }
+    ): OrchestratorOutcome? {
+        val secEval = securityAgent?.evaluateUserInput(rawInput)
+        if (secEval != null && !secEval.allowed) {
+            return OrchestratorOutcome.ExecutedReply(
+                replyText = secEval.blockMessage ?: "Blocked unsafe background command.",
+                speakAloud = true,
+                categoryTag = "Security"
+            )
+        }
+        val analysis = ContextAndNluEngine.analyze(rawInput)
+        if (analysis.promptInjectionWarning != null) {
+            return OrchestratorOutcome.ExecutedReply(
+                replyText = analysis.promptInjectionWarning,
+                speakAloud = true,
+                categoryTag = "Security"
+            )
+        }
+        val lower = analysis.normalizedText.lowercase()
+        val plan = PlanningAndDecisionEngine.buildPlan(
+            analysis = analysis,
+            autonomyLevel = AutonomyLevel.LEVEL_2_ASSISTED,
+            installedMusicApps = devicePort.discoverMusicPlayerApps(),
+            hasActivePdfOrStudyTopic = false
+        )
+        if (plan != null && !plan.requiresConfirmation) {
+            return executePlan(plan, onOpenStudyWorkspace)
+        }
+        resolvedCoordinator.tryCoordinateAsync(rawInput, AutonomyLevel.LEVEL_2_ASSISTED)?.let { pluginOutcome ->
+            return pluginOutcome
+        }
+        universalInteractionEngine?.tryHandleCommand(rawInput)?.let { outcome ->
+            if (outcome is OrchestratorOutcome.ExecutedReply || outcome is OrchestratorOutcome.NeedsConfirmation) {
+                return outcome
+            }
+        }
+        return tryExecuteSingleDeviceAction(rawInput, lower, analysis, onOpenStudyWorkspace)
+    }
+
     private fun dispatchSingleAtomicCommand(
         cmd: String,
         onOpenStudyWorkspace: () -> String
     ): ActionExecutionResult {
-        val lower = ContextAndNluEngine.normalizeNaturalText(cmd).lowercase()
+        val normalizedCmd = ContextAndNluEngine.normalizeNaturalText(cmd)
+        val lower = normalizedCmd.lowercase()
         return when {
             ContextAndNluEngine.isPlayCurrentSongCommand(lower) || lower == "play" || lower == "resume music" ->
                 devicePort.controlMediaVerified("play")
@@ -1329,12 +1605,41 @@ class IntelligenceOrchestrator(
                 devicePort.openWhatsAppVerified(learningEngine.getPreferredAppForCategory("messaging"))
             lower.contains("gallery") || lower.contains("photos") ->
                 devicePort.openGalleryVerified()
-            lower.contains("files") ->
+            lower.contains("files") || lower.contains("downloads") ->
                 devicePort.openFilesVerified()
+            lower.contains("camera") ->
+                devicePort.openCameraVerified()
+            lower == "open browser" || lower == "open my browser" ->
+                devicePort.openBrowserVerified(null)
+            lower.startsWith("search google ") || lower.startsWith("google ") -> {
+                val q = normalizedCmd.replace(Regex("^(?:search\\s+)?google(?:\\s+for)?\\s+", RegexOption.IGNORE_CASE), "").trim()
+                val url = if (q.isBlank()) "https://www.google.com" else "https://www.google.com/search?q=${java.net.URLEncoder.encode(q, "UTF-8")}"
+                devicePort.openBrowserVerified(url)
+            }
+            lower.startsWith("flashlight on") || lower.contains("turn on flashlight") || lower.contains("torch on") ->
+                devicePort.setFlashlightVerified(true)
+            lower.startsWith("flashlight off") || lower.contains("turn off flashlight") || lower.contains("torch off") ->
+                devicePort.setFlashlightVerified(false)
             lower.contains("do not disturb") || lower.contains("dnd") ->
                 devicePort.setDoNotDisturbVerified(!lower.contains("off"))
             lower.contains("silent") ->
                 devicePort.setRingerModeVerified("Silent")
+            lower.startsWith("call ") ->
+                devicePort.dialOrCallVerified(normalizedCmd.substringAfter("call ", "").trim())
+            lower.startsWith("send sms to ") || lower.startsWith("text ") -> {
+                val rest = normalizedCmd.replace(Regex("^(?:send\\s+sms\\s+to|text)\\s+", RegexOption.IGNORE_CASE), "").trim()
+                val splitMatch = Regex("^(.+?)\\s+(?:saying|that|:)\\s+(.+)$", RegexOption.IGNORE_CASE).find(rest)
+                val target = splitMatch?.groupValues?.get(1)?.trim() ?: rest.substringBefore(" ")
+                val body = splitMatch?.groupValues?.get(2)?.trim() ?: rest.substringAfter(" ", "")
+                devicePort.openSmsComposerVerified(target, body)
+            }
+            lower.startsWith("send email to ") || lower.startsWith("email ") -> {
+                val rest = normalizedCmd.replace(Regex("^(?:send\\s+email\\s+to|email)\\s+", RegexOption.IGNORE_CASE), "").trim()
+                val splitMatch = Regex("^(\\S+)\\s+(?:about|subject|saying|:)?\\s*(.*)$", RegexOption.IGNORE_CASE).find(rest)
+                val recipient = splitMatch?.groupValues?.get(1)?.trim().orEmpty()
+                val body = splitMatch?.groupValues?.get(2)?.trim().orEmpty()
+                devicePort.openEmailComposerVerified(recipient, "Message from JARVIS", body)
+            }
             lower.contains("study") -> {
                 val msg = onOpenStudyWorkspace()
                 ActionExecutionResult(true, "STUDY_WORKSPACE", "Study", "in_app", userMessage = msg)
@@ -1363,6 +1668,8 @@ class IntelligenceOrchestrator(
         val lastFail = executionMonitor.getLastFailedRecord()
         val musicApps = runCatching { devicePort.discoverMusicPlayerApps() }.getOrDefault(emptyList())
         val messagingApps = runCatching { devicePort.discoverMessagingApps() }.getOrDefault(emptyList())
+        val browserApps = runCatching { devicePort.discoverAppsByCategory("browser") }.getOrDefault(emptyList())
+        val emailApps = runCatching { devicePort.discoverAppsByCategory("email") }.getOrDefault(emptyList())
 
         return buildString {
             append("[INTELLIGENCE ORCHESTRATOR CONTEXT]\n")
@@ -1373,6 +1680,12 @@ class IntelligenceOrchestrator(
             }
             if (messagingApps.isNotEmpty()) {
                 append("• Available Messaging Apps: ${messagingApps.joinToString { it.label }}\n")
+            }
+            if (browserApps.isNotEmpty()) {
+                append("• Available Browsers: ${browserApps.joinToString { it.label }}\n")
+            }
+            if (emailApps.isNotEmpty()) {
+                append("• Available Email Clients: ${emailApps.joinToString { it.label }}\n")
             }
             if (adaptive.isNotBlank()) {
                 append("• Adaptive Patterns:\n$adaptive\n")
@@ -1392,6 +1705,21 @@ class IntelligenceOrchestrator(
             val savedPlaces = runCatching { navigationEngine?.getSavedLocations().orEmpty() }.getOrDefault(emptyList())
             if (savedPlaces.isNotEmpty()) {
                 append("• Saved Locations: ${savedPlaces.joinToString { "${it.label} (${it.addressOrQuery})" }}\n")
+            }
+            if (appRegistry != null) {
+                val profiles = appRegistry.getCurrentProfiles(ensureLoaded = false)
+                if (profiles.isNotEmpty()) {
+                    val financeCount = profiles.count { AppFunctionalCategory.FINANCE_PAYMENT in it.categories }
+                    append("• Dynamic App Registry: ${profiles.size} app(s) indexed (${financeCount} Finance/Payment).\n")
+                }
+            }
+            if (googleServicesBridge != null) {
+                val (email, _, live) = googleServicesBridge.getSignedInIdentitySummary()
+                append("• Google Services: Account=${email ?: "none"} (liveSession=$live; Drive/Gmail/Photos REST APIs require additional Workspace OAuth scopes).\n")
+            }
+            val pluginSummary = resolvedCoordinator.buildInternalPluginReadinessSummary()
+            if (pluginSummary.isNotBlank()) {
+                append("• Internal Integration Plugins: $pluginSummary\n")
             }
             val focusSnapshot = attentionFocusEngine?.state?.value
             val adaptiveInteraction = AdaptiveInteractionEngine.evaluateInteractionContext(

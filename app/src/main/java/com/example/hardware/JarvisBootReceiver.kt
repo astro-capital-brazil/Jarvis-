@@ -23,8 +23,11 @@ class JarvisBootReceiver : BroadcastReceiver() {
         val alwaysListen = prefs.getBoolean("setting_always_listening", false)
         val autopilotEnabled = prefs.getBoolean("setting_autopilot_enabled", true)
 
-        // Always re-arm durable WorkManager schedules, offline sync queue, and notification listener on boot/update/watchdog
+        // Always re-arm durable WorkManager schedules, app capability registry, offline sync queue, and notification listener
         runCatching {
+            com.example.intelligence.AndroidAppCapabilityRegistry
+                .getInstance(context.applicationContext ?: context)
+                .refreshRegistry("boot:$action")
             JarvisWorkScheduler.ensurePeriodicScheduled(context)
             JarvisWorkScheduler.ensureOfflineSyncWhenConnected(context)
             JarvisNotificationListenerService.requestRebindSafely(context)
